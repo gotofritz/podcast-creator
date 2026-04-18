@@ -1,0 +1,25 @@
+podcast:
+  title: "My Reading List"
+  description: "Articles I found interesting"
+  author: "Your Name"
+  email: "you@example.com"
+  language: "en"
+  base_url: "https://yourname.github.io/your-podcast"
+  image_url: "https://yourname.github.io/your-podcast/artwork.png"
+
+tts:
+  provider: say       # future: elevenlabs, azure
+  voice: Ava          # run `say -v ?` to list available voices
+  rate: 175           # words per minute
+
+output:
+  dir: ./output
+
+publish:
+  branch: main
+
+joplin:
+  api_url: "http://localhost:41184"
+  api_token: ""       # set via JOPLIN_API_TOKEN env var instead of hardcoding
+  tag_queued: "podcast:queued"
+  tag_published: "podcast:published"

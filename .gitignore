@@ -1,0 +1,19 @@
+bin/
+output/*.mp3
+output/*.meta.yaml
+output/feed.xml
+
+# Keep output/ tracked (it's a git repo root for GitHub Pages)
+# but ignore generated files locally — they're managed by the tool
+!output/.gitkeep
+
+# Config with secrets
+config.local.yaml
+
+# macOS
+.DS_Store
+
+# Editor
+.idea/
+.vscode/
+*.swp

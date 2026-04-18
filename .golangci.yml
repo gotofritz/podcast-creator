@@ -1,0 +1,23 @@
+linters:
+  enable:
+    - gofmt
+    - govet
+    - errcheck
+    - staticcheck
+    - unused
+    - gosimple
+    - ineffassign
+    - typecheck
+    - godot          # consistent comment punctuation
+    - noctx          # enforce context usage in HTTP calls
+
+linters-settings:
+  godot:
+    scope: declarations
+
+issues:
+  exclude-rules:
+    # Test files are allowed to have unused exports (test helpers)
+    - path: _test\.go
+      linters:
+        - unused
