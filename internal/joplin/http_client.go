@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strings"
 )
 
 // HTTPClient is a Client implementation that talks to the Joplin local Data API.
@@ -27,7 +28,7 @@ func NewHTTPClient(baseURL, token, tagQueued, tagPublished string) *HTTPClient {
 // Useful in tests to inject a transport with specific connection limits.
 func NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished string, rt http.RoundTripper) *HTTPClient {
 	return &HTTPClient{
-		baseURL:      baseURL,
+		baseURL:      strings.TrimRight(baseURL, "/"),
 		token:        token,
 		tagQueued:    tagQueued,
 		tagPublished: tagPublished,
@@ -146,6 +147,9 @@ func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string,
 		if n != "" {
 			want[n] = true
 		}
+	}
+	if len(want) == 0 {
+		return nil, nil
 	}
 
 	var ids []string

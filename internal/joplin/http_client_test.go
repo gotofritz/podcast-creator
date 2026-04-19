@@ -395,6 +395,73 @@ func TestSearchNotes_PaginatesTagNotes(t *testing.T) {
 	}
 }
 
+func TestSearchNotes_SkipsTagFetchWhenBothNamesEmpty(t *testing.T) {
+	var tagsFetched bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tags" {
+			tagsFetched = true
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tagsFetched {
+		t.Error("fetched /tags even though both tag names are empty")
+	}
+}
+
+func TestSearchNotes_TrailingSlashInBaseURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// A double-slash path like //notes would not match this case.
+		if r.URL.Path != "/notes" && r.URL.Path != "/tags" {
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusBadRequest)
+			return
+		}
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL+"/", "token", "", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Errorf("trailing slash in baseURL caused error: %v", err)
+	}
+}
+
+func TestSearchNotes_DoesNotPaginateNotes(t *testing.T) {
+	// Documents the known limitation: only the first /notes page is fetched.
+	// has_more: true is silently ignored; caller receives first-page items only.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "n1"}},
+				"has_more": true, // more pages exist but must not be fetched
+			})
+		case "/tags":
+			emptyTags(w)
+		default:
+			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusBadRequest)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].ID != "n1" {
+		t.Errorf("expected first-page notes only, got %+v", notes)
+	}
+}
+
 // containsParam checks that query (a raw URL query string) contains key=value exactly.
 func containsParam(query, param string) bool {
 	vals, err := url.ParseQuery(query)
