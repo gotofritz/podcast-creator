@@ -72,6 +72,9 @@ func (c *HTTPClient) fetchPage(ctx context.Context, rawURL string, out any) erro
 // present in the first page. Callers that need exactly limit eligible notes
 // should pass a larger limit or loop until satisfied.
 func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error) {
+	if limit <= 0 {
+		return nil, fmt.Errorf("limit must be positive, got %d", limit)
+	}
 	rawURL, err := c.buildURL("/notes", url.Values{
 		"limit":     {fmt.Sprintf("%d", limit)},
 		"order_by":  {"user_created_time"},

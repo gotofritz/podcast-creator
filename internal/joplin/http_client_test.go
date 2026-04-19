@@ -256,6 +256,37 @@ func TestSearchNotes_500ReturnsError(t *testing.T) {
 	}
 }
 
+func TestSearchNotes_TagsEndpoint500ReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/notes":
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+		case "/tags":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":"db error"}`)) //nolint:errcheck
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err == nil {
+		t.Fatal("expected error when /tags returns 500, got nil")
+	}
+}
+
+func TestSearchNotes_InvalidLimitReturnsError(t *testing.T) {
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	for _, limit := range []int{0, -1, -100} {
+		_, err := c.SearchNotes(context.Background(), limit)
+		if err == nil {
+			t.Errorf("expected error for limit=%d, got nil", limit)
+		}
+	}
+}
+
 // bodyTrackingTransport wraps a RoundTripper and tracks how many response bodies
 // are open simultaneously. If more than maxConcurrent bodies are open at once,
 // it means a body was not closed before the next request started.
@@ -287,8 +318,9 @@ type onCloseBody struct {
 }
 
 func (b *onCloseBody) Close() error {
+	err := b.ReadCloser.Close()
 	b.done()
-	return b.ReadCloser.Close()
+	return err
 }
 
 func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
