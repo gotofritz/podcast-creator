@@ -137,6 +137,40 @@ func TestSearchNotes_PathEscapesTagID(t *testing.T) {
 	}
 }
 
+func TestSearchNotes_EmptyTagNamesDoNotExcludeNotes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "n1"}, {"id": "n2"}},
+				"has_more": false,
+			})
+		case "/tags":
+			// Return a tag with empty title — must not cause exclusions.
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tempty", "title": ""}},
+				"has_more": false,
+			})
+		case "/tags/tempty/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "n1"}}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	// Both tag names are empty — no notes should be excluded.
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 2 {
+		t.Errorf("expected 2 notes, got %d — empty tag names should not exclude notes", len(notes))
+	}
+}
+
 func TestSearchNotes_ExcludesQueuedAndPublished(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck

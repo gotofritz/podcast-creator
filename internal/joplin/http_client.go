@@ -139,7 +139,9 @@ func (c *HTTPClient) buildURL(path string, extra url.Values) (string, error) {
 func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string, error) {
 	want := make(map[string]bool, len(names))
 	for _, n := range names {
-		want[n] = true
+		if n != "" {
+			want[n] = true
+		}
 	}
 
 	var ids []string
