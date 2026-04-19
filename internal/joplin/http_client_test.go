@@ -145,6 +145,11 @@ func TestSearchNotes_PathEscapesTagID(t *testing.T) {
 }
 
 func TestSearchNotes_EmptyTagNamesDoNotExcludeNotes(t *testing.T) {
+	// tagPublished is empty; the server returns a tag with title "".
+	// The if n != "" guard must prevent "" from entering the want set, so
+	// the empty-titled tag's note (n1) must NOT be excluded from results.
+	// Using a non-empty tagQueued ensures findTagIDs actually runs and /tags
+	// is fetched — otherwise the early-return path would make this vacuous.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
 		switch r.URL.Path {
@@ -154,7 +159,7 @@ func TestSearchNotes_EmptyTagNamesDoNotExcludeNotes(t *testing.T) {
 				"has_more": false,
 			})
 		case "/tags":
-			// Return a tag with empty title — must not cause exclusions.
+			// Only return a tag with empty title — must not match anything in want.
 			encode(map[string]any{
 				"items":    []map[string]any{{"id": "tempty", "title": ""}},
 				"has_more": false,
@@ -167,14 +172,15 @@ func TestSearchNotes_EmptyTagNamesDoNotExcludeNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	// Both tag names are empty — no notes should be excluded.
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	// tagQueued is non-empty so findTagIDs runs; tagPublished is empty (skipped by guard).
+	// The server has no "podcast:queued" tag, so nothing is excluded.
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(notes) != 2 {
-		t.Errorf("expected 2 notes, got %d — empty tag names should not exclude notes", len(notes))
+		t.Errorf("expected 2 notes, got %d — empty-titled server tags must not exclude notes", len(notes))
 	}
 }
 
