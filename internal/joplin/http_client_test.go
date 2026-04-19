@@ -80,10 +80,11 @@ func TestSearchNotes_PassesTokenAndLimit(t *testing.T) {
 }
 
 func TestSearchNotes_URLEncodesToken(t *testing.T) {
-	var gotTagsQuery string
+	var gotNotesQuery, gotTagsQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/notes":
+			gotNotesQuery = r.URL.RawQuery
 			json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
 		case "/tags":
 			gotTagsQuery = r.URL.RawQuery
@@ -98,6 +99,9 @@ func TestSearchNotes_URLEncodesToken(t *testing.T) {
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if strings.Contains(gotNotesQuery, "tok en") {
+		t.Errorf("token was not URL-encoded in /notes query: %q", gotNotesQuery)
 	}
 	if strings.Contains(gotTagsQuery, "tok en") {
 		t.Errorf("token was not URL-encoded in /tags query: %q", gotTagsQuery)
