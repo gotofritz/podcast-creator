@@ -20,12 +20,18 @@ type HTTPClient struct {
 
 // NewHTTPClient returns a Client backed by the Joplin HTTP API at baseURL.
 func NewHTTPClient(baseURL, token, tagQueued, tagPublished string) *HTTPClient {
+	return NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished, http.DefaultTransport)
+}
+
+// NewHTTPClientWithTransport returns a Client using the provided RoundTripper.
+// Useful in tests to inject a transport with specific connection limits.
+func NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished string, rt http.RoundTripper) *HTTPClient {
 	return &HTTPClient{
 		baseURL:      baseURL,
 		token:        token,
 		tagQueued:    tagQueued,
 		tagPublished: tagPublished,
-		http:         &http.Client{},
+		http:         &http.Client{Transport: rt},
 	}
 }
 
@@ -37,6 +43,26 @@ type listResponse[T any] struct {
 type tagItem struct {
 	ID    string `json:"id"`
 	Title string `json:"title"`
+}
+
+// fetchPage performs a GET to rawURL, checks the status, decodes JSON into out,
+// and closes the response body before returning. Safe to call in a loop.
+func (c *HTTPClient) fetchPage(ctx context.Context, rawURL string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
+	}
+	return json.NewDecoder(resp.Body).Decode(out)
 }
 
 // SearchNotes returns up to limit notes ordered by creation date descending.
@@ -51,23 +77,8 @@ func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error)
 		return nil, err
 	}
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
-	}
-
 	var result listResponse[Note]
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := c.fetchPage(ctx, rawURL, &result); err != nil {
 		return nil, err
 	}
 
@@ -137,23 +148,8 @@ func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string,
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := c.http.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close() //nolint:errcheck
-
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			body, _ := io.ReadAll(resp.Body)
-			return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
-		}
-
 		var result listResponse[tagItem]
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		if err := c.fetchPage(ctx, rawURL, &result); err != nil {
 			return nil, err
 		}
 		for _, t := range result.Items {
@@ -183,23 +179,8 @@ func (c *HTTPClient) noteIDsForTag(ctx context.Context, tagID string) ([]string,
 		if err != nil {
 			return nil, err
 		}
-		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-		if err != nil {
-			return nil, err
-		}
-		resp, err := c.http.Do(req)
-		if err != nil {
-			return nil, err
-		}
-		defer resp.Body.Close() //nolint:errcheck
-
-		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			body, _ := io.ReadAll(resp.Body)
-			return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
-		}
-
 		var result listResponse[noteID]
-		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		if err := c.fetchPage(ctx, rawURL, &result); err != nil {
 			return nil, err
 		}
 		for _, item := range result.Items {

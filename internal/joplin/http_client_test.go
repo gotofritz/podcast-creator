@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/user/podcast-creator/internal/joplin"
@@ -178,6 +179,54 @@ func TestSearchNotes_500ReturnsError(t *testing.T) {
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err == nil {
 		t.Fatal("expected error for 500, got nil")
+	}
+}
+
+func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
+	// If bodies are deferred (function-scoped), all connections stay open for the
+	// duration of findTagIDs/noteIDsForTag. With a transport limited to one idle
+	// connection per host, the second page request would need a new TCP connection.
+	// Proper per-iteration close means the connection is returned to the pool and
+	// reused — so only one distinct RemoteAddr should appear across all /tags requests.
+	var mu sync.Mutex
+	tagAddrs := make(map[string]bool)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		if r.URL.Path == "/tags" {
+			mu.Lock()
+			tagAddrs[r.RemoteAddr] = true
+			mu.Unlock()
+		}
+		page := r.URL.Query().Get("page")
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{"items": []any{}, "has_more": false})
+		case "/tags":
+			if page == "2" {
+				encode(map[string]any{"items": []any{}, "has_more": false})
+			} else {
+				encode(map[string]any{"items": []any{}, "has_more": true})
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.MaxIdleConnsPerHost = 1
+
+	c := joplin.NewHTTPClientWithTransport(srv.URL, "token", "", "", transport)
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(tagAddrs) > 1 {
+		t.Errorf("body not closed per iteration: %d distinct connections used for /tags (want 1)", len(tagAddrs))
 	}
 }
 
