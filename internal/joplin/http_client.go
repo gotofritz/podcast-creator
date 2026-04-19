@@ -66,6 +66,10 @@ func (c *HTTPClient) fetchPage(ctx context.Context, rawURL string, out any) erro
 }
 
 // SearchNotes returns up to limit notes ordered by creation date descending.
+// Known limitation: the limit is applied before tag-based exclusion, so the
+// caller may receive fewer than limit results when queued/published notes are
+// present in the first page. Callers that need exactly limit eligible notes
+// should pass a larger limit or loop until satisfied.
 func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error) {
 	rawURL, err := c.buildURL("/notes", url.Values{
 		"limit":     {fmt.Sprintf("%d", limit)},
