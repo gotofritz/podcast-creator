@@ -3,11 +3,12 @@ package joplin_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
-	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/user/podcast-creator/internal/joplin"
@@ -243,22 +244,48 @@ func TestSearchNotes_500ReturnsError(t *testing.T) {
 	}
 }
 
-func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
-	// If bodies are deferred (function-scoped), all connections stay open for the
-	// duration of findTagIDs/noteIDsForTag. With a transport limited to one idle
-	// connection per host, the second page request would need a new TCP connection.
-	// Proper per-iteration close means the connection is returned to the pool and
-	// reused — so only one distinct RemoteAddr should appear across all /tags requests.
-	var mu sync.Mutex
-	tagAddrs := make(map[string]bool)
+// bodyTrackingTransport wraps a RoundTripper and tracks how many response bodies
+// are open simultaneously. If more than maxConcurrent bodies are open at once,
+// it means a body was not closed before the next request started.
+type bodyTrackingTransport struct {
+	inner         http.RoundTripper
+	active        atomic.Int32
+	maxConcurrent atomic.Int32
+}
 
+func (t *bodyTrackingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	resp, err := t.inner.RoundTrip(req)
+	if err != nil {
+		return nil, err
+	}
+	current := t.active.Add(1)
+	for {
+		prev := t.maxConcurrent.Load()
+		if current <= prev || t.maxConcurrent.CompareAndSwap(prev, current) {
+			break
+		}
+	}
+	resp.Body = &onCloseBody{ReadCloser: resp.Body, done: func() { t.active.Add(-1) }}
+	return resp, nil
+}
+
+type onCloseBody struct {
+	io.ReadCloser
+	done func()
+}
+
+func (b *onCloseBody) Close() error {
+	b.done()
+	return b.ReadCloser.Close()
+}
+
+func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
+	// Verifies that each response body is closed before the next request is sent.
+	// If defer were used inside the loop (function-scoped), multiple bodies would
+	// be open simultaneously. The bodyTrackingTransport detects this directly,
+	// without relying on connection-pool reuse or RemoteAddr heuristics.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
-		if r.URL.Path == "/tags" {
-			mu.Lock()
-			tagAddrs[r.RemoteAddr] = true
-			mu.Unlock()
-		}
 		page := r.URL.Query().Get("page")
 		switch r.URL.Path {
 		case "/notes":
@@ -275,19 +302,15 @@ func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.MaxIdleConnsPerHost = 1
-
-	c := joplin.NewHTTPClientWithTransport(srv.URL, "token", "", "", transport)
+	tracker := &bodyTrackingTransport{inner: http.DefaultTransport}
+	c := joplin.NewHTTPClientWithTransport(srv.URL, "token", "", "", tracker)
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	mu.Lock()
-	defer mu.Unlock()
-	if len(tagAddrs) > 1 {
-		t.Errorf("body not closed per iteration: %d distinct connections used for /tags (want 1)", len(tagAddrs))
+	if got := tracker.maxConcurrent.Load(); got > 1 {
+		t.Errorf("body not closed per iteration: up to %d bodies open concurrently (want ≤1)", got)
 	}
 }
 
