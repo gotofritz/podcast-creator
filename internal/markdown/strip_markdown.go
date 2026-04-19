@@ -3,15 +3,15 @@ package markdown
 import "regexp"
 
 var (
-	reFencedCode  = regexp.MustCompile("(?s)```.*?```")
-	reInlineCode  = regexp.MustCompile("`([^`]+)`")
-	reImage       = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
-	reLink        = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
-	reTable       = regexp.MustCompile(`(?m)^\|.*\|$`)
-	reBold        = regexp.MustCompile(`\*\*([^*]+)\*\*`)
-	reItalicStar  = regexp.MustCompile(`\*([^*]+)\*`)
-	reItalicUnd   = regexp.MustCompile(`_([^_]+)_`)
-	reBlankLines  = regexp.MustCompile(`\n{3,}`)
+	reFencedCode = regexp.MustCompile("(?s)```.*?```")
+	reInlineCode = regexp.MustCompile("`([^`]+)`")
+	reImage      = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
+	reLink       = regexp.MustCompile(`\[([^\]]+)\]\([^)]*\)`)
+	reTable      = regexp.MustCompile(`(?m)^\|.*\|$`)
+	reBold       = regexp.MustCompile(`\*\*([^*]+)\*\*`)
+	reItalicStar = regexp.MustCompile(`\*([^*]+)\*`)
+	reItalicUnd  = regexp.MustCompile(`_([^_]+)_`)
+	reBlankLines = regexp.MustCompile(`\n{3,}`)
 )
 
 // StripMarkdown removes markdown syntax from s, keeping human-readable text.
