@@ -10,18 +10,25 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
+func emptyTags(w http.ResponseWriter) {
+	json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+}
+
 func TestSearchNotes_ReturnsNotes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/notes" {
+		switch r.URL.Path {
+		case "/notes":
+			json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+				"items": []map[string]any{
+					{"id": "abc", "title": "Article One", "user_created_time": 1700000000000},
+				},
+				"has_more": false,
+			})
+		case "/tags":
+			emptyTags(w)
+		default:
 			http.NotFound(w, r)
-			return
 		}
-		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
-			"items": []map[string]any{
-				{"id": "abc", "title": "Article One", "user_created_time": 1700000000000},
-			},
-			"has_more": false,
-		})
 	}))
 	defer srv.Close()
 
@@ -44,6 +51,10 @@ func TestSearchNotes_ReturnsNotes(t *testing.T) {
 func TestSearchNotes_PassesTokenAndLimit(t *testing.T) {
 	var gotQuery string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tags" {
+			emptyTags(w)
+			return
+		}
 		gotQuery = r.URL.RawQuery
 		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
 	}))
@@ -61,6 +72,50 @@ func TestSearchNotes_PassesTokenAndLimit(t *testing.T) {
 		if !containsParam(gotQuery, want) {
 			t.Errorf("query %q missing %q", gotQuery, want)
 		}
+	}
+}
+
+func TestSearchNotes_ExcludesQueuedAndPublished(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "n1", "title": "Keep me"},
+					{"id": "n2", "title": "Already queued"},
+					{"id": "n3", "title": "Already published"},
+				},
+				"has_more": false,
+			})
+		case "/tags":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "tq", "title": "podcast:queued"},
+					{"id": "tp", "title": "podcast:published"},
+				},
+				"has_more": false,
+			})
+		case "/tags/tq/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "n2"}}, "has_more": false})
+		case "/tags/tp/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "n3"}}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 {
+		t.Fatalf("want 1 note, got %d: %+v", len(notes), notes)
+	}
+	if notes[0].ID != "n1" {
+		t.Errorf("wrong note returned: got %q", notes[0].ID)
 	}
 }
 

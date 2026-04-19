@@ -29,9 +29,14 @@ func NewHTTPClient(baseURL, token, tagQueued, tagPublished string) *HTTPClient {
 	}
 }
 
-type searchResponse struct {
-	Items   []Note `json:"items"`
-	HasMore bool   `json:"has_more"`
+type listResponse[T any] struct {
+	Items   []T  `json:"items"`
+	HasMore bool `json:"has_more"`
+}
+
+type tagItem struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // SearchNotes returns up to limit notes ordered by creation date descending.
@@ -63,11 +68,111 @@ func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error)
 		return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
 	}
 
-	var result searchResponse
+	var result listResponse[Note]
 	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
 		return nil, err
 	}
-	return result.Items, nil
+
+	excluded, err := c.taggedNoteIDs(ctx, c.tagQueued, c.tagPublished)
+	if err != nil {
+		return nil, err
+	}
+	if len(excluded) == 0 {
+		return result.Items, nil
+	}
+	notes := result.Items[:0]
+	for _, n := range result.Items {
+		if !excluded[n.ID] {
+			notes = append(notes, n)
+		}
+	}
+	return notes, nil
+}
+
+// taggedNoteIDs returns a set of note IDs that carry any of the given tag names.
+func (c *HTTPClient) taggedNoteIDs(ctx context.Context, tagNames ...string) (map[string]bool, error) {
+	tagIDs, err := c.findTagIDs(ctx, tagNames...)
+	if err != nil {
+		return nil, err
+	}
+	excluded := make(map[string]bool)
+	for _, tagID := range tagIDs {
+		ids, err := c.noteIDsForTag(ctx, tagID)
+		if err != nil {
+			return nil, err
+		}
+		for _, id := range ids {
+			excluded[id] = true
+		}
+	}
+	return excluded, nil
+}
+
+// findTagIDs returns the Joplin tag IDs matching any of the given tag names.
+func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string, error) {
+	want := make(map[string]bool, len(names))
+	for _, n := range names {
+		want[n] = true
+	}
+
+	u := c.baseURL + "/tags?token=" + c.token
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
+	}
+
+	var result listResponse[tagItem]
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, t := range result.Items {
+		if want[t.Title] {
+			ids = append(ids, t.ID)
+		}
+	}
+	return ids, nil
+}
+
+// noteIDsForTag returns the IDs of all notes carrying the given tag ID.
+func (c *HTTPClient) noteIDsForTag(ctx context.Context, tagID string) ([]string, error) {
+	u := fmt.Sprintf("%s/tags/%s/notes?token=%s&fields=id", c.baseURL, tagID, c.token)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		body, _ := io.ReadAll(resp.Body)
+		return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
+	}
+
+	var result listResponse[struct {
+		ID string `json:"id"`
+	}]
+	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+		return nil, err
+	}
+	ids := make([]string, len(result.Items))
+	for i, item := range result.Items {
+		ids[i] = item.ID
+	}
+	return ids, nil
 }
 
 // GetNoteBody returns the markdown body of a single note.
