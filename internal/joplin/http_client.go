@@ -127,7 +127,7 @@ func (c *HTTPClient) buildURL(path string, extra url.Values) (string, error) {
 	q.Set("token", c.token)
 	for k, vs := range extra {
 		for _, v := range vs {
-			q.Set(k, v)
+			q.Add(k, v)
 		}
 	}
 	u.RawQuery = q.Encode()
