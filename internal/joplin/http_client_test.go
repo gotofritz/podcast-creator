@@ -164,8 +164,6 @@ func TestSearchNotes_EmptyTagNamesDoNotExcludeNotes(t *testing.T) {
 				"items":    []map[string]any{{"id": "tempty", "title": ""}},
 				"has_more": false,
 			})
-		case "/tags/tempty/notes":
-			encode(map[string]any{"items": []map[string]any{{"id": "n1"}}, "has_more": false})
 		default:
 			http.NotFound(w, r)
 		}
