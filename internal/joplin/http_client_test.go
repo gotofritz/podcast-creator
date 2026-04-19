@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/user/podcast-creator/internal/joplin"
@@ -72,6 +73,31 @@ func TestSearchNotes_PassesTokenAndLimit(t *testing.T) {
 		if !containsParam(gotQuery, want) {
 			t.Errorf("query %q missing %q", gotQuery, want)
 		}
+	}
+}
+
+func TestSearchNotes_URLEncodesToken(t *testing.T) {
+	var gotTagsQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/notes":
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+		case "/tags":
+			gotTagsQuery = r.URL.RawQuery
+			emptyTags(w)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "tok en+with&special=chars", "", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(gotTagsQuery, "tok en") {
+		t.Errorf("token was not URL-encoded in /tags query: %q", gotTagsQuery)
 	}
 }
 

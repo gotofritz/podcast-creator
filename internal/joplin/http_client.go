@@ -41,19 +41,17 @@ type tagItem struct {
 
 // SearchNotes returns up to limit notes ordered by creation date descending.
 func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error) {
-	u, err := url.Parse(c.baseURL + "/notes")
+	rawURL, err := c.buildURL("/notes", url.Values{
+		"limit":     {fmt.Sprintf("%d", limit)},
+		"order_by":  {"user_created_time"},
+		"order_dir": {"DESC"},
+		"fields":    {"id,title,user_created_time,source_url"},
+	})
 	if err != nil {
 		return nil, err
 	}
-	q := u.Query()
-	q.Set("token", c.token)
-	q.Set("limit", fmt.Sprintf("%d", limit))
-	q.Set("order_by", "user_created_time")
-	q.Set("order_dir", "DESC")
-	q.Set("fields", "id,title,user_created_time,source_url")
-	u.RawQuery = q.Encode()
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -108,6 +106,23 @@ func (c *HTTPClient) taggedNoteIDs(ctx context.Context, tagNames ...string) (map
 	return excluded, nil
 }
 
+// buildURL constructs an API URL for the given path with the token and any extra params.
+func (c *HTTPClient) buildURL(path string, extra url.Values) (string, error) {
+	u, err := url.Parse(c.baseURL + path)
+	if err != nil {
+		return "", err
+	}
+	q := u.Query()
+	q.Set("token", c.token)
+	for k, vs := range extra {
+		for _, v := range vs {
+			q.Set(k, v)
+		}
+	}
+	u.RawQuery = q.Encode()
+	return u.String(), nil
+}
+
 // findTagIDs returns the Joplin tag IDs matching any of the given tag names.
 func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string, error) {
 	want := make(map[string]bool, len(names))
@@ -115,8 +130,11 @@ func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string,
 		want[n] = true
 	}
 
-	u := c.baseURL + "/tags?token=" + c.token
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	rawURL, err := c.buildURL("/tags", nil)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -146,8 +164,11 @@ func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string,
 
 // noteIDsForTag returns the IDs of all notes carrying the given tag ID.
 func (c *HTTPClient) noteIDsForTag(ctx context.Context, tagID string) ([]string, error) {
-	u := fmt.Sprintf("%s/tags/%s/notes?token=%s&fields=id", c.baseURL, tagID, c.token)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
+	rawURL, err := c.buildURL("/tags/"+tagID+"/notes", url.Values{"fields": {"id"}})
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
