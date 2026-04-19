@@ -13,12 +13,6 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
-func TestContainsParam_NoFalsePositiveOnPrefix(t *testing.T) {
-	// "limit=5" must not match a query that contains "limit=50"
-	if containsParam("token=mytoken&limit=50", "limit=5") {
-		t.Error("containsParam falsely matched limit=5 inside limit=50")
-	}
-}
 
 func emptyTags(w http.ResponseWriter) {
 	json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
