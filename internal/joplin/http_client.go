@@ -172,7 +172,7 @@ func (c *HTTPClient) noteIDsForTag(ctx context.Context, tagID string) ([]string,
 	}
 	var ids []string
 	for page := 1; ; page++ {
-		rawURL, err := c.buildURL("/tags/"+tagID+"/notes", url.Values{
+		rawURL, err := c.buildURL("/tags/"+url.PathEscape(tagID)+"/notes", url.Values{
 			"fields": {"id"},
 			"page":   {fmt.Sprintf("%d", page)},
 		})

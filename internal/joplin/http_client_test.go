@@ -13,7 +13,6 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
-
 func emptyTags(w http.ResponseWriter) {
 	json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
 }
@@ -105,6 +104,36 @@ func TestSearchNotes_URLEncodesToken(t *testing.T) {
 	}
 	if strings.Contains(gotTagsQuery, "tok en") {
 		t.Errorf("token was not URL-encoded in /tags query: %q", gotTagsQuery)
+	}
+}
+
+func TestSearchNotes_PathEscapesTagID(t *testing.T) {
+	var gotEscapedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		// Route on EscapedPath so %2F-encoded slashes are not decoded before matching.
+		switch r.URL.EscapedPath() {
+		case "/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "n1"}}, "has_more": false})
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "../../evil", "title": "podcast:queued"}},
+				"has_more": false,
+			})
+		default:
+			gotEscapedPath = r.URL.EscapedPath()
+			encode(map[string]any{"items": []any{}, "has_more": false})
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(gotEscapedPath, "../") {
+		t.Errorf("tag ID was not path-escaped: raw request path was %q", gotEscapedPath)
 	}
 }
 
