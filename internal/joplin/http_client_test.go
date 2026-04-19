@@ -181,6 +181,87 @@ func TestSearchNotes_500ReturnsError(t *testing.T) {
 	}
 }
 
+func TestSearchNotes_PaginatesTags(t *testing.T) {
+	// Tags span two pages; podcast:queued is on page 2.
+	// If pagination is broken, n2 will not be excluded.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		page := r.URL.Query().Get("page")
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "n1"}, {"id": "n2"}},
+				"has_more": false,
+			})
+		case "/tags":
+			if page == "2" {
+				encode(map[string]any{
+					"items":    []map[string]any{{"id": "tq", "title": "podcast:queued"}},
+					"has_more": false,
+				})
+			} else {
+				encode(map[string]any{
+					"items":    []map[string]any{{"id": "other", "title": "something-else"}},
+					"has_more": true,
+				})
+			}
+		case "/tags/tq/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "n2"}}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].ID != "n1" {
+		t.Errorf("expected only n1, got %+v", notes)
+	}
+}
+
+func TestSearchNotes_PaginatesTagNotes(t *testing.T) {
+	// Notes under a tag span two pages; n2 is on page 2.
+	// If pagination is broken, n2 passes through the filter.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		page := r.URL.Query().Get("page")
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "n1"}, {"id": "n2"}},
+				"has_more": false,
+			})
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tq", "title": "podcast:queued"}},
+				"has_more": false,
+			})
+		case "/tags/tq/notes":
+			if page == "2" {
+				encode(map[string]any{"items": []map[string]any{{"id": "n2"}}, "has_more": false})
+			} else {
+				encode(map[string]any{"items": []map[string]any{{"id": "other"}}, "has_more": true})
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 || notes[0].ID != "n1" {
+		t.Errorf("expected only n1, got %+v", notes)
+	}
+}
+
 // containsParam checks that query (a raw URL query string) contains key=value exactly.
 func containsParam(query, param string) bool {
 	vals, err := url.ParseQuery(query)

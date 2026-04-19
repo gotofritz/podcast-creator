@@ -124,74 +124,90 @@ func (c *HTTPClient) buildURL(path string, extra url.Values) (string, error) {
 }
 
 // findTagIDs returns the Joplin tag IDs matching any of the given tag names.
+// Paginates through all pages until has_more is false.
 func (c *HTTPClient) findTagIDs(ctx context.Context, names ...string) ([]string, error) {
 	want := make(map[string]bool, len(names))
 	for _, n := range names {
 		want[n] = true
 	}
 
-	rawURL, err := c.buildURL("/tags", nil)
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
-	}
-
-	var result listResponse[tagItem]
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
-	}
 	var ids []string
-	for _, t := range result.Items {
-		if want[t.Title] {
-			ids = append(ids, t.ID)
+	for page := 1; ; page++ {
+		rawURL, err := c.buildURL("/tags", url.Values{"page": {fmt.Sprintf("%d", page)}})
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close() //nolint:errcheck
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			body, _ := io.ReadAll(resp.Body)
+			return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
+		}
+
+		var result listResponse[tagItem]
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			return nil, err
+		}
+		for _, t := range result.Items {
+			if want[t.Title] {
+				ids = append(ids, t.ID)
+			}
+		}
+		if !result.HasMore {
+			break
 		}
 	}
 	return ids, nil
 }
 
 // noteIDsForTag returns the IDs of all notes carrying the given tag ID.
+// Paginates through all pages until has_more is false.
 func (c *HTTPClient) noteIDsForTag(ctx context.Context, tagID string) ([]string, error) {
-	rawURL, err := c.buildURL("/tags/"+tagID+"/notes", url.Values{"fields": {"id"}})
-	if err != nil {
-		return nil, err
-	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
-	if err != nil {
-		return nil, err
-	}
-	resp, err := c.http.Do(req)
-	if err != nil {
-		return nil, err
-	}
-	defer resp.Body.Close() //nolint:errcheck
-
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		body, _ := io.ReadAll(resp.Body)
-		return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
-	}
-
-	var result listResponse[struct {
+	type noteID struct {
 		ID string `json:"id"`
-	}]
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
-		return nil, err
 	}
-	ids := make([]string, len(result.Items))
-	for i, item := range result.Items {
-		ids[i] = item.ID
+	var ids []string
+	for page := 1; ; page++ {
+		rawURL, err := c.buildURL("/tags/"+tagID+"/notes", url.Values{
+			"fields": {"id"},
+			"page":   {fmt.Sprintf("%d", page)},
+		})
+		if err != nil {
+			return nil, err
+		}
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, rawURL, nil)
+		if err != nil {
+			return nil, err
+		}
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return nil, err
+		}
+		defer resp.Body.Close() //nolint:errcheck
+
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			body, _ := io.ReadAll(resp.Body)
+			return nil, fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
+		}
+
+		var result listResponse[noteID]
+		if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+			return nil, err
+		}
+		for _, item := range result.Items {
+			ids = append(ids, item.ID)
+		}
+		if !result.HasMore {
+			break
+		}
 	}
 	return ids, nil
 }
