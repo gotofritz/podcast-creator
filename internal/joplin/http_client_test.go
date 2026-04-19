@@ -95,10 +95,16 @@ func TestSearchNotes_URLEncodesToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "tok en+with&special=chars", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "tok en+with&special=chars", "podcast:queued", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if gotNotesQuery == "" {
+		t.Fatal("/notes was never called — test is not exercising the code path")
+	}
+	if gotTagsQuery == "" {
+		t.Fatal("/tags was never called — test is not exercising the encoding assertion")
 	}
 	if strings.Contains(gotNotesQuery, "tok en") {
 		t.Errorf("token was not URL-encoded in /notes query: %q", gotNotesQuery)
