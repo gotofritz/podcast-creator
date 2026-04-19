@@ -5,11 +5,19 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/user/podcast-creator/internal/joplin"
 )
+
+func TestContainsParam_NoFalsePositiveOnPrefix(t *testing.T) {
+	// "limit=5" must not match a query that contains "limit=50"
+	if containsParam("token=mytoken&limit=50", "limit=5") {
+		t.Error("containsParam falsely matched limit=5 inside limit=50")
+	}
+}
 
 func emptyTags(w http.ResponseWriter) {
 	json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
@@ -173,19 +181,15 @@ func TestSearchNotes_500ReturnsError(t *testing.T) {
 	}
 }
 
+// containsParam checks that query (a raw URL query string) contains key=value exactly.
 func containsParam(query, param string) bool {
-	return len(query) >= len(param) && (query == param ||
-		len(query) > len(param) && (query[:len(param)+1] == param+"&" ||
-			query[len(query)-len(param)-1:] == "&"+param ||
-			containsSubstring(query, "&"+param+"&") ||
-			containsSubstring(query, "&"+param)))
-}
-
-func containsSubstring(s, sub string) bool {
-	for i := 0; i <= len(s)-len(sub); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
+	vals, err := url.ParseQuery(query)
+	if err != nil {
+		return false
 	}
-	return false
+	kv := strings.SplitN(param, "=", 2)
+	if len(kv) != 2 {
+		return false
+	}
+	return vals.Get(kv[0]) == kv[1]
 }
