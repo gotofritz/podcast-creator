@@ -284,6 +284,8 @@ func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
 	// If defer were used inside the loop (function-scoped), multiple bodies would
 	// be open simultaneously. The bodyTrackingTransport detects this directly,
 	// without relying on connection-pool reuse or RemoteAddr heuristics.
+	// Uses a non-empty tagQueued so findTagIDs actually paginates /tags.
+	var tagPagesFetched int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
 		page := r.URL.Query().Get("page")
@@ -291,6 +293,7 @@ func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
 		case "/notes":
 			encode(map[string]any{"items": []any{}, "has_more": false})
 		case "/tags":
+			tagPagesFetched++
 			if page == "2" {
 				encode(map[string]any{"items": []any{}, "has_more": false})
 			} else {
@@ -303,12 +306,15 @@ func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
 	defer srv.Close()
 
 	tracker := &bodyTrackingTransport{inner: http.DefaultTransport}
-	c := joplin.NewHTTPClientWithTransport(srv.URL, "token", "", "", tracker)
+	c := joplin.NewHTTPClientWithTransport(srv.URL, "token", "podcast:queued", "", tracker)
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
 	}
 
+	if tagPagesFetched < 2 {
+		t.Fatalf("expected at least 2 /tags pages to be fetched (got %d) — test is not exercising pagination", tagPagesFetched)
+	}
 	if got := tracker.maxConcurrent.Load(); got > 1 {
 		t.Errorf("body not closed per iteration: up to %d bodies open concurrently (want ≤1)", got)
 	}
