@@ -1,6 +1,7 @@
 package joplin
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -224,7 +225,65 @@ func (c *HTTPClient) GetNoteBody(ctx context.Context, noteID string) (string, er
 	return note.Body, nil
 }
 
+// postJSON marshals payload, POSTs to rawURL, checks status, and optionally
+// decodes the response into out (pass nil to discard the body).
+func (c *HTTPClient) postJSON(ctx context.Context, rawURL string, payload, out any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("joplin API error: %s: %s", resp.Status, b)
+	}
+	if out != nil {
+		return json.NewDecoder(resp.Body).Decode(out)
+	}
+	return nil
+}
+
 // AddTag adds a tag to a note by tag name, creating the tag if needed.
 func (c *HTTPClient) AddTag(ctx context.Context, noteID string, tagName string) error {
-	return fmt.Errorf("not implemented")
+	if noteID == "" {
+		return fmt.Errorf("noteID must not be empty")
+	}
+	if tagName == "" {
+		return fmt.Errorf("tagName must not be empty")
+	}
+
+	tagIDs, err := c.findTagIDs(ctx, tagName)
+	if err != nil {
+		return err
+	}
+
+	var tagID string
+	if len(tagIDs) > 0 {
+		tagID = tagIDs[0]
+	} else {
+		createURL, err := c.buildURL("/tags", nil)
+		if err != nil {
+			return err
+		}
+		var created tagItem
+		if err := c.postJSON(ctx, createURL, map[string]string{"title": tagName}, &created); err != nil {
+			return err
+		}
+		tagID = created.ID
+	}
+
+	linkURL, err := c.buildURL("/tags/"+url.PathEscape(tagID)+"/notes", nil)
+	if err != nil {
+		return err
+	}
+	return c.postJSON(ctx, linkURL, map[string]string{"id": noteID}, nil)
 }
