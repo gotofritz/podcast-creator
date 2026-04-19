@@ -625,8 +625,8 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~5~~  | ~~markdown~~ | ~~`CapWords`~~ | ~~none~~ |
 | ~~6~~  | ~~markdown~~ | ~~`Parse`~~ | ~~1–5~~ |
 | ~~7~~  | ~~markdown~~ | ~~`SpeakableText` test~~ | ~~6~~ |
-| 8  | joplin   | `HTTPClient.SearchNotes` | none — **in progress** |
-| 9  | joplin   | `HTTPClient.GetNoteBody` | none |
+| ~~8~~  | ~~joplin~~   | ~~`HTTPClient.SearchNotes`~~ | ~~none~~ |
+| ~~9~~  | ~~joplin~~   | ~~`HTTPClient.GetNoteBody`~~ | ~~none~~ |
 | 10 | joplin   | `HTTPClient.AddTag` | none |
 | 11 | episode  | `Meta`, `WriteTo`, `ReadMeta` | yaml.v3 |
 | 12 | episode  | `Slugify` | none |

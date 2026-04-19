@@ -510,6 +510,101 @@ func TestSearchNotes_DoesNotPaginateNotes(t *testing.T) {
 	}
 }
 
+func TestGetNoteBody_ReturnsBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"id": "abc", "body": "# Hello\n\nWorld."}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	body, err := c.GetNoteBody(context.Background(), "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if body != "# Hello\n\nWorld." {
+		t.Errorf("got %q", body)
+	}
+}
+
+func TestGetNoteBody_PassesTokenAndRequestsBodyField(t *testing.T) {
+	var gotQuery string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotQuery = r.URL.RawQuery
+		json.NewEncoder(w).Encode(map[string]any{"id": "abc", "body": "text"}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "mytoken", "", "")
+	_, err := c.GetNoteBody(context.Background(), "abc")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !containsParam(gotQuery, "token=mytoken") {
+		t.Errorf("token missing from query: %q", gotQuery)
+	}
+	if !containsParam(gotQuery, "fields=id,body") {
+		t.Errorf("fields=id,body missing from query: %q", gotQuery)
+	}
+}
+
+func TestGetNoteBody_UsesCorrectPath(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		json.NewEncoder(w).Encode(map[string]any{"id": "note42", "body": "text"}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	_, err := c.GetNoteBody(context.Background(), "note42")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/notes/note42" {
+		t.Errorf("expected path /notes/note42, got %q", gotPath)
+	}
+}
+
+func TestGetNoteBody_PathEscapesNoteID(t *testing.T) {
+	var gotEscapedPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotEscapedPath = r.URL.EscapedPath()
+		json.NewEncoder(w).Encode(map[string]any{"id": "x", "body": "text"}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	_, err := c.GetNoteBody(context.Background(), "../../evil")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(gotEscapedPath, "../") {
+		t.Errorf("note ID not path-escaped: got %q", gotEscapedPath)
+	}
+}
+
+func TestGetNoteBody_NonOKReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+		w.Write([]byte(`{"error":"not found"}`)) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	_, err := c.GetNoteBody(context.Background(), "missing")
+	if err == nil {
+		t.Fatal("expected error for 404, got nil")
+	}
+}
+
+func TestGetNoteBody_EmptyIDReturnsError(t *testing.T) {
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	_, err := c.GetNoteBody(context.Background(), "")
+	if err == nil {
+		t.Fatal("expected error for empty note ID, got nil")
+	}
+}
+
 // containsParam checks that query (a raw URL query string) contains key=value exactly.
 func containsParam(query, param string) bool {
 	vals, err := url.ParseQuery(query)

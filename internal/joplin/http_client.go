@@ -208,7 +208,20 @@ func (c *HTTPClient) noteIDsForTag(ctx context.Context, tagID string) ([]string,
 
 // GetNoteBody returns the markdown body of a single note.
 func (c *HTTPClient) GetNoteBody(ctx context.Context, noteID string) (string, error) {
-	return "", fmt.Errorf("not implemented")
+	if noteID == "" {
+		return "", fmt.Errorf("noteID must not be empty")
+	}
+	rawURL, err := c.buildURL("/notes/"+url.PathEscape(noteID), url.Values{
+		"fields": {"id,body"},
+	})
+	if err != nil {
+		return "", err
+	}
+	var note Note
+	if err := c.fetchPage(ctx, rawURL, &note); err != nil {
+		return "", err
+	}
+	return note.Body, nil
 }
 
 // AddTag adds a tag to a note by tag name, creating the tag if needed.
