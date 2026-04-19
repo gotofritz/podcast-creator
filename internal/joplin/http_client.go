@@ -89,7 +89,7 @@ func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error)
 	if len(excluded) == 0 {
 		return result.Items, nil
 	}
-	notes := result.Items[:0]
+	notes := make([]Note, 0, len(result.Items))
 	for _, n := range result.Items {
 		if !excluded[n.ID] {
 			notes = append(notes, n)
