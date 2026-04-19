@@ -64,6 +64,34 @@ func TestSearchNotes_PassesTokenAndLimit(t *testing.T) {
 	}
 }
 
+func TestSearchNotes_401ReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":"Invalid token"}`)) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "badtoken", "", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err == nil {
+		t.Fatal("expected error for 401, got nil")
+	}
+}
+
+func TestSearchNotes_500ReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		w.Write([]byte(`{"error":"internal error"}`)) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err == nil {
+		t.Fatal("expected error for 500, got nil")
+	}
+}
+
 func containsParam(query, param string) bool {
 	return len(query) >= len(param) && (query == param ||
 		len(query) > len(param) && (query[:len(param)+1] == param+"&" ||
