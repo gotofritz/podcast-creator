@@ -321,6 +321,33 @@ func (b *onCloseBody) Close() error {
 	return err
 }
 
+func TestSearchNotes_TagNotesEndpoint500ReturnsError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{"items": []any{}, "has_more": false})
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tq", "title": "podcast:queued"}},
+				"has_more": false,
+			})
+		case "/tags/tq/notes":
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":"db error"}`)) //nolint:errcheck
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	_, err := c.SearchNotes(context.Background(), 10)
+	if err == nil {
+		t.Fatal("expected error when /tags/{id}/notes returns 500, got nil")
+	}
+}
+
 func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
 	// Verifies that each response body is closed before the next request is sent.
 	// If defer were used inside the loop (function-scoped), multiple bodies would
