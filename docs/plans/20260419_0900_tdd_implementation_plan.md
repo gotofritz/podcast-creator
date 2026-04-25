@@ -490,7 +490,7 @@ Calls `feed.ScanMetas` → `feed.Build` → writes `output/feed.xml`.
 
 ---
 
-## Cycle 19 — `podcast generate` command
+## ~~Cycle 19 — `podcast generate` command~~
 
 **Red — `cmd/generate_test.go`:**
 ```go
@@ -636,7 +636,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~16~~ | ~~git~~      | ~~`Publish`~~ | ~~none~~ |
 | ~~17~~ | ~~cmd~~      | ~~`podcast list`~~ | ~~episode, feed~~ |
 | ~~18~~ | ~~cmd~~      | ~~`podcast feed`~~ | ~~feed~~ |
-| 19 | cmd      | `podcast generate` | joplin, tts, markdown, episode |
+| ~~19~~ | ~~cmd~~      | ~~`podcast generate`~~ | ~~joplin, tts, markdown, episode~~ |
 | 20 | cmd      | `podcast archive` | episode |
 | 21 | cmd      | `podcast select` | joplin |
 | 22 | cmd      | `podcast publish` | git |
