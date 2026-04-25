@@ -60,3 +60,23 @@ func TestScanMetas_NonexistentDir(t *testing.T) {
 		t.Error("want error for nonexistent directory, got nil")
 	}
 }
+
+func TestScanMetas_SameTimestampOrderedBySlug(t *testing.T) {
+	dir := t.TempDir()
+	ts := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
+	for _, slug := range []string{"zebra", "apple", "mango"} {
+		m := episode.Meta{Title: slug, Slug: slug, PublishedAt: ts}
+		m.WriteTo(dir)
+	}
+
+	metas, err := ScanMetas(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metas) != 3 {
+		t.Fatalf("want 3, got %d", len(metas))
+	}
+	if metas[0].Slug != "apple" || metas[1].Slug != "mango" || metas[2].Slug != "zebra" {
+		t.Errorf("want apple, mango, zebra; got %s, %s, %s", metas[0].Slug, metas[1].Slug, metas[2].Slug)
+	}
+}

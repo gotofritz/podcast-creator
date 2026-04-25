@@ -30,8 +30,12 @@ func ScanMetas(dir string) ([]episode.Meta, error) {
 		metas = append(metas, *m)
 	}
 
-	sort.Slice(metas, func(i, j int) bool {
-		return metas[i].PublishedAt.After(metas[j].PublishedAt)
+	sort.SliceStable(metas, func(i, j int) bool {
+		ti, tj := metas[i].PublishedAt, metas[j].PublishedAt
+		if !ti.Equal(tj) {
+			return ti.After(tj)
+		}
+		return metas[i].Slug < metas[j].Slug
 	})
 
 	return metas, nil
