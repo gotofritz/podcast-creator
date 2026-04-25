@@ -210,3 +210,82 @@ func TestSayProvider_CleanupOnFFmpegFailure(t *testing.T) {
 		t.Error("aiff temp file should have been removed after ffmpeg failure")
 	}
 }
+
+func TestSayProvider_CleanupOnFFprobeFailure(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out.mp3")
+
+	probeAttempt := 0
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+		switch name {
+		case "ffmpeg":
+			// Simulate ffmpeg writing the MP3.
+			if err := os.WriteFile(outPath, []byte("fake mp3"), 0644); err != nil {
+				t.Fatalf("could not create fixture MP3: %v", err)
+			}
+			return osexec.CommandContext(ctx, "true")
+		case "ffprobe":
+			probeAttempt++
+			if probeAttempt == 1 {
+				return osexec.CommandContext(ctx, "false") // first attempt fails
+			}
+			return echoCmd(ctx, "3.5") // retry succeeds
+		default:
+			return osexec.CommandContext(ctx, "true")
+		}
+	}
+
+	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
+
+	// First call: ffprobe fails → outPath must be removed.
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err == nil {
+		t.Fatal("expected error on first call, got nil")
+	}
+	if _, err := os.Stat(outPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("outPath must be removed after ffprobe failure so a retry is not blocked")
+	}
+
+	// Second call: no stale file present, ffprobe now succeeds → must not fail.
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err != nil {
+		t.Fatalf("retry returned unexpected error: %v", err)
+	}
+}
+
+func TestSayProvider_CleanupOnParseFailure(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out.mp3")
+
+	probeAttempt := 0
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+		switch name {
+		case "ffmpeg":
+			if err := os.WriteFile(outPath, []byte("fake mp3"), 0644); err != nil {
+				t.Fatalf("could not create fixture MP3: %v", err)
+			}
+			return osexec.CommandContext(ctx, "true")
+		case "ffprobe":
+			probeAttempt++
+			if probeAttempt == 1 {
+				return echoCmd(ctx, "not-a-number") // first attempt: unparseable
+			}
+			return echoCmd(ctx, "5.0") // retry succeeds
+		default:
+			return osexec.CommandContext(ctx, "true")
+		}
+	}
+
+	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
+
+	// First call: ParseFloat fails → outPath must be removed.
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err == nil {
+		t.Fatal("expected parse error on first call, got nil")
+	}
+	if _, err := os.Stat(outPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("outPath must be removed after parse failure so a retry is not blocked")
+	}
+
+	// Second call: no stale file, probe returns valid output → must succeed.
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err != nil {
+		t.Fatalf("retry returned unexpected error: %v", err)
+	}
+}

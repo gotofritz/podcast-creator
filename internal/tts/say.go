@@ -19,7 +19,7 @@ type SayProvider struct {
 	execCmd execFunc
 }
 
-func (p *SayProvider) Synthesise(ctx context.Context, text, outPath string) (int, error) {
+func (p *SayProvider) Synthesise(ctx context.Context, text, outPath string) (dur int, outErr error) {
 	exec := p.execCmd
 	if exec == nil {
 		exec = osexec.CommandContext
@@ -34,6 +34,14 @@ func (p *SayProvider) Synthesise(ctx context.Context, text, outPath string) (int
 	if err := exec(ctx, "ffmpeg", "-i", aiff, "-codec:a", "libmp3lame", outPath).Run(); err != nil {
 		return 0, fmt.Errorf("ffmpeg: %w", err)
 	}
+
+	// outPath now exists. If anything below fails, remove it so a retry is not
+	// blocked by the stale MP3 (ffmpeg refuses to overwrite without -y).
+	defer func() {
+		if outErr != nil {
+			_ = os.Remove(outPath)
+		}
+	}()
 
 	out, err := exec(ctx, "ffprobe",
 		"-v", "error",
