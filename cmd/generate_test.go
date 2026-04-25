@@ -183,7 +183,7 @@ func TestGenerateCmd_ViperKeyNames(t *testing.T) {
 	t.Cleanup(viper.Reset)
 
 	generateCmd.SetContext(context.Background())
-	t.Cleanup(func() { generateCmd.SetContext(nil) })
+	t.Cleanup(func() { generateCmd.SetContext(context.TODO()) })
 
 	if err := generateCmd.RunE(generateCmd, nil); err != nil {
 		t.Fatalf("RunE returned error (wrong viper keys?): %v", err)
