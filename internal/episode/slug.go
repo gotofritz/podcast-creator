@@ -1,6 +1,7 @@
 package episode
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 )
@@ -10,10 +11,13 @@ var (
 	nonAlnum     = regexp.MustCompile(`[^a-z0-9]+`)
 )
 
-func Slugify(s string) string {
-	s = slugReplacer.Replace(s)
+func Slugify(input string) (string, error) {
+	s := slugReplacer.Replace(input)
 	s = strings.ToLower(s)
 	s = nonAlnum.ReplaceAllString(s, "-")
 	s = strings.Trim(s, "-")
-	return s
+	if s == "" {
+		return "", fmt.Errorf("slug: input %q produces an empty slug", input)
+	}
+	return s, nil
 }
