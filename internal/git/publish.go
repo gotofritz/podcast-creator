@@ -36,5 +36,8 @@ func Publish(dir, msg, remote, branch string, run runFunc) error {
 	if err := run(dir, "git", "commit", "-m", msg); err != nil {
 		return err
 	}
-	return run(dir, "git", "push", remote, branch)
+	// HEAD:<branch> pushes the current commit to the target ref regardless of
+	// which branch is checked out, avoiding stale pushes in detached-HEAD or
+	// mismatched-branch situations.
+	return run(dir, "git", "push", remote, "HEAD:"+branch)
 }

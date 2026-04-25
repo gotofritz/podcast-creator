@@ -32,8 +32,42 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	if !strings.Contains(ran[1], "commit") {
 		t.Error("missing git commit")
 	}
-	if ran[2] != "git push origin main" {
-		t.Errorf("expected 'git push origin main', got %q", ran[2])
+	if ran[2] != "git push origin HEAD:main" {
+		t.Errorf("expected 'git push origin HEAD:main', got %q", ran[2])
+	}
+}
+
+// TestPublish_PushUsesHEADRefspec verifies that the push refspec is HEAD:<branch>
+// regardless of what branch is currently checked out. The fakeRun captures the
+// exact arguments without touching the filesystem, so branch state is irrelevant
+// to the assertion — the point is that no local branch name is interpolated.
+func TestPublish_PushUsesHEADRefspec(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushArgs []string
+	fakeRun := func(dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			pushArgs = args
+		}
+		return nil
+	}
+
+	if err := Publish(dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatal(err)
+	}
+
+	// Must be exactly: push origin HEAD:main — no bare branch name.
+	want := []string{"push", "origin", "HEAD:main"}
+	if len(pushArgs) != len(want) {
+		t.Fatalf("push args = %v, want %v", pushArgs, want)
+	}
+	for i, w := range want {
+		if pushArgs[i] != w {
+			t.Errorf("push arg[%d] = %q, want %q", i, pushArgs[i], w)
+		}
 	}
 }
 
