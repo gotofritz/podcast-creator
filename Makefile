@@ -1,4 +1,4 @@
-.PHONY: build test test-race coverage coverage-html lint vet fmt tidy clean run-hello
+.PHONY: build test test-race coverage coverage-html lint vet fmt tidy clean
 
 # Build the binary
 build:
@@ -40,10 +40,6 @@ tidy:
 # Remove built binary
 clean:
 	rm -rf bin/
-
-# Smoke test
-run-hello:
-	go run . hello
 
 # Full check — run before committing
 check: fmt vet lint test

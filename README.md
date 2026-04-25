@@ -17,7 +17,6 @@ macOS `say` + `ffmpeg`, and publishes them as a podcast RSS feed via GitHub Page
 cp config.yaml config.local.yaml   # edit with your details
 export JOPLIN_API_TOKEN=your_token_here
 
-go run . hello                     # smoke test
 make build                         # build binary to bin/podcast
 ```
 
