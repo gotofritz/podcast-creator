@@ -53,3 +53,10 @@ func TestScanMetas_EmptyDir(t *testing.T) {
 		t.Fatalf("want 0, got %d", len(metas))
 	}
 }
+
+func TestScanMetas_NonexistentDir(t *testing.T) {
+	_, err := ScanMetas("/nonexistent/path/that/does/not/exist")
+	if err == nil {
+		t.Error("want error for nonexistent directory, got nil")
+	}
+}

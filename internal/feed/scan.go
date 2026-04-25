@@ -2,8 +2,10 @@ package feed
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"sort"
+	"strings"
 
 	"github.com/user/podcast-creator/internal/episode"
 )
@@ -11,16 +13,19 @@ import (
 // ScanMetas reads all *.meta.yaml files from dir and returns them sorted by
 // PublishedAt descending (newest first).
 func ScanMetas(dir string) ([]episode.Meta, error) {
-	matches, err := filepath.Glob(filepath.Join(dir, "*.meta.yaml"))
+	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("glob meta files: %w", err)
+		return nil, fmt.Errorf("scan output dir: %w", err)
 	}
 
-	metas := make([]episode.Meta, 0, len(matches))
-	for _, path := range matches {
-		m, err := episode.ReadMeta(path)
+	var metas []episode.Meta
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".meta.yaml") {
+			continue
+		}
+		m, err := episode.ReadMeta(filepath.Join(dir, e.Name()))
 		if err != nil {
-			return nil, fmt.Errorf("read %s: %w", path, err)
+			return nil, fmt.Errorf("read %s: %w", e.Name(), err)
 		}
 		metas = append(metas, *m)
 	}
