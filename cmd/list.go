@@ -28,12 +28,15 @@ func runList(outputDir string, w io.Writer) error {
 		return err
 	}
 	for _, m := range metas {
-		fmt.Fprintf(w, "%s  %s  %ds  %d bytes\n",
+		_, err := fmt.Fprintf(w, "%s  %s  %ds  %d bytes\n",
 			m.PublishedAt.Format("2006-01-02"),
 			m.Title,
 			m.DurationSeconds,
 			m.FileSizeBytes,
 		)
+		if err != nil {
+			return err
+		}
 	}
 	return nil
 }
