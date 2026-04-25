@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -123,6 +124,36 @@ func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
 
 	if len(fakeJoplin.taggedPublished) == 0 || !fakeJoplin.taggedPublished["n1"] {
 		t.Error("note n1 was not tagged as published")
+	}
+}
+
+func TestGenerateCmd_ProcessesAllQueuedNotes(t *testing.T) {
+	// Regression test: runGenerate must process every queued note, not just
+	// the first N. 12 notes exceeds any plausible hidden page-size cap.
+	const total = 12
+	dir := t.TempDir()
+
+	notes := make([]joplin.Note, total)
+	for i := range notes {
+		id := fmt.Sprintf("note-%02d", i)
+		title := fmt.Sprintf("Article %02d", i)
+		notes[i] = joplin.Note{
+			ID:    id,
+			Title: title,
+			Body:  "# " + title + "\n\nContent for " + title + ".",
+		}
+	}
+
+	if err := runGenerate(context.Background(), &fakeClient{queuedNotes: notes}, &fakeTTS{}, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	metas, err := feed.ScanMetas(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metas) != total {
+		t.Errorf("expected %d metas (all queued notes), got %d", total, len(metas))
 	}
 }
 
