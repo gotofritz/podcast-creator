@@ -8,7 +8,7 @@ import (
 
 func TestSayProvider_CallsCorrectCommands(t *testing.T) {
 	var cmds [][]string
-	fakeExec := func(name string, args ...string) *osexec.Cmd {
+	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
 		cmds = append(cmds, append([]string{name}, args...))
 		return osexec.Command("true")
 	}

@@ -8,7 +8,7 @@ import (
 	"strconv"
 )
 
-type execFunc func(name string, args ...string) *osexec.Cmd
+type execFunc func(ctx context.Context, name string, args ...string) *osexec.Cmd
 
 // SayProvider synthesises speech using macOS say and converts to MP3 via ffmpeg.
 type SayProvider struct {
@@ -17,19 +17,19 @@ type SayProvider struct {
 	execCmd execFunc
 }
 
-func (p *SayProvider) Synthesise(_ context.Context, text, outPath string) error {
+func (p *SayProvider) Synthesise(ctx context.Context, text, outPath string) error {
 	exec := p.execCmd
 	if exec == nil {
-		exec = osexec.Command
+		exec = osexec.CommandContext
 	}
 
 	aiff := outPath + ".aiff"
 	defer os.Remove(aiff)
 
-	if err := exec("say", "-v", p.Voice, "-r", strconv.Itoa(p.Rate), "-o", aiff, text).Run(); err != nil {
+	if err := exec(ctx, "say", "-v", p.Voice, "-r", strconv.Itoa(p.Rate), "-o", aiff, text).Run(); err != nil {
 		return fmt.Errorf("say: %w", err)
 	}
-	if err := exec("ffmpeg", "-i", aiff, "-codec:a", "libmp3lame", outPath).Run(); err != nil {
+	if err := exec(ctx, "ffmpeg", "-i", aiff, "-codec:a", "libmp3lame", outPath).Run(); err != nil {
 		return fmt.Errorf("ffmpeg: %w", err)
 	}
 	return nil
