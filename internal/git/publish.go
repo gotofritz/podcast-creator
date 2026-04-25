@@ -1,7 +1,10 @@
 package git
 
 import (
+	"fmt"
+	"os"
 	"os/exec"
+	"path/filepath"
 )
 
 type runFunc func(dir, name string, args ...string) error
@@ -12,11 +15,18 @@ func defaultRun(dir, name string, args ...string) error {
 	return cmd.Run()
 }
 
+// Publish stages all changes, commits, and pushes in the git repository rooted
+// at dir. dir must be the root of a standalone git repo (contains .git/), not a
+// subdirectory of another repo, so that generated podcast files are not subject
+// to a parent repo's .gitignore rules.
 func Publish(dir, msg string, run runFunc) error {
+	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
+		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
+	}
 	if run == nil {
 		run = defaultRun
 	}
-	if err := run(dir, "git", "add", "."); err != nil {
+	if err := run(dir, "git", "add", "-A"); err != nil {
 		return err
 	}
 	if err := run(dir, "git", "commit", "-m", msg); err != nil {
