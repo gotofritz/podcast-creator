@@ -1,4 +1,4 @@
-.PHONY: build test lint vet fmt tidy clean run-hello
+.PHONY: build test test-race coverage coverage-html lint vet fmt tidy clean
 
 # Build the binary
 build:
@@ -7,6 +7,17 @@ build:
 # Run all tests
 test:
 	go test ./... -v -count=1
+
+# Run tests and print total coverage percentage
+coverage:
+	go test ./... -coverprofile=coverage.out -count=1
+	go tool cover -func=coverage.out | tail -1
+	@rm -f coverage.out
+
+# Run tests and open HTML coverage report
+coverage-html:
+	go test ./... -coverprofile=coverage.out -count=1
+	go tool cover -html=coverage.out
 
 # Run tests with race detector
 test-race:
@@ -31,10 +42,6 @@ tidy:
 # Remove built binary
 clean:
 	rm -rf bin/
-
-# Smoke test
-run-hello:
-	go run . hello
 
 # Full check — run before committing
 check: fmt vet lint test

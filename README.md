@@ -17,7 +17,6 @@ macOS `say` + `ffmpeg`, and publishes them as a podcast RSS feed via GitHub Page
 cp config.yaml config.local.yaml   # edit with your details
 export JOPLIN_API_TOKEN=your_token_here
 
-go run . hello                     # smoke test
 make build                         # build binary to bin/podcast
 ```
 
@@ -39,9 +38,11 @@ podcast all                 # generate + feed + publish
 ## Development
 
 ```bash
-make test       # run tests
-make lint       # run golangci-lint
-make check      # fmt + vet + lint + test (run before committing)
+make test           # run tests
+make coverage       # run tests with per-package coverage summary
+make coverage-html  # run tests and open an HTML coverage report in the browser
+make lint           # run golangci-lint
+make check          # fmt + vet + lint + test (run before committing)
 ```
 
 ## Docs
