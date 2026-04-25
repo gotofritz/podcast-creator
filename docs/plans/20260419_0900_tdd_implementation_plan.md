@@ -412,7 +412,7 @@ Glob `*.meta.yaml`, read each, return slice sorted by `PublishedAt` descending.
 
 ---
 
-## Cycle 16 — Git: publish shell-out
+## ~~Cycle 16 — Git: publish shell-out~~
 
 **Package:** `internal/git`  _(new package)_
 
@@ -633,7 +633,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~13~~ | ~~tts~~      | ~~`SayProvider`~~ | ~~none~~ |
 | ~~14~~ | ~~feed~~     | ~~`Build`~~ | ~~episode~~ |
 | ~~15~~ | ~~feed~~     | ~~`ScanMetas`~~ | ~~episode~~ |
-| 16 | git      | `Publish` | none |
+| ~~16~~ | ~~git~~      | ~~`Publish`~~ | ~~none~~ |
 | 17 | cmd      | `podcast list` | episode, feed |
 | 18 | cmd      | `podcast feed` | feed |
 | 19 | cmd      | `podcast generate` | joplin, tts, markdown, episode |
