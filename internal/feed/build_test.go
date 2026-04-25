@@ -1,12 +1,47 @@
 package feed
 
 import (
+	"encoding/xml"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/user/podcast-creator/internal/episode"
 )
+
+// test-local structs for decoding the RSS output
+type rssDoc struct {
+	XMLName xml.Name   `xml:"rss"`
+	Channel rssChannel `xml:"channel"`
+}
+
+type rssChannel struct {
+	Title       string    `xml:"title"`
+	Description string    `xml:"description"`
+	Items       []rssItem `xml:"item"`
+}
+
+type rssItem struct {
+	Title     string       `xml:"title"`
+	PubDate   string       `xml:"pubDate"`
+	Enclosure rssEnclosure `xml:"enclosure"`
+	Duration  string       `xml:"http://www.itunes.com/dtds/podcast-1.0.dtd duration"`
+}
+
+type rssEnclosure struct {
+	URL    string `xml:"url,attr"`
+	Length int64  `xml:"length,attr"`
+	Type   string `xml:"type,attr"`
+}
+
+func parseRSS(t *testing.T, out string) rssDoc {
+	t.Helper()
+	var doc rssDoc
+	if err := xml.NewDecoder(strings.NewReader(out)).Decode(&doc); err != nil {
+		t.Fatalf("output is not well-formed XML: %v", err)
+	}
+	return doc
+}
 
 func TestBuild_ValidRSS(t *testing.T) {
 	cfg := Config{
@@ -28,22 +63,25 @@ func TestBuild_ValidRSS(t *testing.T) {
 			Description:     "First episode.",
 		},
 	}
-	xml, err := Build(cfg, episodes)
+	out, err := Build(cfg, episodes)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	if !strings.Contains(xml, "<rss") {
-		t.Error("missing <rss>")
+	doc := parseRSS(t, out)
+
+	if doc.Channel.Title != "My Podcast" {
+		t.Errorf("channel title: got %q", doc.Channel.Title)
 	}
-	if !strings.Contains(xml, "My Podcast") {
-		t.Error("missing title")
+	if len(doc.Channel.Items) != 1 {
+		t.Fatalf("want 1 item, got %d", len(doc.Channel.Items))
 	}
-	if !strings.Contains(xml, "ep-1.mp3") {
-		t.Error("missing episode URL")
+	item := doc.Channel.Items[0]
+	if !strings.Contains(item.Enclosure.URL, "ep-1.mp3") {
+		t.Errorf("enclosure URL missing ep-1.mp3: %q", item.Enclosure.URL)
 	}
-	if !strings.Contains(xml, "<itunes:duration>") {
-		t.Error("missing itunes duration")
+	if item.Duration == "" {
+		t.Error("itunes:duration missing")
 	}
 }
 
@@ -70,25 +108,20 @@ func TestBuild_EscapesSpecialChars(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	checks := []struct {
-		bad  string
-		good string
-		name string
-	}{
-		{"Foo & Bar", "Foo &amp; Bar", "& in channel title"},
-		{"<Podcast>", "&lt;Podcast&gt;", "< > in channel title"},
-		{`"Quoted"`, "&#34;Quoted&#34;", `" in channel description`},
-		{"A&B", "A&amp;B", "& in author"},
-		{`"One"`, "&#34;One&#34;", `" in episode title`},
-		{"<Two>", "&lt;Two&gt;", "< > in episode title"},
-		{"A & B", "A &amp; B", "& in episode description"},
+	// XML decode proves well-formedness; decoded values must round-trip to originals.
+	doc := parseRSS(t, out)
+
+	if doc.Channel.Title != cfg.Title {
+		t.Errorf("channel title: got %q, want %q", doc.Channel.Title, cfg.Title)
 	}
-	for _, c := range checks {
-		if strings.Contains(out, c.bad) {
-			t.Errorf("unescaped %s: raw %q found in output", c.name, c.bad)
-		}
-		if !strings.Contains(out, c.good) {
-			t.Errorf("escaped %s: %q not found in output", c.name, c.good)
-		}
+	if doc.Channel.Description != cfg.Description {
+		t.Errorf("channel description: got %q, want %q", doc.Channel.Description, cfg.Description)
+	}
+	if len(doc.Channel.Items) != 1 {
+		t.Fatalf("want 1 item, got %d", len(doc.Channel.Items))
+	}
+	item := doc.Channel.Items[0]
+	if item.Title != episodes[0].Title {
+		t.Errorf("item title: got %q, want %q", item.Title, episodes[0].Title)
 	}
 }
