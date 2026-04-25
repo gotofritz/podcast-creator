@@ -21,12 +21,25 @@ type Meta struct {
 }
 
 func (m *Meta) WriteTo(dir string) error {
+	if err := validateSlug(m.Slug); err != nil {
+		return err
+	}
 	data, err := yaml.Marshal(m)
 	if err != nil {
 		return fmt.Errorf("marshal meta: %w", err)
 	}
 	path := filepath.Join(dir, m.Slug+".meta.yaml")
 	return os.WriteFile(path, data, 0644)
+}
+
+func validateSlug(slug string) error {
+	if slug == "" {
+		return fmt.Errorf("slug must not be empty")
+	}
+	if slug != filepath.Base(slug) || filepath.IsAbs(slug) {
+		return fmt.Errorf("slug %q contains path separators or traversal", slug)
+	}
+	return nil
 }
 
 func ReadMeta(path string) (*Meta, error) {

@@ -8,6 +8,17 @@ import (
 	"github.com/user/podcast-creator/internal/episode"
 )
 
+func TestWriteTo_RejectsUnsafeSlug(t *testing.T) {
+	dir := t.TempDir()
+	cases := []string{"", "../escape", "/absolute", "sub/dir"}
+	for _, slug := range cases {
+		m := &episode.Meta{Slug: slug}
+		if err := m.WriteTo(dir); err == nil {
+			t.Errorf("slug %q: expected error, got nil", slug)
+		}
+	}
+}
+
 func TestWriteAndReadMeta(t *testing.T) {
 	dir := t.TempDir()
 	m := &episode.Meta{
