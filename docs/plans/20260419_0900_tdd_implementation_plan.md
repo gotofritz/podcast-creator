@@ -518,7 +518,7 @@ For each note from `SearchNotes`: parse markdown → `SpeakableText()` → `Synt
 
 ---
 
-## Cycle 20 — `podcast archive` command
+## ~~Cycle 20 — `podcast archive` command~~
 
 **Red — `cmd/archive_test.go`:**
 ```go
@@ -637,7 +637,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~17~~ | ~~cmd~~      | ~~`podcast list`~~ | ~~episode, feed~~ |
 | ~~18~~ | ~~cmd~~      | ~~`podcast feed`~~ | ~~feed~~ |
 | ~~19~~ | ~~cmd~~      | ~~`podcast generate`~~ | ~~joplin, tts, markdown, episode~~ |
-| 20 | cmd      | `podcast archive` | episode |
+| ~~20~~ | ~~cmd~~      | ~~`podcast archive`~~ | ~~episode~~ |
 | 21 | cmd      | `podcast select` | joplin |
 | 22 | cmd      | `podcast publish` | git |
 | 23 | cmd      | `podcast all` | 19, 18, 22 |
