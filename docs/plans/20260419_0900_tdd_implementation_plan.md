@@ -632,7 +632,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~12~~ | ~~episode~~  | ~~`Slugify`~~ | ~~none~~ |
 | ~~13~~ | ~~tts~~      | ~~`SayProvider`~~ | ~~none~~ |
 | ~~14~~ | ~~feed~~     | ~~`Build`~~ | ~~episode~~ |
-| 15 | feed     | `ScanMetas` | episode |
+| ~~15~~ | ~~feed~~     | ~~`ScanMetas`~~ | ~~episode~~ |
 | 16 | git      | `Publish` | none |
 | 17 | cmd      | `podcast list` | episode, feed |
 | 18 | cmd      | `podcast feed` | feed |
