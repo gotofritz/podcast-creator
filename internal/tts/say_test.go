@@ -17,9 +17,9 @@ func TestSayProvider_CallsCorrectCommands(t *testing.T) {
 	aiffPath := outPath + ".aiff"
 
 	var cmds [][]string
-	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
 		cmds = append(cmds, append([]string{name}, args...))
-		return osexec.Command("true")
+		return osexec.CommandContext(ctx, "true")
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
@@ -45,9 +45,9 @@ func TestSayProvider_CallsCorrectCommands(t *testing.T) {
 func TestSayProvider_SayFailure(t *testing.T) {
 	dir := t.TempDir()
 	var cmds []string
-	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
 		cmds = append(cmds, name)
-		return osexec.Command("false")
+		return osexec.CommandContext(ctx, "false")
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
@@ -68,11 +68,11 @@ func TestSayProvider_CleanupOnSayFailure(t *testing.T) {
 	outPath := filepath.Join(dir, "out.mp3")
 	aiffPath := outPath + ".aiff"
 
-	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
 		if err := os.WriteFile(aiffPath, []byte("fake aiff"), 0644); err != nil {
 			t.Fatalf("could not create fixture AIFF: %v", err)
 		}
-		return osexec.Command("false")
+		return osexec.CommandContext(ctx, "false")
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
@@ -90,12 +90,14 @@ func TestSayProvider_CleanupOnFFmpegFailure(t *testing.T) {
 	outPath := filepath.Join(dir, "out.mp3")
 	aiffPath := outPath + ".aiff"
 
-	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
 		if name == "say" {
-			os.WriteFile(aiffPath, []byte("fake aiff"), 0644)
-			return osexec.Command("true")
+			if err := os.WriteFile(aiffPath, []byte("fake aiff"), 0644); err != nil {
+				t.Fatalf("could not create fixture AIFF: %v", err)
+			}
+			return osexec.CommandContext(ctx, "true")
 		}
-		return osexec.Command("false")
+		return osexec.CommandContext(ctx, "false")
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}

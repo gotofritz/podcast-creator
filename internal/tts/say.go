@@ -24,7 +24,7 @@ func (p *SayProvider) Synthesise(ctx context.Context, text, outPath string) erro
 	}
 
 	aiff := outPath + ".aiff"
-	defer os.Remove(aiff)
+	defer func() { _ = os.Remove(aiff) }()
 
 	if err := exec(ctx, "say", "-v", p.Voice, "-r", strconv.Itoa(p.Rate), "-o", aiff, text).Run(); err != nil {
 		return fmt.Errorf("say: %w", err)
