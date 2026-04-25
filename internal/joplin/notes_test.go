@@ -651,3 +651,173 @@ func TestGetNoteBody_EmptyIDReturnsError(t *testing.T) {
 		t.Fatal("expected error for empty note ID, got nil")
 	}
 }
+
+func TestListQueuedNotes_ReturnsQueuedNotes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tq", "title": "podcast:queued"}},
+				"has_more": false,
+			})
+		case "/tags/tq/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "n1", "title": "Article One"},
+					{"id": "n2", "title": "Article Two"},
+				},
+				"has_more": false,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published")
+	notes, err := c.ListQueuedNotes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 2 {
+		t.Fatalf("want 2 queued notes, got %d", len(notes))
+	}
+	if notes[0].ID != "n1" || notes[1].ID != "n2" {
+		t.Errorf("wrong IDs: %q %q", notes[0].ID, notes[1].ID)
+	}
+}
+
+func TestListQueuedNotes_ExcludesUnqueuedNotes(t *testing.T) {
+	// The unqueued note n3 lives in /notes but not under the queued tag.
+	// ListQueuedNotes must return only n1 and n2, never n3.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			// Should never be called by ListQueuedNotes.
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "n1", "title": "Queued One"},
+					{"id": "n2", "title": "Queued Two"},
+					{"id": "n3", "title": "Not Queued"},
+				},
+				"has_more": false,
+			})
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tq", "title": "podcast:queued"}},
+				"has_more": false,
+			})
+		case "/tags/tq/notes":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "n1"}, {"id": "n2"}},
+				"has_more": false,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published")
+	notes, err := c.ListQueuedNotes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 2 {
+		t.Fatalf("want 2 notes (only queued), got %d", len(notes))
+	}
+	for _, n := range notes {
+		if n.ID == "n3" {
+			t.Error("unqueued note n3 must not appear in ListQueuedNotes result")
+		}
+	}
+}
+
+func TestListQueuedNotes_EmptyWhenTagMissing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		if r.URL.Path == "/tags" {
+			encode(map[string]any{"items": []any{}, "has_more": false})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	notes, err := c.ListQueuedNotes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 0 {
+		t.Errorf("want 0 notes when tag does not exist, got %d", len(notes))
+	}
+}
+
+func TestListQueuedNotes_EmptyWhenTagNameIsEmpty(t *testing.T) {
+	var tagsFetched bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tagsFetched = true
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	notes, err := c.ListQueuedNotes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 0 {
+		t.Errorf("want 0 notes, got %d", len(notes))
+	}
+	if tagsFetched {
+		t.Error("must not call the server when tagQueued is empty")
+	}
+}
+
+func TestListQueuedNotes_PaginatesTagNotes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		page := r.URL.Query().Get("page")
+		switch r.URL.Path {
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tq", "title": "podcast:queued"}},
+				"has_more": false,
+			})
+		case "/tags/tq/notes":
+			if page == "2" {
+				encode(map[string]any{"items": []map[string]any{{"id": "n2"}}, "has_more": false})
+			} else {
+				encode(map[string]any{"items": []map[string]any{{"id": "n1"}}, "has_more": true})
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	notes, err := c.ListQueuedNotes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 2 {
+		t.Fatalf("want 2 notes across pages, got %d", len(notes))
+	}
+}
+
+func TestListQueuedNotes_TagsEndpointErrorPropagates(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	_, err := c.ListQueuedNotes(context.Background())
+	if err == nil {
+		t.Fatal("expected error when /tags returns 500, got nil")
+	}
+}

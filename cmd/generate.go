@@ -38,9 +38,9 @@ func init() {
 }
 
 func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
-	notes, err := client.SearchNotes(ctx, 10)
+	notes, err := client.ListQueuedNotes(ctx)
 	if err != nil {
-		return fmt.Errorf("search notes: %w", err)
+		return fmt.Errorf("list queued notes: %w", err)
 	}
 
 	tagPublished := viper.GetString("joplin.tag_published")

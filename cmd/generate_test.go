@@ -10,10 +10,17 @@ import (
 )
 
 // fakeClient implements joplin.Client for tests in the cmd package.
+// queuedNotes are returned by ListQueuedNotes (used by generate).
+// notes are returned by SearchNotes (used by select, browsing candidates).
 type fakeClient struct {
+	queuedNotes     []joplin.Note
 	notes           []joplin.Note
 	taggedQueued    map[string]bool
 	taggedPublished map[string]bool
+}
+
+func (f *fakeClient) ListQueuedNotes(_ context.Context) ([]joplin.Note, error) {
+	return f.queuedNotes, nil
 }
 
 func (f *fakeClient) SearchNotes(_ context.Context, _ int) ([]joplin.Note, error) {
@@ -21,7 +28,7 @@ func (f *fakeClient) SearchNotes(_ context.Context, _ int) ([]joplin.Note, error
 }
 
 func (f *fakeClient) GetNoteBody(_ context.Context, noteID string) (string, error) {
-	for _, n := range f.notes {
+	for _, n := range append(f.queuedNotes, f.notes...) {
 		if n.ID == noteID {
 			return n.Body, nil
 		}
@@ -55,13 +62,11 @@ func (f *fakeTTS) Synthesise(_ context.Context, _ string, outPath string) error 
 func TestGenerateCmd_WritesMeta(t *testing.T) {
 	dir := t.TempDir()
 
-	fakeJoplin := &fakeClient{notes: []joplin.Note{
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nGreat article."},
 	}}
-	fakeTTSProvider := &fakeTTS{}
 
-	err := runGenerate(context.Background(), fakeJoplin, fakeTTSProvider, dir)
-	if err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -74,15 +79,41 @@ func TestGenerateCmd_WritesMeta(t *testing.T) {
 	}
 }
 
+func TestGenerateCmd_OnlyProcessesQueuedNotes(t *testing.T) {
+	// n1 is queued; n2 is browsable but not queued.
+	// runGenerate must produce exactly one meta (for n1), never for n2.
+	dir := t.TempDir()
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Queued Article", Body: "# Queued Article\n\nQueued content."},
+		},
+		notes: []joplin.Note{
+			{ID: "n2", Title: "Unqueued Article", Body: "# Unqueued Article\n\nUnqueued content."},
+		},
+	}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	metas, _ := feed.ScanMetas(dir)
+	if len(metas) != 1 {
+		t.Fatalf("expected 1 meta (queued only), got %d", len(metas))
+	}
+	if metas[0].Title != "Queued Article" {
+		t.Errorf("wrong note processed: %q", metas[0].Title)
+	}
+}
+
 func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
 	dir := t.TempDir()
 
-	fakeJoplin := &fakeClient{notes: []joplin.Note{
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Test Article", Body: "# Test Article\n\nBody text."},
 	}}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
-	if err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
 		t.Fatal(err)
 	}
 
