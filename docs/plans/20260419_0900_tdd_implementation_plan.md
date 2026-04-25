@@ -618,16 +618,16 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 
 | Cycle | Package | New symbols | Dependency |
 |-------|---------|-------------|------------|
-| 1  | markdown | `StripFrontmatter` | none |
-| 2  | markdown | `ExtractTitle` | none |
-| 3  | markdown | `ExtractDescription` | none |
-| 4  | markdown | `StripMarkdown` | none |
-| 5  | markdown | `CapWords` | none |
-| 6  | markdown | `Parse` | 1–5 |
-| 7  | markdown | `SpeakableText` test | 6 |
-| 8  | joplin   | `HTTPClient.SearchNotes` | none |
-| 9  | joplin   | `HTTPClient.GetNoteBody` | none |
-| 10 | joplin   | `HTTPClient.AddTag` | none |
+| ~~1~~  | ~~markdown~~ | ~~`StripFrontmatter`~~ | ~~none~~ |
+| ~~2~~  | ~~markdown~~ | ~~`ExtractTitle`~~ | ~~none~~ |
+| ~~3~~  | ~~markdown~~ | ~~`ExtractDescription`~~ | ~~none~~ |
+| ~~4~~  | ~~markdown~~ | ~~`StripMarkdown`~~ | ~~none~~ |
+| ~~5~~  | ~~markdown~~ | ~~`CapWords`~~ | ~~none~~ |
+| ~~6~~  | ~~markdown~~ | ~~`Parse`~~ | ~~1–5~~ |
+| ~~7~~  | ~~markdown~~ | ~~`SpeakableText` test~~ | ~~6~~ |
+| ~~8~~  | ~~joplin~~   | ~~`HTTPClient.SearchNotes`~~ | ~~none~~ |
+| ~~9~~  | ~~joplin~~   | ~~`HTTPClient.GetNoteBody`~~ | ~~none~~ |
+| ~~10~~ | ~~joplin~~   | ~~`HTTPClient.AddTag`~~ | ~~none~~ |
 | 11 | episode  | `Meta`, `WriteTo`, `ReadMeta` | yaml.v3 |
 | 12 | episode  | `Slugify` | none |
 | 13 | tts      | `SayProvider` | none |
