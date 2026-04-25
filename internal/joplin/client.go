@@ -16,8 +16,13 @@ type Note struct {
 // Client is the interface for interacting with the Joplin API.
 // A real implementation and a mock both satisfy this interface.
 type Client interface {
+	// ListQueuedNotes returns all notes carrying the queued tag, used by
+	// the generate command to find work that has been explicitly selected.
+	ListQueuedNotes(ctx context.Context) ([]Note, error)
+
 	// SearchNotes returns notes ordered by creation date descending,
 	// excluding notes already tagged with the queued or published tags.
+	// Used by the select command to browse candidates for queueing.
 	SearchNotes(ctx context.Context, limit int) ([]Note, error)
 
 	// GetNoteBody returns the markdown body of a single note.

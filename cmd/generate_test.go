@@ -1,0 +1,203 @@
+package cmd
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+
+	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/feed"
+	"github.com/user/podcast-creator/internal/joplin"
+)
+
+// fakeClient implements joplin.Client for tests in the cmd package.
+// queuedNotes are returned by ListQueuedNotes (used by generate).
+// notes are returned by SearchNotes (used by select, browsing candidates).
+type fakeClient struct {
+	queuedNotes     []joplin.Note
+	notes           []joplin.Note
+	taggedQueued    map[string]bool
+	taggedPublished map[string]bool
+}
+
+func (f *fakeClient) ListQueuedNotes(_ context.Context) ([]joplin.Note, error) {
+	return f.queuedNotes, nil
+}
+
+func (f *fakeClient) SearchNotes(_ context.Context, _ int) ([]joplin.Note, error) {
+	return f.notes, nil
+}
+
+func (f *fakeClient) GetNoteBody(_ context.Context, noteID string) (string, error) {
+	for _, n := range append(f.queuedNotes, f.notes...) {
+		if n.ID == noteID {
+			return n.Body, nil
+		}
+	}
+	return "", nil
+}
+
+func (f *fakeClient) AddTag(_ context.Context, noteID, tagName string) error {
+	switch tagName {
+	case "podcast:queued":
+		if f.taggedQueued == nil {
+			f.taggedQueued = make(map[string]bool)
+		}
+		f.taggedQueued[noteID] = true
+	default:
+		if f.taggedPublished == nil {
+			f.taggedPublished = make(map[string]bool)
+		}
+		f.taggedPublished[noteID] = true
+	}
+	return nil
+}
+
+// fakeTTS implements tts.Provider for tests.
+type fakeTTS struct{}
+
+func (f *fakeTTS) Synthesise(_ context.Context, _ string, outPath string) (int, error) {
+	if err := os.WriteFile(outPath, []byte("fake audio"), 0644); err != nil {
+		return 0, err
+	}
+	return 42, nil
+}
+
+func TestGenerateCmd_WritesMeta(t *testing.T) {
+	dir := t.TempDir()
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nGreat article."},
+	}}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	metas, _ := feed.ScanMetas(dir)
+	if len(metas) != 1 {
+		t.Fatalf("expected 1 meta, got %d", len(metas))
+	}
+	if metas[0].Title != "Rust Wins" {
+		t.Errorf("title: %q", metas[0].Title)
+	}
+	if metas[0].DurationSeconds != 42 {
+		t.Errorf("duration: got %d, want 42", metas[0].DurationSeconds)
+	}
+}
+
+func TestGenerateCmd_OnlyProcessesQueuedNotes(t *testing.T) {
+	// n1 is queued; n2 is browsable but not queued.
+	// runGenerate must produce exactly one meta (for n1), never for n2.
+	dir := t.TempDir()
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Queued Article", Body: "# Queued Article\n\nQueued content."},
+		},
+		notes: []joplin.Note{
+			{ID: "n2", Title: "Unqueued Article", Body: "# Unqueued Article\n\nUnqueued content."},
+		},
+	}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	metas, _ := feed.ScanMetas(dir)
+	if len(metas) != 1 {
+		t.Fatalf("expected 1 meta (queued only), got %d", len(metas))
+	}
+	if metas[0].Title != "Queued Article" {
+		t.Errorf("wrong note processed: %q", metas[0].Title)
+	}
+}
+
+func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
+	dir := t.TempDir()
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Test Article", Body: "# Test Article\n\nBody text."},
+	}}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	if len(fakeJoplin.taggedPublished) == 0 || !fakeJoplin.taggedPublished["n1"] {
+		t.Error("note n1 was not tagged as published")
+	}
+}
+
+func TestGenerateCmd_ProcessesAllQueuedNotes(t *testing.T) {
+	// Regression test: runGenerate must process every queued note, not just
+	// the first N. 12 notes exceeds any plausible hidden page-size cap.
+	const total = 12
+	dir := t.TempDir()
+
+	notes := make([]joplin.Note, total)
+	for i := range notes {
+		id := fmt.Sprintf("note-%02d", i)
+		title := fmt.Sprintf("Article %02d", i)
+		notes[i] = joplin.Note{
+			ID:    id,
+			Title: title,
+			Body:  "# " + title + "\n\nContent for " + title + ".",
+		}
+	}
+
+	if err := runGenerate(context.Background(), &fakeClient{queuedNotes: notes}, &fakeTTS{}, dir); err != nil {
+		t.Fatal(err)
+	}
+
+	metas, err := feed.ScanMetas(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(metas) != total {
+		t.Errorf("expected %d metas (all queued notes), got %d", total, len(metas))
+	}
+}
+
+func TestGenerateCmd_ViperKeyNames(t *testing.T) {
+	// Verifies the cobra command reads joplin.api_url and joplin.api_token
+	// (matching config.yaml), not joplin.url / joplin.token.
+	// If the wrong keys are used the server is never contacted and RunE
+	// returns an error for the empty URL.
+	var serverHit bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverHit = true
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	viper.Set("joplin.api_url", srv.URL)
+	viper.Set("joplin.api_token", "test-token")
+	viper.Set("joplin.tag_queued", "podcast:queued")
+	viper.Set("joplin.tag_published", "podcast:published")
+	viper.Set("output.dir", t.TempDir())
+	t.Cleanup(viper.Reset)
+
+	generateCmd.SetContext(context.Background())
+	t.Cleanup(func() { generateCmd.SetContext(context.TODO()) })
+
+	if err := generateCmd.RunE(generateCmd, nil); err != nil {
+		t.Fatalf("RunE returned error (wrong viper keys?): %v", err)
+	}
+	if !serverHit {
+		t.Error("generate command did not contact the server at joplin.api_url; wrong viper key names")
+	}
+}
+
+func TestGenerateCmd_IsRegisteredWithRoot(t *testing.T) {
+	for _, c := range rootCmd.Commands() {
+		if c.Use == "generate" {
+			return
+		}
+	}
+	t.Error("generateCmd is not registered with rootCmd")
+}
