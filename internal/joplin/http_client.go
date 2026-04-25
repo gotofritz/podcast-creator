@@ -67,41 +67,44 @@ func (c *HTTPClient) fetchPage(ctx context.Context, rawURL string, out any) erro
 	return json.NewDecoder(resp.Body).Decode(out)
 }
 
-// SearchNotes returns up to limit notes ordered by creation date descending.
-// Known limitation: the limit is applied before tag-based exclusion, so the
-// caller may receive fewer than limit results when queued/published notes are
-// present in the first page. Callers that need exactly limit eligible notes
-// should pass a larger limit or loop until satisfied.
+// SearchNotes returns up to limit untagged notes ordered by creation date descending.
+// It paginates /notes until it has collected limit eligible notes or has_more is false.
 func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error) {
 	if limit <= 0 {
 		return nil, fmt.Errorf("limit must be positive, got %d", limit)
-	}
-	rawURL, err := c.buildURL("/notes", url.Values{
-		"limit":     {fmt.Sprintf("%d", limit)},
-		"order_by":  {"user_created_time"},
-		"order_dir": {"DESC"},
-		"fields":    {"id,title,user_created_time,source_url"},
-	})
-	if err != nil {
-		return nil, err
-	}
-
-	var result listResponse[Note]
-	if err := c.fetchPage(ctx, rawURL, &result); err != nil {
-		return nil, err
 	}
 
 	excluded, err := c.taggedNoteIDs(ctx, c.tagQueued, c.tagPublished)
 	if err != nil {
 		return nil, err
 	}
-	if len(excluded) == 0 {
-		return result.Items, nil
-	}
-	notes := make([]Note, 0, len(result.Items))
-	for _, n := range result.Items {
-		if !excluded[n.ID] {
-			notes = append(notes, n)
+
+	var notes []Note
+	for page := 1; len(notes) < limit; page++ {
+		rawURL, err := c.buildURL("/notes", url.Values{
+			"limit":     {fmt.Sprintf("%d", limit)},
+			"order_by":  {"user_created_time"},
+			"order_dir": {"DESC"},
+			"fields":    {"id,title,user_created_time,source_url"},
+			"page":      {fmt.Sprintf("%d", page)},
+		})
+		if err != nil {
+			return nil, err
+		}
+		var result listResponse[Note]
+		if err := c.fetchPage(ctx, rawURL, &result); err != nil {
+			return nil, err
+		}
+		for _, n := range result.Items {
+			if !excluded[n.ID] {
+				notes = append(notes, n)
+				if len(notes) == limit {
+					return notes, nil
+				}
+			}
+		}
+		if !result.HasMore {
+			break
 		}
 	}
 	return notes, nil

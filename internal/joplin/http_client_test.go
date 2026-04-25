@@ -481,32 +481,81 @@ func TestSearchNotes_TrailingSlashInBaseURL(t *testing.T) {
 	}
 }
 
-func TestSearchNotes_DoesNotPaginateNotes(t *testing.T) {
-	// Documents the known limitation: only the first /notes page is fetched.
-	// has_more: true is silently ignored; caller receives first-page items only.
+func TestSearchNotes_PaginatesNotesUntilLimitMet(t *testing.T) {
+	// Page 1 has n1 (excluded as queued) and n2 (kept).
+	// Page 2 has n3 (kept).
+	// With limit=2, the client must fetch both pages to collect 2 untagged notes.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		page := r.URL.Query().Get("page")
 		switch r.URL.Path {
 		case "/notes":
+			if page == "2" {
+				encode(map[string]any{"items": []map[string]any{{"id": "n3"}}, "has_more": false})
+			} else {
+				encode(map[string]any{
+					"items":    []map[string]any{{"id": "n1"}, {"id": "n2"}},
+					"has_more": true,
+				})
+			}
+		case "/tags":
 			encode(map[string]any{
-				"items":    []map[string]any{{"id": "n1"}},
-				"has_more": true, // more pages exist but must not be fetched
+				"items":    []map[string]any{{"id": "tq", "title": "podcast:queued"}},
+				"has_more": false,
 			})
+		case "/tags/tq/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "n1"}}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	notes, err := c.SearchNotes(context.Background(), 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 2 {
+		t.Fatalf("expected 2 notes, got %d: %+v", len(notes), notes)
+	}
+	if notes[0].ID != "n2" || notes[1].ID != "n3" {
+		t.Errorf("expected [n2 n3], got %v", []string{notes[0].ID, notes[1].ID})
+	}
+}
+
+func TestSearchNotes_StopsWhenLimitMet(t *testing.T) {
+	// Page 1 yields one untagged note; limit=1 so page 2 must not be fetched.
+	var page2Fetched bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		page := r.URL.Query().Get("page")
+		switch r.URL.Path {
+		case "/notes":
+			if page == "2" {
+				page2Fetched = true
+				encode(map[string]any{"items": []map[string]any{{"id": "n2"}}, "has_more": false})
+			} else {
+				encode(map[string]any{"items": []map[string]any{{"id": "n1"}}, "has_more": true})
+			}
 		case "/tags":
 			emptyTags(w)
 		default:
-			http.Error(w, "unexpected path: "+r.URL.Path, http.StatusBadRequest)
+			http.NotFound(w, r)
 		}
 	}))
 	defer srv.Close()
 
 	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
-	notes, err := c.SearchNotes(context.Background(), 10)
+	notes, err := c.SearchNotes(context.Background(), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if len(notes) != 1 || notes[0].ID != "n1" {
-		t.Errorf("expected first-page notes only, got %+v", notes)
+		t.Errorf("expected [n1], got %+v", notes)
+	}
+	if page2Fetched {
+		t.Error("fetched page 2 after limit was already satisfied on page 1")
 	}
 }
 
