@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/episode"
 	"github.com/user/podcast-creator/internal/feed"
 )
@@ -95,4 +96,47 @@ func TestFeedCmd_EmptyDir(t *testing.T) {
 	if !strings.Contains(string(data), "<rss") {
 		t.Error("feed.xml missing <rss>")
 	}
+}
+
+func TestFeedCmd_ViperWiring(t *testing.T) {
+	dir := t.TempDir()
+	m := episode.Meta{
+		Title:           "Viper Ep",
+		Slug:            "viper-ep",
+		PublishedAt:     time.Now(),
+		DurationSeconds: 90,
+		FileSizeBytes:   1200,
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.Set("output.dir", dir)
+	viper.Set("podcast.title", "Viper Test Podcast")
+	viper.Set("podcast.base_url", "https://viper.example.com/")
+	t.Cleanup(viper.Reset)
+
+	if err := feedCmd.RunE(feedCmd, nil); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(filepath.Join(dir, "feed.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), "Viper Test Podcast") {
+		t.Error("feed.xml missing podcast title from viper config")
+	}
+	if strings.Contains(string(data), "//viper-ep.mp3") {
+		t.Error("feed.xml contains double slash — trailing slash not stripped via viper path")
+	}
+}
+
+func TestFeedCmd_IsRegisteredWithRoot(t *testing.T) {
+	for _, c := range rootCmd.Commands() {
+		if c.Use == "feed" {
+			return
+		}
+	}
+	t.Error("feedCmd is not registered with rootCmd")
 }
