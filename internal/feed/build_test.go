@@ -18,14 +18,16 @@ type rssDoc struct {
 type rssChannel struct {
 	Title       string    `xml:"title"`
 	Description string    `xml:"description"`
+	Author      string    `xml:"http://www.itunes.com/dtds/podcast-1.0.dtd author"`
 	Items       []rssItem `xml:"item"`
 }
 
 type rssItem struct {
-	Title     string       `xml:"title"`
-	PubDate   string       `xml:"pubDate"`
-	Enclosure rssEnclosure `xml:"enclosure"`
-	Duration  string       `xml:"http://www.itunes.com/dtds/podcast-1.0.dtd duration"`
+	Title       string       `xml:"title"`
+	Description string       `xml:"description"`
+	PubDate     string       `xml:"pubDate"`
+	Enclosure   rssEnclosure `xml:"enclosure"`
+	Duration    string       `xml:"http://www.itunes.com/dtds/podcast-1.0.dtd duration"`
 }
 
 type rssEnclosure struct {
@@ -120,8 +122,14 @@ func TestBuild_EscapesSpecialChars(t *testing.T) {
 	if len(doc.Channel.Items) != 1 {
 		t.Fatalf("want 1 item, got %d", len(doc.Channel.Items))
 	}
+	if doc.Channel.Author != cfg.Author {
+		t.Errorf("itunes:author: got %q, want %q", doc.Channel.Author, cfg.Author)
+	}
 	item := doc.Channel.Items[0]
 	if item.Title != episodes[0].Title {
 		t.Errorf("item title: got %q, want %q", item.Title, episodes[0].Title)
+	}
+	if item.Description != episodes[0].Description {
+		t.Errorf("item description: got %q, want %q", item.Description, episodes[0].Description)
 	}
 }
