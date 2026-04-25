@@ -18,7 +18,8 @@ formatters:
     - gofmt
 
 issues:
-  exclude-rules:
-    - path: _test\.go
-      linters:
-        - unused
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - unused
