@@ -12,13 +12,12 @@ linters:
   settings:
     godot:
       scope: declarations
+  exclusions:
+    rules:
+      - path: _test\.go
+        linters:
+          - unused
 
 formatters:
   enable:
     - gofmt
-
-exclusions:
-  rules:
-    - path: _test\.go
-      linters:
-        - unused
