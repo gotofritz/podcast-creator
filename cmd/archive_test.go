@@ -88,6 +88,29 @@ func TestArchiveCmd_SlugFilter(t *testing.T) {
 	}
 }
 
+func TestEpisodePaths_RejectsTraversal(t *testing.T) {
+	bad := []string{"../../etc/passwd", "/abs/path", "", "foo/bar", "../sibling"}
+	for _, slug := range bad {
+		_, _, err := episodePaths("/output", slug)
+		if err == nil {
+			t.Errorf("slug %q should be rejected", slug)
+		}
+	}
+}
+
+func TestEpisodePaths_AcceptsSafeSlug(t *testing.T) {
+	mp3, meta, err := episodePaths("/output", "my-episode")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if mp3 != "/output/my-episode.mp3" {
+		t.Errorf("mp3: %q", mp3)
+	}
+	if meta != "/output/my-episode.meta.yaml" {
+		t.Errorf("meta: %q", meta)
+	}
+}
+
 func TestArchiveCmd_IsRegisteredWithRoot(t *testing.T) {
 	for _, c := range rootCmd.Commands() {
 		if c.Use == "archive" {

@@ -11,6 +11,17 @@ import (
 	"github.com/user/podcast-creator/internal/feed"
 )
 
+// episodePaths returns the .mp3 and .meta.yaml paths for slug inside outputDir.
+// It rejects slugs that would escape outputDir via path traversal.
+func episodePaths(outputDir, slug string) (mp3, metaYAML string, err error) {
+	if slug == "" || slug != filepath.Base(slug) || filepath.IsAbs(slug) {
+		return "", "", fmt.Errorf("slug %q is unsafe for path construction", slug)
+	}
+	return filepath.Join(outputDir, slug+".mp3"),
+		filepath.Join(outputDir, slug+".meta.yaml"),
+		nil
+}
+
 // ArchiveOptions controls which episodes are removed.
 type ArchiveOptions struct {
 	OlderThan time.Duration
@@ -53,8 +64,10 @@ func runArchive(outputDir string, opts ArchiveOptions) error {
 		if !matches(m.Slug, m.PublishedAt, opts, cutoff) {
 			continue
 		}
-		mp3 := filepath.Join(outputDir, m.Slug+".mp3")
-		meta := filepath.Join(outputDir, m.Slug+".meta.yaml")
+		mp3, metaYAML, err := episodePaths(outputDir, m.Slug)
+		if err != nil {
+			return err
+		}
 		if opts.DryRun {
 			fmt.Printf("would remove %s\n", m.Slug)
 			continue
@@ -62,8 +75,8 @@ func runArchive(outputDir string, opts ArchiveOptions) error {
 		if err := os.Remove(mp3); err != nil && !os.IsNotExist(err) {
 			return fmt.Errorf("remove %s: %w", mp3, err)
 		}
-		if err := os.Remove(meta); err != nil && !os.IsNotExist(err) {
-			return fmt.Errorf("remove %s: %w", meta, err)
+		if err := os.Remove(metaYAML); err != nil && !os.IsNotExist(err) {
+			return fmt.Errorf("remove %s: %w", metaYAML, err)
 		}
 	}
 	return nil
