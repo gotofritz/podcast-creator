@@ -1,4 +1,4 @@
-.PHONY: build test test-race coverage coverage-html lint vet fmt tidy clean
+.PHONY: build test test-race coverage coverage-html lint vet fmt tidy clean check-ci
 
 # Build the binary
 build:
@@ -45,3 +45,12 @@ clean:
 
 # Full check — run before committing
 check: fmt vet lint test
+
+# Mirror the quality-check CI jobs (lint + build + coverage >= 85%)
+check-ci: lint
+	go build ./...
+	go test -coverpkg=./... ./... -coverprofile=coverage.out -count=1
+	@COVERAGE=$$(go tool cover -func=coverage.out | grep "^total:" | awk '{print $$3}' | tr -d '%'); \
+	rm -f coverage.out; \
+	echo "Total coverage: $${COVERAGE}%"; \
+	awk -v cov="$${COVERAGE}" 'BEGIN { if (cov < 85) { print "FAIL: coverage " cov "% is below 85%"; exit 1 } else { print "PASS: coverage " cov "% >= 85%" } }'
