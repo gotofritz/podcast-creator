@@ -69,7 +69,9 @@ func TestSayProvider_CleanupOnSayFailure(t *testing.T) {
 	aiffPath := outPath + ".aiff"
 
 	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
-		os.WriteFile(aiffPath, []byte("fake aiff"), 0644)
+		if err := os.WriteFile(aiffPath, []byte("fake aiff"), 0644); err != nil {
+			t.Fatalf("could not create fixture AIFF: %v", err)
+		}
 		return osexec.Command("false")
 	}
 
