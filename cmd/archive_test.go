@@ -99,15 +99,53 @@ func TestEpisodePaths_RejectsTraversal(t *testing.T) {
 }
 
 func TestEpisodePaths_AcceptsSafeSlug(t *testing.T) {
-	mp3, meta, err := episodePaths("/output", "my-episode")
+	dir := t.TempDir()
+	mp3, meta, err := episodePaths(dir, "my-episode")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if mp3 != "/output/my-episode.mp3" {
+	if mp3 != filepath.Join(dir, "my-episode.mp3") {
 		t.Errorf("mp3: %q", mp3)
 	}
-	if meta != "/output/my-episode.meta.yaml" {
+	if meta != filepath.Join(dir, "my-episode.meta.yaml") {
 		t.Errorf("meta: %q", meta)
+	}
+}
+
+func TestArchiveCmd_TraversalSlugReturnsError(t *testing.T) {
+	// Use a parent dir so the traversal target "sentinel.mp3" sits one level up
+	// from outputDir — exactly where a slug of "../sentinel" would resolve.
+	parent := t.TempDir()
+	outputDir := filepath.Join(parent, "output")
+	if err := os.Mkdir(outputDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	sentinel := filepath.Join(parent, "sentinel.mp3")
+	if err := os.WriteFile(sentinel, []byte("do not delete"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Write the malicious meta.yaml directly — episode.WriteTo would reject it.
+	raw := "slug: ../sentinel\npublished_at: 2020-01-01T00:00:00Z\ntitle: bad\n"
+	if err := os.WriteFile(filepath.Join(outputDir, "bad.meta.yaml"), []byte(raw), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	err := runArchive(outputDir, ArchiveOptions{OlderThan: 90 * 24 * time.Hour, DryRun: false})
+	if err == nil {
+		t.Fatal("expected error for traversal slug, got nil")
+	}
+
+	if _, statErr := os.Stat(sentinel); statErr != nil {
+		t.Errorf("sentinel file outside outputDir was deleted: %v", statErr)
+	}
+}
+
+func TestArchiveCmd_EmptyOutputDir(t *testing.T) {
+	err := runArchive("", ArchiveOptions{OlderThan: 24 * time.Hour})
+	if err == nil {
+		t.Fatal("expected error for empty outputDir")
 	}
 }
 

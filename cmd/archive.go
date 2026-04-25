@@ -53,6 +53,9 @@ func init() {
 }
 
 func runArchive(outputDir string, opts ArchiveOptions) error {
+	if outputDir == "" {
+		return fmt.Errorf("output.dir is not configured")
+	}
 	metas, err := feed.ScanMetas(outputDir)
 	if err != nil {
 		return fmt.Errorf("scan metas: %w", err)
