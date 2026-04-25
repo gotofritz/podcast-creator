@@ -11,6 +11,12 @@ import (
 	"testing"
 )
 
+// echoCmd returns a Cmd that prints s to stdout and exits 0.
+// Used to fake ffprobe output in tests.
+func echoCmd(ctx context.Context, s string) *osexec.Cmd {
+	return osexec.CommandContext(ctx, "sh", "-c", "echo "+s)
+}
+
 func TestSayProvider_CallsCorrectCommands(t *testing.T) {
 	dir := t.TempDir()
 	outPath := filepath.Join(dir, "out.mp3")
@@ -19,26 +25,59 @@ func TestSayProvider_CallsCorrectCommands(t *testing.T) {
 	var cmds [][]string
 	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
 		cmds = append(cmds, append([]string{name}, args...))
+		if name == "ffprobe" {
+			return echoCmd(ctx, "3.5")
+		}
 		return osexec.CommandContext(ctx, "true")
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
-	if err := p.Synthesise(context.Background(), "Hello world.", outPath); err != nil {
+	dur, err := p.Synthesise(context.Background(), "Hello world.", outPath)
+	if err != nil {
 		t.Fatal(err)
 	}
 
-	if len(cmds) != 2 {
-		t.Fatalf("expected 2 commands, got %d", len(cmds))
+	if len(cmds) != 3 {
+		t.Fatalf("expected 3 commands (say, ffmpeg, ffprobe), got %d: %v", len(cmds), cmds)
 	}
 
 	wantSay := []string{"say", "-v", "Ava", "-r", "175", "-o", aiffPath, "Hello world."}
 	wantFFmpeg := []string{"ffmpeg", "-i", aiffPath, "-codec:a", "libmp3lame", outPath}
+	wantFFprobe := []string{"ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", outPath}
 
 	if !slices.Equal(cmds[0], wantSay) {
 		t.Errorf("say args:\n got  %v\n want %v", cmds[0], wantSay)
 	}
 	if !slices.Equal(cmds[1], wantFFmpeg) {
 		t.Errorf("ffmpeg args:\n got  %v\n want %v", cmds[1], wantFFmpeg)
+	}
+	if !slices.Equal(cmds[2], wantFFprobe) {
+		t.Errorf("ffprobe args:\n got  %v\n want %v", cmds[2], wantFFprobe)
+	}
+
+	if dur != 4 { // math.Round(3.5) == 4
+		t.Errorf("expected duration 4, got %d", dur)
+	}
+}
+
+func TestSayProvider_ReturnsDuration(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out.mp3")
+
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+		if name == "ffprobe" {
+			return echoCmd(ctx, "125.7")
+		}
+		return osexec.CommandContext(ctx, "true")
+	}
+
+	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
+	dur, err := p.Synthesise(context.Background(), "text", outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dur != 126 { // math.Round(125.7)
+		t.Errorf("expected 126, got %d", dur)
 	}
 }
 
@@ -51,7 +90,7 @@ func TestSayProvider_SayFailure(t *testing.T) {
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
-	err := p.Synthesise(context.Background(), "Hello world.", filepath.Join(dir, "out.mp3"))
+	_, err := p.Synthesise(context.Background(), "Hello world.", filepath.Join(dir, "out.mp3"))
 	if err == nil {
 		t.Fatal("expected error, got nil")
 	}
@@ -60,6 +99,68 @@ func TestSayProvider_SayFailure(t *testing.T) {
 	}
 	if !slices.Equal(cmds, []string{"say"}) {
 		t.Errorf("expected only say to run, got %v", cmds)
+	}
+}
+
+func TestSayProvider_FFmpegFailure(t *testing.T) {
+	dir := t.TempDir()
+	var cmds []string
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+		cmds = append(cmds, name)
+		if name == "say" {
+			return osexec.CommandContext(ctx, "true")
+		}
+		return osexec.CommandContext(ctx, "false")
+	}
+
+	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
+	_, err := p.Synthesise(context.Background(), "Hello world.", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !strings.HasPrefix(err.Error(), "ffmpeg:") {
+		t.Errorf("error should start with 'ffmpeg:', got %v", err)
+	}
+	if !slices.Equal(cmds, []string{"say", "ffmpeg"}) {
+		t.Errorf("expected say then ffmpeg, got %v", cmds)
+	}
+}
+
+func TestSayProvider_FFprobeFailure(t *testing.T) {
+	dir := t.TempDir()
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+		if name == "ffprobe" {
+			return osexec.CommandContext(ctx, "false")
+		}
+		return osexec.CommandContext(ctx, "true")
+	}
+
+	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
+	_, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error when ffprobe fails, got nil")
+	}
+	if !strings.HasPrefix(err.Error(), "ffprobe:") {
+		t.Errorf("error should start with 'ffprobe:', got %v", err)
+	}
+}
+
+func TestSayProvider_FFprobeInvalidOutput(t *testing.T) {
+	dir := t.TempDir()
+	fakeExec := func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+		if name == "ffprobe" {
+			return echoCmd(ctx, "not-a-number")
+		}
+		return osexec.CommandContext(ctx, "true")
+	}
+
+	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
+	_, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error for non-numeric ffprobe output, got nil")
+	}
+	if !strings.HasPrefix(err.Error(), "parse duration") {
+		t.Errorf("error should start with 'parse duration', got %v", err)
 	}
 }
 
@@ -76,7 +177,7 @@ func TestSayProvider_CleanupOnSayFailure(t *testing.T) {
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
-	if err := p.Synthesise(context.Background(), "Hello world.", outPath); err == nil {
+	if _, err := p.Synthesise(context.Background(), "Hello world.", outPath); err == nil {
 		t.Fatal("expected error from say failure, got nil")
 	}
 
@@ -101,7 +202,7 @@ func TestSayProvider_CleanupOnFFmpegFailure(t *testing.T) {
 	}
 
 	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
-	if err := p.Synthesise(context.Background(), "Hello world.", outPath); err == nil {
+	if _, err := p.Synthesise(context.Background(), "Hello world.", outPath); err == nil {
 		t.Fatal("expected error from ffmpeg failure, got nil")
 	}
 

@@ -60,8 +60,11 @@ func (f *fakeClient) AddTag(_ context.Context, noteID, tagName string) error {
 // fakeTTS implements tts.Provider for tests.
 type fakeTTS struct{}
 
-func (f *fakeTTS) Synthesise(_ context.Context, _ string, outPath string) error {
-	return os.WriteFile(outPath, []byte("fake audio"), 0644)
+func (f *fakeTTS) Synthesise(_ context.Context, _ string, outPath string) (int, error) {
+	if err := os.WriteFile(outPath, []byte("fake audio"), 0644); err != nil {
+		return 0, err
+	}
+	return 42, nil
 }
 
 func TestGenerateCmd_WritesMeta(t *testing.T) {
@@ -81,6 +84,9 @@ func TestGenerateCmd_WritesMeta(t *testing.T) {
 	}
 	if metas[0].Title != "Rust Wins" {
 		t.Errorf("title: %q", metas[0].Title)
+	}
+	if metas[0].DurationSeconds != 42 {
+		t.Errorf("duration: got %d, want 42", metas[0].DurationSeconds)
 	}
 }
 

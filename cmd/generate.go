@@ -65,7 +65,8 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 		}
 
 		outPath := filepath.Join(outputDir, slug+".mp3")
-		if err := provider.Synthesise(ctx, article.SpeakableText(), outPath); err != nil {
+		durationSeconds, err := provider.Synthesise(ctx, article.SpeakableText(), outPath)
+		if err != nil {
 			return fmt.Errorf("synthesise %s: %w", slug, err)
 		}
 
@@ -75,13 +76,14 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 		}
 
 		meta := &episode.Meta{
-			Title:         article.Title,
-			Slug:          slug,
-			JoplinID:      note.ID,
-			SourceURL:     note.SourceURL,
-			PublishedAt:   time.Now().UTC(),
-			FileSizeBytes: fileSize,
-			Description:   article.Description,
+			Title:           article.Title,
+			Slug:            slug,
+			JoplinID:        note.ID,
+			SourceURL:       note.SourceURL,
+			PublishedAt:     time.Now().UTC(),
+			DurationSeconds: durationSeconds,
+			FileSizeBytes:   fileSize,
+			Description:     article.Description,
 		}
 		if err := meta.WriteTo(outputDir); err != nil {
 			return fmt.Errorf("write meta %s: %w", slug, err)

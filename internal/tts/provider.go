@@ -3,7 +3,8 @@ package tts
 
 import "context"
 
-// Provider converts text to an MP3 file at outPath.
+// Provider converts text to an MP3 file at outPath and returns the audio
+// duration in whole seconds.
 type Provider interface {
-	Synthesise(ctx context.Context, text string, outPath string) error
+	Synthesise(ctx context.Context, text string, outPath string) (durationSeconds int, err error)
 }
