@@ -18,7 +18,7 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 		return nil
 	}
 
-	err := Publish(dir, "podcast: publish 2026-04-19", fakeRun)
+	err := Publish(dir, "podcast: publish 2026-04-19", "origin", "main", fakeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -26,24 +26,21 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	if len(ran) != 3 {
 		t.Fatalf("expected 3 git commands, got %v", ran)
 	}
-	if !strings.Contains(ran[0], "add") {
-		t.Error("missing git add")
-	}
 	if ran[0] != "git add -A" {
 		t.Errorf("expected 'git add -A', got %q", ran[0])
 	}
 	if !strings.Contains(ran[1], "commit") {
 		t.Error("missing git commit")
 	}
-	if !strings.Contains(ran[2], "push") {
-		t.Error("missing git push")
+	if ran[2] != "git push origin main" {
+		t.Errorf("expected 'git push origin main', got %q", ran[2])
 	}
 }
 
 func TestPublish_RejectsNonRepoDir(t *testing.T) {
 	dir := t.TempDir() // no .git inside
 
-	err := Publish(dir, "msg", func(dir, name string, args ...string) error { return nil })
+	err := Publish(dir, "msg", "origin", "main", func(dir, name string, args ...string) error { return nil })
 	if err == nil {
 		t.Fatal("expected error for non-repo dir, got nil")
 	}
