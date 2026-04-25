@@ -9,7 +9,7 @@ import (
 	"github.com/user/podcast-creator/internal/episode"
 )
 
-// test-local structs for decoding the RSS output
+// test-local structs for decoding the RSS output.
 type rssDoc struct {
 	XMLName xml.Name   `xml:"rss"`
 	Channel rssChannel `xml:"channel"`

@@ -48,7 +48,9 @@ const rssTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 
 func xmlEscape(s string) string {
 	var b strings.Builder
-	xml.EscapeText(&b, []byte(s))
+	if err := xml.EscapeText(&b, []byte(s)); err != nil {
+		panic(fmt.Sprintf("xmlEscape: %v", err))
+	}
 	return b.String()
 }
 
