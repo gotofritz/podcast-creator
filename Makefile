@@ -8,9 +8,11 @@ build:
 test:
 	go test ./... -v -count=1
 
-# Run tests with coverage summary
+# Run tests and print total coverage percentage
 coverage:
-	go test ./... -cover -count=1
+	go test ./... -coverprofile=coverage.out -count=1
+	go tool cover -func=coverage.out | tail -1
+	@rm -f coverage.out
 
 # Run tests and open HTML coverage report
 coverage-html:
