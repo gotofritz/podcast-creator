@@ -2,9 +2,13 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/feed"
 	"github.com/user/podcast-creator/internal/joplin"
 )
@@ -119,6 +123,36 @@ func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
 
 	if len(fakeJoplin.taggedPublished) == 0 || !fakeJoplin.taggedPublished["n1"] {
 		t.Error("note n1 was not tagged as published")
+	}
+}
+
+func TestGenerateCmd_ViperKeyNames(t *testing.T) {
+	// Verifies the cobra command reads joplin.api_url and joplin.api_token
+	// (matching config.yaml), not joplin.url / joplin.token.
+	// If the wrong keys are used the server is never contacted and RunE
+	// returns an error for the empty URL.
+	var serverHit bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		serverHit = true
+		json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	viper.Set("joplin.api_url", srv.URL)
+	viper.Set("joplin.api_token", "test-token")
+	viper.Set("joplin.tag_queued", "podcast:queued")
+	viper.Set("joplin.tag_published", "podcast:published")
+	viper.Set("output.dir", t.TempDir())
+	t.Cleanup(viper.Reset)
+
+	generateCmd.SetContext(context.Background())
+	t.Cleanup(func() { generateCmd.SetContext(nil) })
+
+	if err := generateCmd.RunE(generateCmd, nil); err != nil {
+		t.Fatalf("RunE returned error (wrong viper keys?): %v", err)
+	}
+	if !serverHit {
+		t.Error("generate command did not contact the server at joplin.api_url; wrong viper key names")
 	}
 }
 

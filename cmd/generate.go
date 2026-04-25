@@ -20,8 +20,8 @@ var generateCmd = &cobra.Command{
 	Short: "Generate podcast episodes from Joplin notes",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		client := joplin.NewHTTPClient(
-			viper.GetString("joplin.url"),
-			viper.GetString("joplin.token"),
+			viper.GetString("joplin.api_url"),
+			viper.GetString("joplin.api_token"),
 			viper.GetString("joplin.tag_queued"),
 			viper.GetString("joplin.tag_published"),
 		)
