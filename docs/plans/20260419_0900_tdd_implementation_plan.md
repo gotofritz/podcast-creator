@@ -441,7 +441,7 @@ Default `run` uses `exec.Command` with `Dir` set.
 
 ---
 
-## Cycle 17 — `podcast list` command
+## ~~Cycle 17 — `podcast list` command~~
 
 **Package:** `cmd`
 
@@ -634,7 +634,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~14~~ | ~~feed~~     | ~~`Build`~~ | ~~episode~~ |
 | ~~15~~ | ~~feed~~     | ~~`ScanMetas`~~ | ~~episode~~ |
 | ~~16~~ | ~~git~~      | ~~`Publish`~~ | ~~none~~ |
-| 17 | cmd      | `podcast list` | episode, feed |
+| ~~17~~ | ~~cmd~~      | ~~`podcast list`~~ | ~~episode, feed~~ |
 | 18 | cmd      | `podcast feed` | feed |
 | 19 | cmd      | `podcast generate` | joplin, tts, markdown, episode |
 | 20 | cmd      | `podcast archive` | episode |
