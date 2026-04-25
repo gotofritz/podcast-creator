@@ -40,20 +40,26 @@ func runSelect(ctx context.Context, client joplin.Client, in io.Reader, out io.W
 	scanner := bufio.NewScanner(in)
 
 	for _, note := range notes {
-		fmt.Fprintf(out, "\n%s\n[a]dd to queue  [s]kip  [q]uit: ", note.Title)
-		if !scanner.Scan() {
-			break
-		}
-		switch strings.TrimSpace(scanner.Text()) {
-		case "a":
-			if err := client.AddTag(ctx, note.ID, tagQueued); err != nil {
-				return fmt.Errorf("add tag %s: %w", note.ID, err)
+		for {
+			fmt.Fprintf(out, "\n%s\n[a]dd to queue  [s]kip  [q]uit: ", note.Title)
+			if !scanner.Scan() {
+				return scanner.Err()
 			}
-		case "s":
-			// skip
-		case "q":
-			return nil
+			switch strings.ToLower(strings.TrimSpace(scanner.Text())) {
+			case "a":
+				if err := client.AddTag(ctx, note.ID, tagQueued); err != nil {
+					return fmt.Errorf("add tag %s: %w", note.ID, err)
+				}
+				goto nextNote
+			case "s":
+				goto nextNote
+			case "q":
+				return nil
+			default:
+				fmt.Fprintf(out, "invalid input — please enter a, s, or q\n")
+			}
 		}
+	nextNote:
 	}
 
 	return scanner.Err()
