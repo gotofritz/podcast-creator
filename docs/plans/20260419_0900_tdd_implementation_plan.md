@@ -466,7 +466,7 @@ Cobra command calls `runList(viper.GetString("output.dir"), os.Stdout)`.
 
 ---
 
-## Cycle 18 — `podcast feed` command
+## ~~Cycle 18 — `podcast feed` command~~
 
 **Red — `cmd/feed_test.go`:**
 ```go
@@ -635,7 +635,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~15~~ | ~~feed~~     | ~~`ScanMetas`~~ | ~~episode~~ |
 | ~~16~~ | ~~git~~      | ~~`Publish`~~ | ~~none~~ |
 | ~~17~~ | ~~cmd~~      | ~~`podcast list`~~ | ~~episode, feed~~ |
-| 18 | cmd      | `podcast feed` | feed |
+| ~~18~~ | ~~cmd~~      | ~~`podcast feed`~~ | ~~feed~~ |
 | 19 | cmd      | `podcast generate` | joplin, tts, markdown, episode |
 | 20 | cmd      | `podcast archive` | episode |
 | 21 | cmd      | `podcast select` | joplin |
