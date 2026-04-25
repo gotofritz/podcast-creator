@@ -630,7 +630,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~10~~ | ~~joplin~~   | ~~`HTTPClient.AddTag`~~ | ~~none~~ |
 | ~~11~~ | ~~episode~~  | ~~`Meta`, `WriteTo`, `ReadMeta`~~ | ~~yaml.v3~~ |
 | ~~12~~ | ~~episode~~  | ~~`Slugify`~~ | ~~none~~ |
-| 13 | tts      | `SayProvider` | none |
+| ~~13~~ | ~~tts~~      | ~~`SayProvider`~~ | ~~none~~ |
 | 14 | feed     | `Build` | episode |
 | 15 | feed     | `ScanMetas` | episode |
 | 16 | git      | `Publish` | none |

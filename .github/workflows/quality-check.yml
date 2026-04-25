@@ -1,6 +1,8 @@
 name: Quality Check
 
 on:
+  push:
+    branches: [main]
   pull_request:
     branches: [main]
 
@@ -22,22 +24,6 @@ jobs:
         uses: golangci/golangci-lint-action@v7
         with:
           version: v2.5.0
-
-  build:
-    name: Compilation
-    runs-on: ubuntu-latest
-
-    steps:
-      - uses: actions/checkout@v4
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version: "1.22"
-          cache: true
-
-      - name: Compile
-        run: go build ./...
 
   coverage:
     name: Test Coverage
