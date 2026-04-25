@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -32,6 +33,8 @@ func init() {
 }
 
 func runFeed(outputDir string, cfg feed.Config) error {
+	cfg.BaseURL = strings.TrimRight(cfg.BaseURL, "/")
+
 	metas, err := feed.ScanMetas(outputDir)
 	if err != nil {
 		return fmt.Errorf("scan metas: %w", err)
