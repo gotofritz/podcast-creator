@@ -2,7 +2,9 @@ package feed
 
 import (
 	"bytes"
+	"encoding/xml"
 	"fmt"
+	"strings"
 	"text/template"
 	"time"
 
@@ -23,26 +25,36 @@ type Config struct {
 const rssTemplate = `<?xml version="1.0" encoding="UTF-8"?>
 <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
   <channel>
-    <title>{{.Config.Title}}</title>
-    <description>{{.Config.Description}}</description>
-    <language>{{.Config.Language}}</language>
-    <link>{{.Config.BaseURL}}</link>
-    <itunes:author>{{.Config.Author}}</itunes:author>
+    <title>{{xmlEscape .Config.Title}}</title>
+    <description>{{xmlEscape .Config.Description}}</description>
+    <language>{{xmlEscape .Config.Language}}</language>
+    <link>{{xmlEscape .Config.BaseURL}}</link>
+    <itunes:author>{{xmlEscape .Config.Author}}</itunes:author>
     <itunes:owner>
-      <itunes:name>{{.Config.Author}}</itunes:name>
-      <itunes:email>{{.Config.Email}}</itunes:email>
+      <itunes:name>{{xmlEscape .Config.Author}}</itunes:name>
+      <itunes:email>{{xmlEscape .Config.Email}}</itunes:email>
     </itunes:owner>
-    <itunes:image href="{{.Config.ImageURL}}"/>{{range .Episodes}}
+    <itunes:image href="{{xmlEscape .Config.ImageURL}}"/>{{range .Episodes}}
     <item>
-      <title>{{.Title}}</title>
-      <description>{{.Description}}</description>
+      <title>{{xmlEscape .Title}}</title>
+      <description>{{xmlEscape .Description}}</description>
       <pubDate>{{formatDate .PublishedAt}}</pubDate>
-      <enclosure url="{{$.Config.BaseURL}}/{{.Slug}}.mp3" length="{{.FileSizeBytes}}" type="audio/mpeg"/>
+      <enclosure url="{{xmlEscape (episodeURL $.Config.BaseURL .Slug)}}" length="{{.FileSizeBytes}}" type="audio/mpeg"/>
       <itunes:duration>{{formatDuration .DurationSeconds}}</itunes:duration>
-      <guid>{{$.Config.BaseURL}}/{{.Slug}}.mp3</guid>
+      <guid>{{xmlEscape (episodeURL $.Config.BaseURL .Slug)}}</guid>
     </item>{{end}}
   </channel>
 </rss>`
+
+func xmlEscape(s string) string {
+	var b strings.Builder
+	xml.EscapeText(&b, []byte(s))
+	return b.String()
+}
+
+func episodeURL(baseURL, slug string) string {
+	return baseURL + "/" + slug + ".mp3"
+}
 
 func formatDuration(seconds int) string {
 	h := seconds / 3600
@@ -63,6 +75,8 @@ func Build(cfg Config, episodes []episode.Meta) (string, error) {
 	funcMap := template.FuncMap{
 		"formatDate":     formatDate,
 		"formatDuration": formatDuration,
+		"xmlEscape":      xmlEscape,
+		"episodeURL":     episodeURL,
 	}
 	tmpl, err := template.New("rss").Funcs(funcMap).Parse(rssTemplate)
 	if err != nil {
