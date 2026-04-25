@@ -12,8 +12,12 @@ import (
 func TestScanMetas(t *testing.T) {
 	dir := t.TempDir()
 	m := episode.Meta{Title: "T", Slug: "t", PublishedAt: time.Now()}
-	m.WriteTo(dir)
-	os.WriteFile(filepath.Join(dir, "t.mp3"), []byte("fake"), 0644)
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "t.mp3"), []byte("fake"), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	metas, err := ScanMetas(dir)
 	if err != nil {
@@ -28,8 +32,12 @@ func TestScanMetas_SortedDescending(t *testing.T) {
 	dir := t.TempDir()
 	older := episode.Meta{Title: "Older", Slug: "older", PublishedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
 	newer := episode.Meta{Title: "Newer", Slug: "newer", PublishedAt: time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)}
-	older.WriteTo(dir)
-	newer.WriteTo(dir)
+	if err := older.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := newer.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
 
 	metas, err := ScanMetas(dir)
 	if err != nil {
@@ -66,7 +74,9 @@ func TestScanMetas_SameTimestampOrderedBySlug(t *testing.T) {
 	ts := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)
 	for _, slug := range []string{"zebra", "apple", "mango"} {
 		m := episode.Meta{Title: slug, Slug: slug, PublishedAt: ts}
-		m.WriteTo(dir)
+		if err := m.WriteTo(dir); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	metas, err := ScanMetas(dir)
