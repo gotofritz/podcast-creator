@@ -14,8 +14,12 @@ func TestArchiveCmd_RemovesOldEpisodes(t *testing.T) {
 	dir := t.TempDir()
 	old := episode.Meta{Slug: "old-ep",
 		PublishedAt: time.Now().Add(-100 * 24 * time.Hour)}
-	old.WriteTo(dir)
-	os.WriteFile(filepath.Join(dir, "old-ep.mp3"), make([]byte, 1000), 0644)
+	if err := old.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "old-ep.mp3"), make([]byte, 1000), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	err := runArchive(dir, ArchiveOptions{OlderThan: 90 * 24 * time.Hour, DryRun: false})
 	if err != nil {
@@ -34,8 +38,12 @@ func TestArchiveCmd_DryRunKeepsFiles(t *testing.T) {
 	dir := t.TempDir()
 	old := episode.Meta{Slug: "dry-ep",
 		PublishedAt: time.Now().Add(-100 * 24 * time.Hour)}
-	old.WriteTo(dir)
-	os.WriteFile(filepath.Join(dir, "dry-ep.mp3"), make([]byte, 1000), 0644)
+	if err := old.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "dry-ep.mp3"), make([]byte, 1000), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	err := runArchive(dir, ArchiveOptions{OlderThan: 90 * 24 * time.Hour, DryRun: true})
 	if err != nil {
@@ -54,8 +62,12 @@ func TestArchiveCmd_KeepsRecentEpisodes(t *testing.T) {
 	dir := t.TempDir()
 	recent := episode.Meta{Slug: "new-ep",
 		PublishedAt: time.Now().Add(-10 * 24 * time.Hour)}
-	recent.WriteTo(dir)
-	os.WriteFile(filepath.Join(dir, "new-ep.mp3"), make([]byte, 500), 0644)
+	if err := recent.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "new-ep.mp3"), make([]byte, 500), 0644); err != nil {
+		t.Fatal(err)
+	}
 
 	err := runArchive(dir, ArchiveOptions{OlderThan: 90 * 24 * time.Hour, DryRun: false})
 	if err != nil {
@@ -71,8 +83,12 @@ func TestArchiveCmd_SlugFilter(t *testing.T) {
 	dir := t.TempDir()
 	for _, slug := range []string{"ep-alpha", "ep-beta"} {
 		m := episode.Meta{Slug: slug, PublishedAt: time.Now().Add(-100 * 24 * time.Hour)}
-		m.WriteTo(dir)
-		os.WriteFile(filepath.Join(dir, slug+".mp3"), make([]byte, 500), 0644)
+		if err := m.WriteTo(dir); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, slug+".mp3"), make([]byte, 500), 0644); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	err := runArchive(dir, ArchiveOptions{Slug: "ep-alpha", DryRun: false})
