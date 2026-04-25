@@ -17,9 +17,8 @@ formatters:
   enable:
     - gofmt
 
-issues:
-  exclusions:
-    rules:
-      - path: _test\.go
-        linters:
-          - unused
+exclusions:
+  rules:
+    - path: _test\.go
+      linters:
+        - unused
