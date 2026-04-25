@@ -1,16 +1,19 @@
 package git
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 )
 
-type runFunc func(dir, name string, args ...string) error
+// RunFunc runs a single command in dir. Injectable for testing.
+type RunFunc func(ctx context.Context, dir, name string, args ...string) error
 
-func defaultRun(dir, name string, args ...string) error {
-	cmd := exec.Command(name, args...)
+// DefaultRun is the production RunFunc: exec.CommandContext with Dir set.
+func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
+	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
 	return cmd.Run()
 }
@@ -20,24 +23,17 @@ func defaultRun(dir, name string, args ...string) error {
 // subdirectory of another repo, so that generated podcast files are not subject
 // to a parent repo's .gitignore rules.
 //
-// remote and branch are pushed to explicitly (e.g. "origin", "main") so the
-// operation is not sensitive to whatever upstream the current checkout happens
-// to track.
-func Publish(dir, msg, remote, branch string, run runFunc) error {
+// remote and branch are pushed to explicitly via HEAD:<branch> so the operation
+// is not sensitive to which branch is currently checked out.
+func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
 	}
-	if run == nil {
-		run = defaultRun
-	}
-	if err := run(dir, "git", "add", "-A"); err != nil {
+	if err := run(ctx, dir, "git", "add", "-A"); err != nil {
 		return err
 	}
-	if err := run(dir, "git", "commit", "-m", msg); err != nil {
+	if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
 		return err
 	}
-	// HEAD:<branch> pushes the current commit to the target ref regardless of
-	// which branch is checked out, avoiding stale pushes in detached-HEAD or
-	// mismatched-branch situations.
-	return run(dir, "git", "push", remote, "HEAD:"+branch)
+	return run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
 }

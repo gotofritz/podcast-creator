@@ -1,6 +1,7 @@
 package git
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -13,12 +14,12 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	}
 
 	var ran []string
-	fakeRun := func(dir, name string, args ...string) error {
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		ran = append(ran, name+" "+strings.Join(args, " "))
 		return nil
 	}
 
-	err := Publish(dir, "podcast: publish 2026-04-19", "origin", "main", fakeRun)
+	err := Publish(context.Background(), dir, "podcast: publish 2026-04-19", "origin", "main", fakeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +38,19 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	}
 }
 
-// TestPublish_PushUsesHEADRefspec verifies that the push refspec is HEAD:<branch>
-// regardless of what branch is currently checked out. The fakeRun captures the
-// exact arguments without touching the filesystem, so branch state is irrelevant
-// to the assertion — the point is that no local branch name is interpolated.
+func TestPublish_RejectsNonRepoDir(t *testing.T) {
+	dir := t.TempDir() // no .git inside
+
+	err := Publish(context.Background(), dir, "msg", "origin", "main",
+		func(ctx context.Context, dir, name string, args ...string) error { return nil })
+	if err == nil {
+		t.Fatal("expected error for non-repo dir, got nil")
+	}
+	if !strings.Contains(err.Error(), "not a git repository root") {
+		t.Errorf("unexpected error: %v", err)
+	}
+}
+
 func TestPublish_PushUsesHEADRefspec(t *testing.T) {
 	dir := t.TempDir()
 	if err := makeGitDir(dir); err != nil {
@@ -48,18 +58,17 @@ func TestPublish_PushUsesHEADRefspec(t *testing.T) {
 	}
 
 	var pushArgs []string
-	fakeRun := func(dir, name string, args ...string) error {
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		if name == "git" && len(args) > 0 && args[0] == "push" {
 			pushArgs = args
 		}
 		return nil
 	}
 
-	if err := Publish(dir, "msg", "origin", "main", fakeRun); err != nil {
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatal(err)
 	}
 
-	// Must be exactly: push origin HEAD:main — no bare branch name.
 	want := []string{"push", "origin", "HEAD:main"}
 	if len(pushArgs) != len(want) {
 		t.Fatalf("push args = %v, want %v", pushArgs, want)
@@ -71,15 +80,10 @@ func TestPublish_PushUsesHEADRefspec(t *testing.T) {
 	}
 }
 
-func TestPublish_RejectsNonRepoDir(t *testing.T) {
-	dir := t.TempDir() // no .git inside
-
-	err := Publish(dir, "msg", "origin", "main", func(dir, name string, args ...string) error { return nil })
-	if err == nil {
-		t.Fatal("expected error for non-repo dir, got nil")
-	}
-	if !strings.Contains(err.Error(), "not a git repository root") {
-		t.Errorf("unexpected error: %v", err)
+func TestDefaultRun_ExecutesCommand(t *testing.T) {
+	// Use "true" (always exits 0) to exercise DefaultRun without side effects.
+	if err := DefaultRun(context.Background(), t.TempDir(), "true"); err != nil {
+		t.Fatalf("DefaultRun: %v", err)
 	}
 }
 
