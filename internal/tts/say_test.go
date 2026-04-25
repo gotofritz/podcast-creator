@@ -44,7 +44,9 @@ func TestSayProvider_CallsCorrectCommands(t *testing.T) {
 
 func TestSayProvider_SayFailure(t *testing.T) {
 	dir := t.TempDir()
+	var cmds []string
 	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
+		cmds = append(cmds, name)
 		return osexec.Command("false")
 	}
 
@@ -55,6 +57,29 @@ func TestSayProvider_SayFailure(t *testing.T) {
 	}
 	if !strings.HasPrefix(err.Error(), "say:") {
 		t.Errorf("error should start with 'say:', got %v", err)
+	}
+	if !slices.Equal(cmds, []string{"say"}) {
+		t.Errorf("expected only say to run, got %v", cmds)
+	}
+}
+
+func TestSayProvider_CleanupOnSayFailure(t *testing.T) {
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out.mp3")
+	aiffPath := outPath + ".aiff"
+
+	fakeExec := func(_ context.Context, name string, args ...string) *osexec.Cmd {
+		os.WriteFile(aiffPath, []byte("fake aiff"), 0644)
+		return osexec.Command("false")
+	}
+
+	p := &SayProvider{Voice: "Ava", Rate: 175, execCmd: fakeExec}
+	if err := p.Synthesise(context.Background(), "Hello world.", outPath); err == nil {
+		t.Fatal("expected error from say failure, got nil")
+	}
+
+	if _, err := os.Stat(aiffPath); !errors.Is(err, os.ErrNotExist) {
+		t.Error("aiff temp file should have been removed after say failure")
 	}
 }
 
