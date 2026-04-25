@@ -1,0 +1,101 @@
+package cmd
+
+import (
+	"context"
+	"os"
+	"testing"
+
+	"github.com/user/podcast-creator/internal/feed"
+	"github.com/user/podcast-creator/internal/joplin"
+)
+
+// fakeClient implements joplin.Client for tests in the cmd package.
+type fakeClient struct {
+	notes           []joplin.Note
+	taggedQueued    map[string]bool
+	taggedPublished map[string]bool
+}
+
+func (f *fakeClient) SearchNotes(_ context.Context, _ int) ([]joplin.Note, error) {
+	return f.notes, nil
+}
+
+func (f *fakeClient) GetNoteBody(_ context.Context, noteID string) (string, error) {
+	for _, n := range f.notes {
+		if n.ID == noteID {
+			return n.Body, nil
+		}
+	}
+	return "", nil
+}
+
+func (f *fakeClient) AddTag(_ context.Context, noteID, tagName string) error {
+	switch tagName {
+	case "podcast:queued":
+		if f.taggedQueued == nil {
+			f.taggedQueued = make(map[string]bool)
+		}
+		f.taggedQueued[noteID] = true
+	default:
+		if f.taggedPublished == nil {
+			f.taggedPublished = make(map[string]bool)
+		}
+		f.taggedPublished[noteID] = true
+	}
+	return nil
+}
+
+// fakeTTS implements tts.Provider for tests.
+type fakeTTS struct{}
+
+func (f *fakeTTS) Synthesise(_ context.Context, _ string, outPath string) error {
+	return os.WriteFile(outPath, []byte("fake audio"), 0644)
+}
+
+func TestGenerateCmd_WritesMeta(t *testing.T) {
+	dir := t.TempDir()
+
+	fakeJoplin := &fakeClient{notes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nGreat article."},
+	}}
+	fakeTTSProvider := &fakeTTS{}
+
+	err := runGenerate(context.Background(), fakeJoplin, fakeTTSProvider, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	metas, _ := feed.ScanMetas(dir)
+	if len(metas) != 1 {
+		t.Fatalf("expected 1 meta, got %d", len(metas))
+	}
+	if metas[0].Title != "Rust Wins" {
+		t.Errorf("title: %q", metas[0].Title)
+	}
+}
+
+func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
+	dir := t.TempDir()
+
+	fakeJoplin := &fakeClient{notes: []joplin.Note{
+		{ID: "n1", Title: "Test Article", Body: "# Test Article\n\nBody text."},
+	}}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if len(fakeJoplin.taggedPublished) == 0 || !fakeJoplin.taggedPublished["n1"] {
+		t.Error("note n1 was not tagged as published")
+	}
+}
+
+func TestGenerateCmd_IsRegisteredWithRoot(t *testing.T) {
+	for _, c := range rootCmd.Commands() {
+		if c.Use == "generate" {
+			return
+		}
+	}
+	t.Error("generateCmd is not registered with rootCmd")
+}
