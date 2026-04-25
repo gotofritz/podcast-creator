@@ -26,10 +26,10 @@ func TestSlugify(t *testing.T) {
 
 func TestSlugify_EmptyResult(t *testing.T) {
 	cases := []string{
-		"!!!",        // punctuation only
-		"",           // empty string
-		"日本語",       // non-ASCII only
-		"   ",        // whitespace only
+		"!!!", // punctuation only
+		"",    // empty string
+		"日本語", // non-ASCII only
+		"   ", // whitespace only
 	}
 	for _, in := range cases {
 		got, err := episode.Slugify(in)
