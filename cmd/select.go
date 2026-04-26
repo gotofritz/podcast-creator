@@ -41,7 +41,9 @@ func runSelect(ctx context.Context, client joplin.Client, in io.Reader, out io.W
 
 	for _, note := range notes {
 		for {
-			fmt.Fprintf(out, "\n%s\n[a]dd to queue  [s]kip  [q]uit: ", note.Title)
+			if _, err := fmt.Fprintf(out, "\n%s\n[a]dd to queue  [s]kip  [q]uit: ", note.Title); err != nil {
+				return err
+			}
 			if !scanner.Scan() {
 				return scanner.Err()
 			}
@@ -56,7 +58,9 @@ func runSelect(ctx context.Context, client joplin.Client, in io.Reader, out io.W
 			case "q":
 				return nil
 			default:
-				fmt.Fprintf(out, "invalid input — please enter a, s, or q\n")
+				if _, err := fmt.Fprintf(out, "invalid input — please enter a, s, or q\n"); err != nil {
+					return err
+				}
 			}
 		}
 	nextNote:
