@@ -27,10 +27,10 @@ func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 // remote and branch are pushed to explicitly via HEAD:<branch> so the operation
 // is not sensitive to which branch is currently checked out.
 //
-// If git add -A produces nothing to stage, Publish skips the commit but still
-// runs git push. This handles the case where a previous run committed
-// successfully but the push failed: the index is clean, yet HEAD is ahead of
-// the remote and the push must be retried.
+// Publish skips git commit when the index is clean, but always attempts
+// git push if HEAD exists — so a failed push from a previous run is retried.
+// On a brand-new repo with no commits and nothing staged, it returns nil
+// without pushing (HEAD does not yet exist, so the refspec would be invalid).
 func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
@@ -51,7 +51,11 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 			return err
 		}
 	}
-	// Always push, even when there was nothing new to commit: a previous run
-	// may have committed but failed to push, leaving HEAD ahead of the remote.
+	// Verify HEAD exists before pushing. On a repo with no commits and nothing
+	// staged, HEAD is unborn and `git push … HEAD:<branch>` would fail with a
+	// refspec error. Treat this as a successful no-op.
+	if err := run(ctx, dir, "git", "rev-parse", "--verify", "HEAD"); err != nil {
+		return nil
+	}
 	return run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
 }

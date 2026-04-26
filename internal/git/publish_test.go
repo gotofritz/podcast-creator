@@ -36,10 +36,12 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// add, diff, commit, rev-parse, push
 	want := []string{
 		"git add -A",
 		"git diff --cached --quiet",
 		fmt.Sprintf("git commit -m podcast: publish 2026-04-19"),
+		"git rev-parse --verify HEAD",
 		"git push origin HEAD:main",
 	}
 	if len(ran) != len(want) {
@@ -51,8 +53,8 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	if !strings.Contains(ran[2], "commit") {
 		t.Errorf("cmd[2]: expected commit, got %q", ran[2])
 	}
-	if ran[3] != want[3] {
-		t.Errorf("cmd[3]: got %q, want %q", ran[3], want[3])
+	if ran[4] != want[4] {
+		t.Errorf("cmd[4]: got %q, want %q", ran[4], want[4])
 	}
 }
 
@@ -65,24 +67,52 @@ func TestPublish_SkipsCommitWhenClean(t *testing.T) {
 	var ran []string
 	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		ran = append(ran, name+" "+strings.Join(args, " "))
-		return nil // diff returns exit 0 = nothing staged
+		return nil // diff exits 0 = nothing staged; rev-parse exits 0 = HEAD exists
 	}
 
 	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatalf("expected nil for clean tree, got %v", err)
 	}
 
-	// add + diff + push — commit must be absent, push must be present.
-	if len(ran) != 3 {
-		t.Fatalf("expected 3 commands (add, diff, push), got %v", ran)
+	// add + diff + rev-parse + push — commit must be absent, push must be present.
+	if len(ran) != 4 {
+		t.Fatalf("expected 4 commands (add, diff, rev-parse, push), got %v", ran)
 	}
 	for _, cmd := range ran {
 		if strings.Contains(cmd, "commit") {
 			t.Errorf("commit must not run on a clean tree, but ran: %v", ran)
 		}
 	}
-	if !strings.Contains(ran[2], "push") {
-		t.Errorf("push must still run on a clean tree, but last command was: %q", ran[2])
+	if !strings.Contains(ran[3], "push") {
+		t.Errorf("push must still run on a clean tree, but last command was: %q", ran[3])
+	}
+}
+
+func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
+	// A freshly-initialised repo has no commits; HEAD is unborn.
+	// git push … HEAD:<branch> would fail with a refspec error in this state.
+	// If the index is also clean (nothing was staged), Publish must return nil.
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			pushCalled = true
+		}
+		if name == "git" && len(args) > 0 && args[0] == "rev-parse" {
+			return simulateStagedChanges() // non-zero = HEAD does not exist
+		}
+		return nil // diff exits 0 = clean index
+	}
+
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatalf("expected nil for empty repo with clean index, got %v", err)
+	}
+	if pushCalled {
+		t.Error("push must not be called when HEAD does not exist (no initial commit)")
 	}
 }
 
