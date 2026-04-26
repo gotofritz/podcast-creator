@@ -274,6 +274,66 @@ func TestPublish_PushesWhenPackedRefsIsDanglingSymlink(t *testing.T) {
 	}
 }
 
+func TestPublish_PushesWhenIntermediateRefDirIsDanglingSymlink(t *testing.T) {
+	// Regression: isLooseRefAbsent walks each path component with os.Lstat.
+	// A dangling symlink at an intermediate component (.git/refs or
+	// .git/refs/heads) must be detected and cause isUnbornHead to return false,
+	// so Publish still attempts push rather than silently skipping it.
+	cases := []struct {
+		name        string
+		symlinkPath string   // path relative to .git to create as dangling symlink
+		mkdirs      []string // real dirs to create under .git first
+	}{
+		{
+			name:        "refs-is-dangling-symlink",
+			symlinkPath: "refs",
+		},
+		{
+			name:        "refs-heads-is-dangling-symlink",
+			symlinkPath: filepath.Join("refs", "heads"),
+			mkdirs:      []string{"refs"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := makeGitDir(dir); err != nil {
+				t.Fatal(err)
+			}
+			gitDir := filepath.Join(dir, ".git")
+			if err := os.WriteFile(
+				filepath.Join(gitDir, "HEAD"),
+				[]byte("ref: refs/heads/main\n"), 0644,
+			); err != nil {
+				t.Fatal(err)
+			}
+			for _, d := range tc.mkdirs {
+				if err := os.Mkdir(filepath.Join(gitDir, d), 0755); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Symlink("/nonexistent/target", filepath.Join(gitDir, tc.symlinkPath)); err != nil {
+				t.Fatal(err)
+			}
+
+			var pushCalled bool
+			fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+				if name == "git" && len(args) > 0 && args[0] == "push" {
+					pushCalled = true
+				}
+				return nil
+			}
+			if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+				t.Fatal(err)
+			}
+			if !pushCalled {
+				t.Errorf("push must be attempted when .git/%s is a dangling symlink", tc.symlinkPath)
+			}
+		})
+	}
+}
+
 func TestPublish_PushesWhenHeadAmbiguous(t *testing.T) {
 	// If .git/HEAD is unreadable or contains unrecognised content (corruption,
 	// detached HEAD after rebase gone wrong, etc.) isUnbornHead returns false
