@@ -114,16 +114,59 @@ git commit -m "add artwork"
 git push
 ```
 
+## How articles become episodes
+
+The tool uses Joplin tags to track each article through the pipeline:
+
+```
+(untagged note in Joplin)
+    ↓  podcast select      — you pick it
+[podcast:queued]
+    ↓  podcast generate    — converted to MP3
+[podcast:published]  +  episode.mp3  +  episode.meta.yaml
+    ↓  podcast feed        — added to feed.xml
+    ↓  podcast publish     — live on GitHub Pages
+```
+
+**Joplin must be running** whenever you use the tool — it talks to Joplin's local
+Web Clipper service on port 41184.
+
+### podcast select — picking articles
+
+Running `podcast select` shows you up to 20 of your most recently created Joplin notes,
+one at a time. Notes already tagged `podcast:queued` or `podcast:published` are
+skipped automatically.
+
+For each note you see the title and a prompt:
+
+```
+Why Rust is eating C++'s lunch
+[a]dd to queue  [s]kip  [q]uit:
+```
+
+- **`a`** — adds the `podcast:queued` tag to the note in Joplin and moves to the next one
+- **`s`** — skips this note (it will appear again next time you run `podcast select`)
+- **`q`** — stops and exits immediately
+
+After running `podcast select` you can open Joplin and see the `podcast:queued` tag
+applied to the notes you chose.
+
+### podcast generate — converting to audio
+
+`podcast generate` finds all Joplin notes tagged `podcast:queued`, converts each one
+to MP3 using the macOS `say` command and `ffmpeg`, writes a `.meta.yaml` sidecar, and
+re-tags the note `podcast:published` so it won't be picked up again.
+
 ## Daily use
 
 ```bash
-podcast select              # browse Joplin articles and pick ones to queue
+podcast select              # pick articles from Joplin to queue
 podcast generate            # convert queued articles to MP3
 podcast feed                # rebuild the RSS feed
 podcast publish             # push everything to GitHub Pages
 ```
 
-Or run the full pipeline in one go:
+Or run the full pipeline in one go (skips the selection step):
 
 ```bash
 podcast all                 # generate + feed + publish
