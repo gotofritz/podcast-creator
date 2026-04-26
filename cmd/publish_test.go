@@ -25,12 +25,10 @@ func TestPublishCmd_UsesConfigKeys(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	viper.Reset()
 	viper.Set("publish.branch", "gh-pages")
 	viper.Set("publish.remote", "upstream")
-	t.Cleanup(func() {
-		viper.Set("publish.branch", "")
-		viper.Set("publish.remote", "")
-	})
+	t.Cleanup(viper.Reset)
 
 	var pushArgs []string
 	fakeRun := func(ctx context.Context, d, name string, args ...string) error {
