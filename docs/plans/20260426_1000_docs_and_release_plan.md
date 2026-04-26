@@ -19,6 +19,8 @@ Each task is self-contained and can be done independently.
 - Create `docs/user-guide.md` for people who will just run the tool
 - Add GoReleaser to produce signed binaries on GitHub Releases
 - Reference download/install instructions in both guides
+- Document how to set up the `output/` GitHub Pages repo (one-time)
+- Document local testing before publish
 
 ---
 
@@ -52,17 +54,20 @@ run tests, contribute, or extend the tool.
 1. **Prerequisites** — Go 1.22+, macOS, ffmpeg, golangci-lint, Joplin desktop
 2. **Build from source** — `git clone …`, `make build`, `cp config.yaml config.local.yaml`
 3. **Configuration** — annotated `config.yaml` reference (all keys, defaults, env vars)
-4. **Make targets** — `test`, `coverage`, `coverage-html`, `lint`, `check`
-5. **Project layout** — directory tree with one-line description per package
-6. **Release** — how to cut a release (see Task 24d)
-7. **Future phases** — list from the initial plan (RSS autodiscovery, HTML→MD, LLM summarisation, TUI, more TTS providers)
+4. **Make targets** — `test`, `coverage`, `coverage-html`, `lint`, `check`, `serve`
+5. **Local testing** — same as user guide; `make serve` is a shorthand for
+   `cd $(output.dir) && python3 -m http.server 8080`. Note: reads `output.dir` from
+   config, or defaults to `./output`.
+6. **Project layout** — directory tree with one-line description per package
+7. **Release** — how to cut a release (see Task 24d)
+8. **Future phases** — list from the initial plan (RSS autodiscovery, HTML→MD, LLM summarisation, TUI, more TTS providers)
 
 ---
 
 ### Task 24c — User guide
 
 Create `docs/user-guide.md`. Audience: people who will run pre-built binaries and never
-touch the source code.
+touch the source code. They have no local clone of this repo.
 
 **Sections:**
 
@@ -70,43 +75,109 @@ touch the source code.
    - macOS (Apple Silicon or Intel)
    - Joplin desktop app with Web Clipper service enabled (Settings → Web Clipper)
    - `ffmpeg` — `brew install ffmpeg`
-   - A GitHub account and a GitHub Pages repository for hosting audio files
+   - A GitHub account
 
 2. **Install**
    - Download the latest `podcast-darwin-arm64` (Apple Silicon) or `podcast-darwin-amd64` (Intel)
      from the [Releases page](https://github.com/gotofritz/podcast-creator/releases)
-   - Make it executable and move it to your PATH:
+   - Unpack, make executable, and move it to your PATH:
      ```bash
-     chmod +x podcast-darwin-arm64
-     mv podcast-darwin-arm64 /usr/local/bin/podcast
+     tar -xzf podcast-*.tar.gz
+     chmod +x podcast
+     mv podcast /usr/local/bin/podcast
+     ```
+   - Download the sample config:
+     ```bash
+     curl -o config.local.yaml https://raw.githubusercontent.com/gotofritz/podcast-creator/main/config.yaml
+     ```
+   - Edit `config.local.yaml` with your podcast title, author, GitHub Pages URL, etc.
+
+3. **One-time: set up a GitHub Pages audio repository**
+
+   The tool needs a local folder that is a git repo pointing at GitHub Pages.
+   This is where your MP3 files and RSS feed will live. It is completely separate
+   from the `podcast` binary — you can have multiple such repos for different podcasts,
+   each with its own `config.local.yaml`.
+
+   **Step 1 — Create the GitHub repository**
+   - Go to github.com → New repository, e.g. `yourname/podcast-audio`
+   - Leave it empty (no README, no .gitignore)
+
+   **Step 2 — Enable GitHub Pages**
+   - In the new repo: Settings → Pages → Source: "Deploy from a branch"
+   - Branch: `main`, folder: `/ (root)` → Save
+   - Your feed will be at `https://yourname.github.io/podcast-audio/feed.xml`
+
+   **Step 3 — Clone it locally**
+   ```bash
+   git clone https://github.com/yourname/podcast-audio.git ~/podcast-audio
+   ```
+   (The folder can be anywhere on your machine — it does not need to be inside
+   any other project.)
+
+   **Step 4 — Point the config at it**
+
+   In `config.local.yaml` set:
+   ```yaml
+   output:
+     dir: ~/podcast-audio
+   publish:
+     base_url: https://yourname.github.io/podcast-audio
+   ```
+
+   **Step 5 — Add your podcast artwork**
+   - Drop a square PNG (minimum 1400×1400 px) into `~/podcast-audio/` as `artwork.png`
+   - Set `podcast.image_url` in `config.local.yaml` to
+     `https://yourname.github.io/podcast-audio/artwork.png`
+   - Commit and push it:
+     ```bash
+     cd ~/podcast-audio && git add artwork.png && git commit -m "add artwork" && git push
      ```
 
-3. **First-time setup**
-   - Copy the sample config and fill in your details:
-     ```bash
-     cp config.yaml config.local.yaml
-     ```
-   - Set your Joplin API token (found in Joplin → Settings → Web Clipper):
-     ```bash
-     export JOPLIN_API_TOKEN=your_token_here
-     ```
-   - Set up the `output/` directory as a git repo pointing at your GitHub Pages branch
-     (do this once; `podcast publish` will push to it automatically)
+4. **Set your Joplin API token**
 
-4. **Daily use**
+   Find the token in Joplin → Settings → Web Clipper. Add to your shell profile
+   (`~/.zshrc` or `~/.bash_profile`):
+   ```bash
+   export JOPLIN_API_TOKEN=your_token_here
+   ```
+
+5. **Local testing before publishing**
+
+   Before running `podcast publish` you can verify the audio and feed locally.
+
+   **Check the audio** — open any `.mp3` in your output folder directly in Finder or
+   QuickLook. No server needed.
+
+   **Check the feed** — serve the output folder over HTTP:
+   ```bash
+   cd ~/podcast-audio && python3 -m http.server 8080
+   ```
+   Then open `http://localhost:8080/feed.xml` in a browser to inspect the XML.
+
+   **Test in a real podcast app** — subscribe to `http://localhost:8080/feed.xml` in an
+   app that accepts custom feed URLs:
+   - [gPodder](https://gpodder.github.io) (macOS/Linux desktop, free)
+   - [AntennaPod](https://antennapod.org) (Android, free)
+
+   If testing on a phone or other device on the same Wi-Fi, replace `localhost` with
+   your Mac's local IP address (System Settings → Wi-Fi → Details → IP Address).
+
+6. **Daily use**
    ```bash
    podcast select              # pick articles from Joplin to queue
    podcast generate            # convert queued articles to audio
    podcast feed                # build feed.xml
-   podcast publish             # push output/ to GitHub Pages
+   # optional: cd ~/podcast-audio && python3 -m http.server 8080
+   podcast publish             # push to GitHub Pages
    podcast archive --older-than 90d   # remove old episodes
    podcast list                # show episode status
    podcast all                 # generate + feed + publish in one shot
    ```
-   Or run the full pipeline in one go: `./scripts/new-episode.sh`
+   Or run the full pipeline: `podcast select && podcast all`
 
-5. **Submit your feed to podcast directories** (one-time)
-   - Your feed URL is `https://<yourname>.github.io/<your-podcast>/feed.xml`
+7. **Submit your feed to podcast directories** (one-time)
+   - Your feed URL is `https://yourname.github.io/podcast-audio/feed.xml`
    - Submit it at [Spotify for Podcasters](https://podcasters.spotify.com) and
      [Apple Podcasts Connect](https://podcastsconnect.apple.com)
 
@@ -170,11 +241,37 @@ GoReleaser reads `GITHUB_TOKEN` from the environment; set it once in your shell 
 
 ---
 
+### Task 24e — Clean up `output/` tracking
+
+The current repo tracks `output/.gitkeep` to keep the directory in git. Now that the
+output directory is an arbitrary path set in `config.local.yaml` (and never inside the
+source repo for end users), this no longer makes sense.
+
+**Changes:**
+
+1. Remove `output/.gitkeep` from git tracking:
+   ```bash
+   git rm output/.gitkeep
+   ```
+
+2. Replace the `output/` block in `.gitignore` with a single blanket ignore:
+   ```
+   # output/ is a standalone git repo elsewhere on disk; ignore everything here
+   output/
+   ```
+
+3. The tool (`cmd/generate.go` or wherever the output dir is first used) should create
+   the directory with `os.MkdirAll` if it does not exist, so the `.gitkeep` is not needed
+   for that purpose either.
+
+---
+
 ## Summary table
 
-| Task | What | Output |
-|------|------|--------|
+| Task | What | Output files |
+|------|------|--------------|
 | 24a  | Slim README | `README.md` |
 | 24b  | Developer guide | `docs/developer-guide.md` |
 | 24c  | User guide | `docs/user-guide.md` |
-| 24d  | GoReleaser config + Makefile target | `.goreleaser.yaml`, `Makefile` |
+| 24d  | GoReleaser config + Makefile `release` + `serve` targets | `.goreleaser.yaml`, `Makefile` |
+| 24e  | Remove `output/.gitkeep`, update `.gitignore` | `.gitignore` |
