@@ -1,0 +1,183 @@
+# User Guide
+
+This guide is for people who want to use `podcast` without writing any code.
+For developer and contributor instructions see [developer-guide.md](developer-guide.md).
+
+## What you need
+
+- A Mac (Apple Silicon or Intel)
+- [Joplin](https://joplinapp.org) desktop app with Web Clipper enabled
+  (Joplin → Settings → Web Clipper → Enable Web Clipper Service)
+- `ffmpeg` for audio conversion:
+  ```bash
+  brew install ffmpeg
+  ```
+  (If you don't have Homebrew: [brew.sh](https://brew.sh))
+- A free GitHub account
+
+## Install
+
+1. Go to the [Releases page](https://github.com/gotofritz/podcast-creator/releases)
+   and download the latest archive for your Mac:
+   - `podcast-creator-*-darwin-arm64.tar.gz` — Apple Silicon (M1/M2/M3/M4)
+   - `podcast-creator-*-darwin-amd64.tar.gz` — Intel
+
+2. Unpack, make executable, and move to your PATH:
+   ```bash
+   tar -xzf podcast-creator-*-darwin-*.tar.gz
+   chmod +x podcast
+   mv podcast /usr/local/bin/podcast
+   ```
+
+3. Verify it works:
+   ```bash
+   podcast --version
+   ```
+
+## First-time setup
+
+### 1. Create your config file
+
+```bash
+mkdir -p ~/.podcast
+curl -o ~/.podcast/config.yaml \
+  https://raw.githubusercontent.com/gotofritz/podcast-creator/main/config.yaml
+```
+
+Open `~/.podcast/config.yaml` in any text editor and fill in your details:
+
+```yaml
+podcast:
+  title: "My Reading List"         # name shown in Spotify / Apple Podcasts
+  description: "Articles I found interesting"
+  author: "Your Name"
+  email: "you@example.com"
+  language: "en"
+  base_url: "https://yourname.github.io/podcast-audio"
+  image_url: "https://yourname.github.io/podcast-audio/artwork.png"
+
+tts:
+  voice: Ava     # run `say -v ?` in Terminal to see all available voices
+  rate: 175      # words per minute — lower is slower
+
+output:
+  dir: ~/podcast-audio   # path to your local GitHub Pages folder (see below)
+```
+
+### 2. Set your Joplin API token
+
+Find your token in Joplin → Settings → Web Clipper → "API Token".
+
+Add this line to `~/.zshrc` (or `~/.bash_profile` if you use bash):
+
+```bash
+export JOPLIN_API_TOKEN=paste_your_token_here
+```
+
+Then reload your shell: `source ~/.zshrc`
+
+### 3. Set up your GitHub Pages audio repository
+
+This is where your MP3 files and RSS feed will be hosted. Do this once.
+
+**Step 1 — Create a new GitHub repository**
+
+Go to [github.com](https://github.com) → click the **+** → New repository.
+Name it something like `podcast-audio`. Leave it completely empty (no README, no
+.gitignore). Click Create repository.
+
+**Step 2 — Enable GitHub Pages**
+
+In your new repo: Settings → Pages → Source: "Deploy from a branch" →
+Branch: `main`, folder: `/ (root)` → Save.
+
+Your feed URL will be: `https://yourname.github.io/podcast-audio/feed.xml`
+
+**Step 3 — Clone it to your Mac**
+
+```bash
+git clone https://github.com/yourname/podcast-audio.git ~/podcast-audio
+```
+
+The folder can be anywhere — `~/podcast-audio` is just a suggestion.
+Make sure `output.dir` in your config matches wherever you put it.
+
+**Step 4 — Add your podcast artwork**
+
+Podcast directories require a square image, at least 1400×1400 px.
+
+```bash
+cp /path/to/your/artwork.png ~/podcast-audio/artwork.png
+cd ~/podcast-audio
+git add artwork.png
+git commit -m "add artwork"
+git push
+```
+
+## Daily use
+
+```bash
+podcast select              # browse Joplin articles and pick ones to queue
+podcast generate            # convert queued articles to MP3
+podcast feed                # rebuild the RSS feed
+podcast publish             # push everything to GitHub Pages
+```
+
+Or run the full pipeline in one go:
+
+```bash
+podcast all                 # generate + feed + publish
+```
+
+Other commands:
+
+```bash
+podcast list                          # show all episodes and their status
+podcast archive --older-than 90d      # remove episodes older than 90 days
+podcast archive --dry-run --older-than 90d   # preview what would be removed
+```
+
+## Test locally before publishing
+
+You can listen to the audio and check the feed before pushing to GitHub.
+
+**Listen to the audio** — open any `.mp3` in `~/podcast-audio/` with Finder or
+QuickLook (spacebar). No network needed.
+
+**Check the feed** — open Terminal, run:
+
+```bash
+cd ~/podcast-audio && python3 -m http.server 8080
+```
+
+Then open `http://localhost:8080/feed.xml` in a browser to inspect the XML.
+
+**Test in a podcast app** — subscribe to `http://localhost:8080/feed.xml` from:
+
+- [gPodder](https://gpodder.github.io) — free, macOS and Linux desktop
+- [AntennaPod](https://antennapod.org) — free, Android
+
+If your phone and Mac are on the same Wi-Fi, replace `localhost` with your Mac's
+local IP address (System Settings → Wi-Fi → Details → IP Address).
+
+## Submit to podcast directories (one-time)
+
+Once you have at least one episode live on GitHub Pages, submit your feed URL:
+
+- **Spotify** — [Spotify for Podcasters](https://podcasters.spotify.com)
+- **Apple Podcasts** — [Apple Podcasts Connect](https://podcastsconnect.apple.com)
+
+Your feed URL is: `https://yourname.github.io/podcast-audio/feed.xml`
+
+You only need to submit once. New episodes appear automatically after each
+`podcast publish`.
+
+## Multiple podcasts
+
+The tool supports running multiple separate podcasts. Clone a separate GitHub Pages
+repo for each one and use the `--config` flag to point at a different config file:
+
+```bash
+podcast --config ~/my-tech-podcast.yaml all
+podcast --config ~/my-book-club.yaml all
+```

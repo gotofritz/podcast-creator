@@ -1,0 +1,24 @@
+version: 2
+
+builds:
+  - main: ./main.go
+    binary: podcast
+    goos: [darwin]
+    goarch: [amd64, arm64]
+    env: [CGO_ENABLED=0]
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - format: tar.gz
+    name_template: "{{ .ProjectName }}-{{ .Version }}-{{ .Os }}-{{ .Arch }}"
+
+checksum:
+  name_template: "checksums.txt"
+
+release:
+  github:
+    owner: gotofritz
+    name: podcast-creator
+  draft: false
+  prerelease: auto

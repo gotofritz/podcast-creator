@@ -1,13 +1,9 @@
 bin/
 coverage.out
 cover.out
-output/*.mp3
-output/*.meta.yaml
-output/feed.xml
 
-# Keep output/ tracked (it's a git repo root for GitHub Pages)
-# but ignore generated files locally — they're managed by the tool
-!output/.gitkeep
+# output/ is a standalone git repo on disk pointing at GitHub Pages; not part of this repo
+output/
 
 # Config with secrets
 config.local.yaml

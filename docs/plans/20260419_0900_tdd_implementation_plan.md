@@ -593,7 +593,7 @@ func TestPublishCmd_RunsGit(t *testing.T) {
 
 ---
 
-## Cycle 23 — `podcast all` command
+## ~~Cycle 23 — `podcast all` command~~
 
 **Red — `cmd/all_test.go`:**
 ```go
@@ -640,6 +640,6 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~20~~ | ~~cmd~~      | ~~`podcast archive`~~ | ~~episode~~ |
 | ~~21~~ | ~~cmd~~      | ~~`podcast select`~~ | ~~joplin~~ |
 | ~~22~~ | ~~cmd~~      | ~~`podcast publish`~~ | ~~git~~ |
-| 23 | cmd      | `podcast all` | 19, 18, 22 |
+| ~~23~~ | ~~cmd~~      | ~~`podcast all`~~ | ~~19, 18, 22~~ |
 
 Complete cycles 1–16 before any cmd work. Within each group the cycles are independent and can be done in parallel.
