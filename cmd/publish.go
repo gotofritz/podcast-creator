@@ -27,11 +27,11 @@ func runPublish(ctx context.Context, outputDir string, run git.RunFunc) error {
 		return fmt.Errorf("output.dir is not configured")
 	}
 	msg := fmt.Sprintf("podcast: publish %s", time.Now().UTC().Format("2006-01-02"))
-	remote := viper.GetString("git.remote")
+	remote := viper.GetString("publish.remote")
 	if remote == "" {
 		remote = "origin"
 	}
-	branch := viper.GetString("git.branch")
+	branch := viper.GetString("publish.branch")
 	if branch == "" {
 		branch = "main"
 	}
