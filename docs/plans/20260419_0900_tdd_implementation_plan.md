@@ -546,9 +546,9 @@ Match metas against criteria, remove `.mp3` + `.meta.yaml` pairs unless `DryRun`
 
 ---
 
-## Cycle 21 — `podcast select` command
+## ~~Cycle 21 — `podcast select` command~~
 
-This has the interactive key-binding UI; test via an injected reader.
+~~This has the interactive key-binding UI; test via an injected reader.~~
 
 **Red — `cmd/select_test.go`:**
 ```go
@@ -569,7 +569,7 @@ func TestSelectCmd_QuitsOnQ(t *testing.T) { … }
 ```
 
 **Green:** Add `cmd/select.go`. Extract `runSelect(ctx, client, in io.Reader, out io.Writer) error`.
-Loop: print note summary, read one keystroke, dispatch `a/s/q`.
+~~Loop: print note summary, read one keystroke, dispatch `a/s/q`.~~
 
 ---
 
@@ -638,7 +638,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~18~~ | ~~cmd~~      | ~~`podcast feed`~~ | ~~feed~~ |
 | ~~19~~ | ~~cmd~~      | ~~`podcast generate`~~ | ~~joplin, tts, markdown, episode~~ |
 | ~~20~~ | ~~cmd~~      | ~~`podcast archive`~~ | ~~episode~~ |
-| 21 | cmd      | `podcast select` | joplin |
+| ~~21~~ | ~~cmd~~      | ~~`podcast select`~~ | ~~joplin~~ |
 | 22 | cmd      | `podcast publish` | git |
 | 23 | cmd      | `podcast all` | 19, 18, 22 |
 
