@@ -93,9 +93,19 @@ func TestPublishCmd_SkipsCommitWhenClean(t *testing.T) {
 	if err := runPublish(context.Background(), dir, fakeRun); err != nil {
 		t.Fatalf("expected nil for clean tree, got %v", err)
 	}
+	// commit must be absent; push must still be present.
 	for _, cmd := range ran {
-		if strings.Contains(cmd, "commit") || strings.Contains(cmd, "push") {
-			t.Errorf("commit/push must not run on a clean tree, but ran: %v", ran)
+		if strings.Contains(cmd, "commit") {
+			t.Errorf("commit must not run on a clean tree, but ran: %v", ran)
 		}
+	}
+	var pushed bool
+	for _, cmd := range ran {
+		if strings.Contains(cmd, "push") {
+			pushed = true
+		}
+	}
+	if !pushed {
+		t.Errorf("push must still run on a clean tree, but ran: %v", ran)
 	}
 }

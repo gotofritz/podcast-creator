@@ -27,9 +27,10 @@ func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 // remote and branch are pushed to explicitly via HEAD:<branch> so the operation
 // is not sensitive to which branch is currently checked out.
 //
-// If git add -A produces nothing to stage, Publish returns nil without
-// committing or pushing, so automation/cron runs are not treated as errors
-// when there are no new episodes.
+// If git add -A produces nothing to stage, Publish skips the commit but still
+// runs git push. This handles the case where a previous run committed
+// successfully but the push failed: the index is clean, yet HEAD is ahead of
+// the remote and the push must be retried.
 func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
@@ -37,19 +38,20 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 	if err := run(ctx, dir, "git", "add", "-A"); err != nil {
 		return err
 	}
-	// git diff --cached --quiet exits 0 when the index is clean (nothing was
-	// staged), exits 1 when staged changes are present. Treat exit 0 as a
-	// successful no-op so that runs with no new episodes do not fail.
+	// git diff --cached --quiet exits 0 when the index is clean (nothing to
+	// commit), exits 1 when staged changes are present.
 	diffErr := run(ctx, dir, "git", "diff", "--cached", "--quiet")
-	if diffErr == nil {
-		return nil // nothing to commit
+	if diffErr != nil {
+		var exitErr *exec.ExitError
+		if !errors.As(diffErr, &exitErr) || exitErr.ExitCode() != 1 {
+			return diffErr
+		}
+		// Staged changes are present — commit them before pushing.
+		if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
+			return err
+		}
 	}
-	var exitErr *exec.ExitError
-	if !errors.As(diffErr, &exitErr) || exitErr.ExitCode() != 1 {
-		return diffErr
-	}
-	if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
-		return err
-	}
+	// Always push, even when there was nothing new to commit: a previous run
+	// may have committed but failed to push, leaving HEAD ahead of the remote.
 	return run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
 }

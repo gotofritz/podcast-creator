@@ -65,20 +65,49 @@ func TestPublish_SkipsCommitWhenClean(t *testing.T) {
 	var ran []string
 	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		ran = append(ran, name+" "+strings.Join(args, " "))
-		return nil // diff returns 0 = nothing staged
+		return nil // diff returns exit 0 = nothing staged
 	}
 
 	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatalf("expected nil for clean tree, got %v", err)
 	}
 
-	if len(ran) != 2 {
-		t.Fatalf("expected 2 commands (add + diff), got %v", ran)
+	// add + diff + push — commit must be absent, push must be present.
+	if len(ran) != 3 {
+		t.Fatalf("expected 3 commands (add, diff, push), got %v", ran)
 	}
 	for _, cmd := range ran {
-		if strings.Contains(cmd, "commit") || strings.Contains(cmd, "push") {
-			t.Errorf("commit/push must not run on a clean tree, but ran: %v", ran)
+		if strings.Contains(cmd, "commit") {
+			t.Errorf("commit must not run on a clean tree, but ran: %v", ran)
 		}
+	}
+	if !strings.Contains(ran[2], "push") {
+		t.Errorf("push must still run on a clean tree, but last command was: %q", ran[2])
+	}
+}
+
+func TestPublish_PushesWhenCommitOutstanding(t *testing.T) {
+	// Regression: a previous run committed successfully but push failed.
+	// On re-run the index is clean (nothing new to stage), yet HEAD is ahead
+	// of the remote. Publish must still attempt push and not return nil early.
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			pushCalled = true
+		}
+		return nil // diff exits 0 = clean index, but push is still needed
+	}
+
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatal(err)
+	}
+	if !pushCalled {
+		t.Error("push must be called even when the index is clean (outstanding unpushed commit)")
 	}
 }
 
