@@ -81,20 +81,11 @@ func isUnbornHead(dir string) bool {
 	if !ok {
 		return false // detached HEAD — there is at least one commit
 	}
-	// Use Lstat, not Stat, so that a dangling symlink at the ref path is
-	// recognised as "path exists but broken" rather than "path absent".
-	// Stat follows the symlink and returns ENOENT from the missing target,
-	// which would incorrectly look like an unborn HEAD.
-	_, lstatErr := os.Lstat(filepath.Join(dir, ".git", ref))
-	if lstatErr == nil {
-		return false // path exists (file, dir, or any symlink) — not an unborn HEAD
+	absent, err := isLooseRefAbsent(filepath.Join(dir, ".git"), ref)
+	if err != nil || !absent {
+		return false
 	}
-	if !errors.Is(lstatErr, os.ErrNotExist) {
-		return false // unexpected error (ENOTDIR, permission denied, …) — be conservative
-	}
-	// Loose ref is truly absent (Lstat returned ErrNotExist). Check packed-refs.
-	// Again use Lstat so a dangling symlink at packed-refs is not confused with
-	// a missing file.
+	// Loose ref is confirmed absent. Check packed-refs.
 	_, packedLstatErr := os.Lstat(filepath.Join(dir, ".git", "packed-refs"))
 	if errors.Is(packedLstatErr, os.ErrNotExist) {
 		return true // no loose ref and no packed-refs path at all → genuinely unborn
@@ -110,4 +101,39 @@ func isUnbornHead(dir string) bool {
 		return false
 	}
 	return !bytes.Contains(packed, []byte(" "+ref+"\n"))
+}
+
+// isLooseRefAbsent reports whether the loose ref file at gitDir/ref is
+// genuinely absent. It Lstat-checks each path component individually rather
+// than calling Lstat once on the full path. A single Lstat only prevents
+// following the final path element's symlink; intermediate components are
+// still traversed. A dangling symlink at .git/refs or .git/refs/heads would
+// therefore surface as ErrNotExist on the full path even though those
+// components do exist, misclassifying a corrupt repo as an unborn HEAD.
+//
+// Returns:
+//
+//	(true,  nil) – every component exists as a real entry and the leaf is absent
+//	(false, nil) – the ref exists, or a dangling symlink was found (conservative)
+//	(false, err) – unexpected filesystem error
+func isLooseRefAbsent(gitDir, ref string) (bool, error) {
+	current := gitDir
+	for _, part := range strings.Split(ref, "/") {
+		current = filepath.Join(current, part)
+		fi, err := os.Lstat(current)
+		if err != nil {
+			if errors.Is(err, os.ErrNotExist) {
+				return true, nil // this component is genuinely absent
+			}
+			return false, err // unexpected error (ENOTDIR, permission denied, …)
+		}
+		// Component exists. If it is a symlink, verify its target is reachable.
+		// A dangling symlink signals corruption, not an absent ref.
+		if fi.Mode()&os.ModeSymlink != 0 {
+			if _, statErr := os.Stat(current); statErr != nil {
+				return false, nil // dangling symlink — be conservative
+			}
+		}
+	}
+	return false, nil // all components exist — ref is present
 }
