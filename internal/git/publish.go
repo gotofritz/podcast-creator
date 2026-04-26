@@ -81,12 +81,20 @@ func isUnbornHead(dir string) bool {
 	if !ok {
 		return false // detached HEAD — there is at least one commit
 	}
-	if _, err := os.Stat(filepath.Join(dir, ".git", ref)); err == nil {
+	_, statErr := os.Stat(filepath.Join(dir, ".git", ref))
+	if statErr == nil {
 		return false // loose ref file exists — branch has commits
 	}
-	packed, err := os.ReadFile(filepath.Join(dir, ".git", "packed-refs"))
-	if err != nil {
-		return true // no loose ref and no packed-refs file — unborn
+	if !errors.Is(statErr, os.ErrNotExist) {
+		return false // unexpected error (e.g. ENOTDIR, permission denied) — be conservative
+	}
+	// Loose ref is confirmed absent. Check packed-refs.
+	packed, readErr := os.ReadFile(filepath.Join(dir, ".git", "packed-refs"))
+	if readErr != nil {
+		if errors.Is(readErr, os.ErrNotExist) {
+			return true // no loose ref and no packed-refs → genuinely unborn
+		}
+		return false // unexpected error (e.g. EISDIR, permission denied) — be conservative
 	}
 	return !bytes.Contains(packed, []byte(" "+ref+"\n"))
 }

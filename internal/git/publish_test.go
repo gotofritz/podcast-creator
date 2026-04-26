@@ -121,6 +121,79 @@ func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
 	}
 }
 
+func TestPublish_PushesWhenLooseRefStatFails(t *testing.T) {
+	// Regression: if os.Stat on the loose-ref path fails with something other
+	// than ErrNotExist (e.g. ENOTDIR because a path component is a regular
+	// file), isUnbornHead must return false and Publish must attempt push.
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "HEAD"),
+		[]byte("ref: refs/heads/main\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// Place a regular file at .git/refs so that os.Stat(".git/refs/heads/main")
+	// returns ENOTDIR, not ErrNotExist.
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "refs"),
+		[]byte("not a directory\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			pushCalled = true
+		}
+		return nil
+	}
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatal(err)
+	}
+	if !pushCalled {
+		t.Error("push must be attempted when loose-ref Stat returns a non-ErrNotExist error")
+	}
+}
+
+func TestPublish_PushesWhenPackedRefsUnreadable(t *testing.T) {
+	// Regression: if packed-refs exists but cannot be read (e.g. it is a
+	// directory due to corruption), isUnbornHead must return false and Publish
+	// must attempt push rather than silently skipping it.
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "HEAD"),
+		[]byte("ref: refs/heads/main\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// No loose ref (ErrNotExist → proceed to packed-refs check).
+	// packed-refs is a directory, so os.ReadFile returns EISDIR, not ErrNotExist.
+	if err := os.Mkdir(filepath.Join(dir, ".git", "packed-refs"), 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			pushCalled = true
+		}
+		return nil
+	}
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatal(err)
+	}
+	if !pushCalled {
+		t.Error("push must be attempted when packed-refs cannot be read (non-ErrNotExist error)")
+	}
+}
+
 func TestPublish_PushesWhenHeadAmbiguous(t *testing.T) {
 	// If .git/HEAD is unreadable or contains unrecognised content (corruption,
 	// detached HEAD after rebase gone wrong, etc.) isUnbornHead returns false
