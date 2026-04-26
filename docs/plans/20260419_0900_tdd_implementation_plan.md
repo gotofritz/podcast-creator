@@ -573,7 +573,7 @@ func TestSelectCmd_QuitsOnQ(t *testing.T) { … }
 
 ---
 
-## Cycle 22 — `podcast publish` command
+## ~~Cycle 22 — `podcast publish` command~~
 
 **Red — `cmd/publish_test.go`:**
 ```go
@@ -639,7 +639,7 @@ func TestAllCmd_CallsGenerateFeedPublish(t *testing.T) {
 | ~~19~~ | ~~cmd~~      | ~~`podcast generate`~~ | ~~joplin, tts, markdown, episode~~ |
 | ~~20~~ | ~~cmd~~      | ~~`podcast archive`~~ | ~~episode~~ |
 | ~~21~~ | ~~cmd~~      | ~~`podcast select`~~ | ~~joplin~~ |
-| 22 | cmd      | `podcast publish` | git |
+| ~~22~~ | ~~cmd~~      | ~~`podcast publish`~~ | ~~git~~ |
 | 23 | cmd      | `podcast all` | 19, 18, 22 |
 
 Complete cycles 1–16 before any cmd work. Within each group the cycles are independent and can be done in parallel.
