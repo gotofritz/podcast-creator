@@ -143,19 +143,24 @@ podcast-creator/
 
 ## Cutting a release
 
-1. Make sure `GITHUB_TOKEN` is set in your environment (needs `repo` scope).
-2. Tag the commit you want to release:
-   ```bash
-   git tag v1.2.3
-   git push origin v1.2.3
-   ```
-3. Run:
-   ```bash
-   make release
-   ```
-   GoReleaser builds `podcast-darwin-amd64` and `podcast-darwin-arm64`, packages them
-   as `.tar.gz` archives with a `checksums.txt`, and uploads everything to a new
-   GitHub Release.
+Releases are automated. Pushing a version tag triggers the release workflow
+(`.github/workflows/release.yml`), which runs GoReleaser on GitHub Actions and
+publishes the binaries to a new GitHub Release — no local tooling required.
+
+```bash
+git tag v1.2.3
+git push origin v1.2.3
+```
+
+That's it. GitHub Actions builds `podcast-darwin-amd64` and `podcast-darwin-arm64`,
+packages them as `.tar.gz` archives with a `checksums.txt`, and uploads everything
+to the release page automatically.
+
+Use a pre-release tag (e.g. `v1.2.3-rc.1`) to publish a draft that won't appear
+as "latest" to users.
+
+`make release` still works for testing GoReleaser locally (requires
+`brew install goreleaser`), but is not needed for normal releases.
 
 ## Future phases
 
