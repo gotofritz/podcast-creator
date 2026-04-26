@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -25,12 +26,27 @@ func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 //
 // remote and branch are pushed to explicitly via HEAD:<branch> so the operation
 // is not sensitive to which branch is currently checked out.
+//
+// If git add -A produces nothing to stage, Publish returns nil without
+// committing or pushing, so automation/cron runs are not treated as errors
+// when there are no new episodes.
 func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
 	}
 	if err := run(ctx, dir, "git", "add", "-A"); err != nil {
 		return err
+	}
+	// git diff --cached --quiet exits 0 when the index is clean (nothing was
+	// staged), exits 1 when staged changes are present. Treat exit 0 as a
+	// successful no-op so that runs with no new episodes do not fail.
+	diffErr := run(ctx, dir, "git", "diff", "--cached", "--quiet")
+	if diffErr == nil {
+		return nil // nothing to commit
+	}
+	var exitErr *exec.ExitError
+	if !errors.As(diffErr, &exitErr) || exitErr.ExitCode() != 1 {
+		return diffErr
 	}
 	if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
 		return err

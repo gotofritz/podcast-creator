@@ -3,11 +3,19 @@ package cmd
 import (
 	"context"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
 )
+
+// simulateStagedChanges returns a *exec.ExitError with exit code 1, matching
+// what `git diff --cached --quiet` produces when staged changes are present.
+func simulateStagedChanges() error {
+	cmd := exec.Command("sh", "-c", "exit 1")
+	return cmd.Run()
+}
 
 func TestPublishCmd_RejectsEmptyOutputDir(t *testing.T) {
 	err := runPublish(context.Background(), "", func(ctx context.Context, dir, name string, args ...string) error {
@@ -32,6 +40,9 @@ func TestPublishCmd_UsesConfigKeys(t *testing.T) {
 
 	var pushArgs []string
 	fakeRun := func(ctx context.Context, d, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			return simulateStagedChanges()
+		}
 		if name == "git" && len(args) > 0 && args[0] == "push" {
 			pushArgs = args
 		}
@@ -54,13 +65,37 @@ func TestPublishCmd_RunsGit(t *testing.T) {
 	var ran []string
 	fakeRun := func(ctx context.Context, d, name string, args ...string) error {
 		ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			return simulateStagedChanges()
+		}
 		return nil
 	}
 	err := runPublish(context.Background(), dir, fakeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ran) != 3 {
-		t.Fatalf("got %v", ran)
+	if len(ran) != 4 {
+		t.Fatalf("expected 4 git commands (add, diff, commit, push), got %v", ran)
+	}
+}
+
+func TestPublishCmd_SkipsCommitWhenClean(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Mkdir(dir+"/.git", 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	var ran []string
+	fakeRun := func(ctx context.Context, d, name string, args ...string) error {
+		ran = append(ran, strings.Join(append([]string{name}, args...), " "))
+		return nil // diff exits 0 = nothing staged
+	}
+	if err := runPublish(context.Background(), dir, fakeRun); err != nil {
+		t.Fatalf("expected nil for clean tree, got %v", err)
+	}
+	for _, cmd := range ran {
+		if strings.Contains(cmd, "commit") || strings.Contains(cmd, "push") {
+			t.Errorf("commit/push must not run on a clean tree, but ran: %v", ran)
+		}
 	}
 }

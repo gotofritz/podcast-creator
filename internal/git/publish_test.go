@@ -2,10 +2,19 @@ package git
 
 import (
 	"context"
+	"fmt"
 	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
+
+// simulateStagedChanges returns a *exec.ExitError with code 1, which is what
+// `git diff --cached --quiet` produces when there are staged changes.
+func simulateStagedChanges() error {
+	cmd := exec.Command("sh", "-c", "exit 1")
+	return cmd.Run()
+}
 
 func TestPublish_RunsGitCommands(t *testing.T) {
 	dir := t.TempDir()
@@ -16,6 +25,9 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	var ran []string
 	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		ran = append(ran, name+" "+strings.Join(args, " "))
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			return simulateStagedChanges()
+		}
 		return nil
 	}
 
@@ -24,17 +36,49 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if len(ran) != 3 {
-		t.Fatalf("expected 3 git commands, got %v", ran)
+	want := []string{
+		"git add -A",
+		"git diff --cached --quiet",
+		fmt.Sprintf("git commit -m podcast: publish 2026-04-19"),
+		"git push origin HEAD:main",
 	}
-	if ran[0] != "git add -A" {
-		t.Errorf("expected 'git add -A', got %q", ran[0])
+	if len(ran) != len(want) {
+		t.Fatalf("expected %d commands, got %v", len(want), ran)
 	}
-	if !strings.Contains(ran[1], "commit") {
-		t.Error("missing git commit")
+	if ran[0] != want[0] {
+		t.Errorf("cmd[0]: got %q, want %q", ran[0], want[0])
 	}
-	if ran[2] != "git push origin HEAD:main" {
-		t.Errorf("expected 'git push origin HEAD:main', got %q", ran[2])
+	if !strings.Contains(ran[2], "commit") {
+		t.Errorf("cmd[2]: expected commit, got %q", ran[2])
+	}
+	if ran[3] != want[3] {
+		t.Errorf("cmd[3]: got %q, want %q", ran[3], want[3])
+	}
+}
+
+func TestPublish_SkipsCommitWhenClean(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	var ran []string
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		ran = append(ran, name+" "+strings.Join(args, " "))
+		return nil // diff returns 0 = nothing staged
+	}
+
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatalf("expected nil for clean tree, got %v", err)
+	}
+
+	if len(ran) != 2 {
+		t.Fatalf("expected 2 commands (add + diff), got %v", ran)
+	}
+	for _, cmd := range ran {
+		if strings.Contains(cmd, "commit") || strings.Contains(cmd, "push") {
+			t.Errorf("commit/push must not run on a clean tree, but ran: %v", ran)
+		}
 	}
 }
 
@@ -59,6 +103,9 @@ func TestPublish_PushUsesHEADRefspec(t *testing.T) {
 
 	var pushArgs []string
 	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			return simulateStagedChanges()
+		}
 		if name == "git" && len(args) > 0 && args[0] == "push" {
 			pushArgs = args
 		}
