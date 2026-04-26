@@ -24,27 +24,35 @@ func Execute() {
 	}
 }
 
+func SetVersion(v string) {
+	rootCmd.Version = v
+}
+
 func init() {
 	cobra.OnInitialize(initConfig)
-	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default: ./config.yaml)")
+	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default: config.yaml or ~/.podcast/config.yaml)")
 }
 
 func initConfig() {
 	if cfgFile != "" {
 		viper.SetConfigFile(cfgFile)
-	} else {
-		viper.SetConfigName("config")
-		viper.SetConfigType("yaml")
-		viper.AddConfigPath(".")
-		viper.AddConfigPath("$HOME/.podcast")
-	}
-
-	viper.AutomaticEnv()
-
-	if err := viper.ReadInConfig(); err != nil {
-		if cfgFile != "" {
+		if err := viper.ReadInConfig(); err != nil {
 			fmt.Fprintf(os.Stderr, "Error reading config: %v\n", err)
 			os.Exit(1)
 		}
+		return
 	}
+
+	viper.SetConfigName("config")
+	viper.SetConfigType("yaml")
+	viper.AddConfigPath(".")
+	viper.AddConfigPath("$HOME/.podcast")
+	viper.AutomaticEnv()
+
+	// base config — missing is fine (defaults or env vars may suffice)
+	_ = viper.ReadInConfig()
+
+	// local overrides — merge if present, ignore if absent
+	viper.SetConfigName("config.local")
+	_ = viper.MergeInConfig()
 }
