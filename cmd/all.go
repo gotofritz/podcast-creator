@@ -1,6 +1,8 @@
 package cmd
 
 import (
+	"fmt"
+
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/feed"
@@ -8,6 +10,17 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 	"github.com/user/podcast-creator/internal/tts"
 )
+
+// allRunner bundles the four steps executed by "podcast all".
+// generateAssets synthesises MP3s/metas and returns the IDs of processed notes.
+// tag is called only after feed and publish both succeed, so Joplin notes are
+// never marked published when the downstream pipeline has not yet landed.
+type allRunner struct {
+	generateAssets func() ([]string, error)
+	feed           func() error
+	publish        func() error
+	tag            func(ids []string) error
+}
 
 var allCmd = &cobra.Command{
 	Use:   "all",
@@ -35,17 +48,26 @@ var allCmd = &cobra.Command{
 			ImageURL:    viper.GetString("podcast.image_url"),
 		}
 		outputDir := viper.GetString("output.dir")
+		tagPublished := viper.GetString("joplin.tag_published")
 
-		return runAll(func(step string) error {
-			switch step {
-			case "generate":
-				return runGenerate(ctx, client, provider, outputDir)
-			case "feed":
+		return runAll(allRunner{
+			generateAssets: func() ([]string, error) {
+				return runGenerateAssets(ctx, client, provider, outputDir)
+			},
+			feed: func() error {
 				return runFeed(outputDir, feedCfg)
-			case "publish":
+			},
+			publish: func() error {
 				return runPublish(ctx, outputDir, git.DefaultRun)
-			}
-			return nil
+			},
+			tag: func(ids []string) error {
+				for _, id := range ids {
+					if err := client.AddTag(ctx, id, tagPublished); err != nil {
+						return fmt.Errorf("add tag %s: %w", id, err)
+					}
+				}
+				return nil
+			},
 		})
 	},
 }
@@ -54,11 +76,20 @@ func init() {
 	rootCmd.AddCommand(allCmd)
 }
 
-func runAll(step func(string) error) error {
-	for _, name := range []string{"generate", "feed", "publish"} {
-		if err := step(name); err != nil {
-			return err
-		}
+// runAll executes the pipeline: generate assets → build feed → publish → tag.
+// Tagging is the last step so that Joplin notes are only marked published once
+// the site is live; a failure in feed or publish leaves notes in the queue for
+// the next run.
+func runAll(r allRunner) error {
+	ids, err := r.generateAssets()
+	if err != nil {
+		return err
 	}
-	return nil
+	if err := r.feed(); err != nil {
+		return err
+	}
+	if err := r.publish(); err != nil {
+		return err
+	}
+	return r.tag(ids)
 }

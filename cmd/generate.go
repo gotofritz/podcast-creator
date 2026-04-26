@@ -37,23 +37,26 @@ func init() {
 	rootCmd.AddCommand(generateCmd)
 }
 
-func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
+// runGenerateAssets synthesises MP3s and writes meta files for every queued
+// note. It returns the Joplin IDs of all processed notes without tagging them,
+// so callers that run a longer pipeline (e.g. "all") can defer the tag until
+// the full pipeline succeeds.
+func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) ([]string, error) {
 	notes, err := client.ListQueuedNotes(ctx)
 	if err != nil {
-		return fmt.Errorf("list queued notes: %w", err)
+		return nil, fmt.Errorf("list queued notes: %w", err)
 	}
 
-	tagPublished := viper.GetString("joplin.tag_published")
-
+	var processedIDs []string
 	for _, note := range notes {
 		body, err := client.GetNoteBody(ctx, note.ID)
 		if err != nil {
-			return fmt.Errorf("get note body %s: %w", note.ID, err)
+			return nil, fmt.Errorf("get note body %s: %w", note.ID, err)
 		}
 
 		article, err := markdown.Parse(body)
 		if err != nil {
-			return fmt.Errorf("parse markdown %s: %w", note.ID, err)
+			return nil, fmt.Errorf("parse markdown %s: %w", note.ID, err)
 		}
 		if article.Title == "" {
 			article.Title = note.Title
@@ -61,13 +64,13 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 
 		slug, err := episode.Slugify(article.Title)
 		if err != nil {
-			return fmt.Errorf("slugify %q: %w", article.Title, err)
+			return nil, fmt.Errorf("slugify %q: %w", article.Title, err)
 		}
 
 		outPath := filepath.Join(outputDir, slug+".mp3")
 		durationSeconds, err := provider.Synthesise(ctx, article.SpeakableText(), outPath)
 		if err != nil {
-			return fmt.Errorf("synthesise %s: %w", slug, err)
+			return nil, fmt.Errorf("synthesise %s: %w", slug, err)
 		}
 
 		var fileSize int64
@@ -86,11 +89,26 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 			Description:     article.Description,
 		}
 		if err := meta.WriteTo(outputDir); err != nil {
-			return fmt.Errorf("write meta %s: %w", slug, err)
+			return nil, fmt.Errorf("write meta %s: %w", slug, err)
 		}
 
-		if err := client.AddTag(ctx, note.ID, tagPublished); err != nil {
-			return fmt.Errorf("add tag %s: %w", note.ID, err)
+		processedIDs = append(processedIDs, note.ID)
+	}
+	return processedIDs, nil
+}
+
+// runGenerate is the implementation for the standalone 'generate' command.
+// It calls runGenerateAssets and immediately tags every processed note as
+// published, which is safe because generate is the final step on its own.
+func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
+	tagPublished := viper.GetString("joplin.tag_published")
+	ids, err := runGenerateAssets(ctx, client, provider, outputDir)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := client.AddTag(ctx, id, tagPublished); err != nil {
+			return fmt.Errorf("add tag %s: %w", id, err)
 		}
 	}
 	return nil
