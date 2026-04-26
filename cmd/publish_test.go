@@ -74,8 +74,8 @@ func TestPublishCmd_RunsGit(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(ran) != 5 {
-		t.Fatalf("expected 5 git commands (add, diff, commit, rev-parse, push), got %v", ran)
+	if len(ran) != 4 {
+		t.Fatalf("expected 4 git commands (add, diff, commit, push), got %v", ran)
 	}
 }
 

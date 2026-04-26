@@ -2,10 +2,9 @@ package git
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -14,13 +13,6 @@ import (
 // `git diff --cached --quiet` produces when there are staged changes.
 func simulateStagedChanges() error {
 	cmd := exec.Command("sh", "-c", "exit 1")
-	return cmd.Run()
-}
-
-// simulateUnbornHead returns a *exec.ExitError with code 128, which is what
-// `git rev-parse --verify HEAD` produces when the repo has no commits yet.
-func simulateUnbornHead() error {
-	cmd := exec.Command("sh", "-c", "exit 128")
 	return cmd.Run()
 }
 
@@ -44,12 +36,11 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// add, diff, commit, rev-parse, push
+	// add, diff, commit, push  (rev-parse is gone; HEAD is checked via filesystem)
 	want := []string{
 		"git add -A",
 		"git diff --cached --quiet",
-		fmt.Sprintf("git commit -m podcast: publish 2026-04-19"),
-		"git rev-parse --verify HEAD",
+		"git commit -m podcast: publish 2026-04-19",
 		"git push origin HEAD:main",
 	}
 	if len(ran) != len(want) {
@@ -61,8 +52,8 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	if !strings.Contains(ran[2], "commit") {
 		t.Errorf("cmd[2]: expected commit, got %q", ran[2])
 	}
-	if ran[4] != want[4] {
-		t.Errorf("cmd[4]: got %q, want %q", ran[4], want[4])
+	if ran[3] != want[3] {
+		t.Errorf("cmd[3]: got %q, want %q", ran[3], want[3])
 	}
 }
 
@@ -75,43 +66,49 @@ func TestPublish_SkipsCommitWhenClean(t *testing.T) {
 	var ran []string
 	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		ran = append(ran, name+" "+strings.Join(args, " "))
-		return nil // diff exits 0 = nothing staged; rev-parse exits 0 = HEAD exists
+		return nil // diff exits 0 = nothing staged
 	}
 
 	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatalf("expected nil for clean tree, got %v", err)
 	}
 
-	// add + diff + rev-parse + push — commit must be absent, push must be present.
-	if len(ran) != 4 {
-		t.Fatalf("expected 4 commands (add, diff, rev-parse, push), got %v", ran)
+	// add + diff + push — commit must be absent, push must be present.
+	if len(ran) != 3 {
+		t.Fatalf("expected 3 commands (add, diff, push), got %v", ran)
 	}
 	for _, cmd := range ran {
 		if strings.Contains(cmd, "commit") {
 			t.Errorf("commit must not run on a clean tree, but ran: %v", ran)
 		}
 	}
-	if !strings.Contains(ran[3], "push") {
-		t.Errorf("push must still run on a clean tree, but last command was: %q", ran[3])
+	if !strings.Contains(ran[2], "push") {
+		t.Errorf("push must still run on a clean tree, but last command was: %q", ran[2])
 	}
 }
 
 func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
 	// A freshly-initialised repo has no commits; HEAD is unborn.
 	// git push … HEAD:<branch> would fail with a refspec error in this state.
-	// If the index is also clean (nothing was staged), Publish must return nil.
+	// Publish must detect this via the filesystem and return nil without pushing.
 	dir := t.TempDir()
 	if err := makeGitDir(dir); err != nil {
 		t.Fatal(err)
 	}
+	// Reproduce exactly what `git init` writes: HEAD is a symbolic ref pointing
+	// at a branch whose ref file does not yet exist.
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "HEAD"),
+		[]byte("ref: refs/heads/main\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// refs/heads/main is intentionally absent.
 
 	var pushCalled bool
 	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		if name == "git" && len(args) > 0 && args[0] == "push" {
 			pushCalled = true
-		}
-		if name == "git" && len(args) > 0 && args[0] == "rev-parse" {
-			return simulateUnbornHead() // exit 128 = HEAD is unborn (no commits)
 		}
 		return nil // diff exits 0 = clean index
 	}
@@ -120,42 +117,50 @@ func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
 		t.Fatalf("expected nil for empty repo with clean index, got %v", err)
 	}
 	if pushCalled {
-		t.Error("push must not be called when HEAD does not exist (no initial commit)")
+		t.Error("push must not be called when HEAD is unborn (no initial commit)")
 	}
 }
 
-func TestPublish_PropagatesRevParseError(t *testing.T) {
-	// Any rev-parse failure that is NOT exit-128 (unborn HEAD) must be
-	// returned as an error — missing binary, corruption, permission denial,
-	// context cancellation, etc. Swallowing these would silently skip publish.
-	dir := t.TempDir()
-	if err := makeGitDir(dir); err != nil {
-		t.Fatal(err)
-	}
-
+func TestPublish_PushesWhenHeadAmbiguous(t *testing.T) {
+	// If .git/HEAD is unreadable or contains unrecognised content (corruption,
+	// detached HEAD after rebase gone wrong, etc.) isUnbornHead returns false
+	// and Publish must still attempt push — not silently treat the repo as empty.
+	// The push will fail on its own if the repo is truly broken.
 	cases := []struct {
 		name    string
-		revErr  error
+		content string
 	}{
-		// Non-ExitError: e.g. git binary not found.
-		{"non-exit-error", errors.New("exec: git not found")},
-		// ExitError with wrong code: e.g. repository corruption (exit 129).
-		{"exit-129", func() error { cmd := exec.Command("sh", "-c", "exit 129"); return cmd.Run() }()},
-		// ExitError code 1: wrong code, must not be treated as unborn HEAD.
-		{"exit-1", simulateStagedChanges()},
+		{"unparseable-content", "not a valid HEAD value\n"},
+		// A bare commit hash = detached HEAD; there is always at least one commit.
+		{"detached-head", "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2\n"},
 	}
 
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			if err := makeGitDir(dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(
+				filepath.Join(dir, ".git", "HEAD"),
+				[]byte(tc.content), 0644,
+			); err != nil {
+				t.Fatal(err)
+			}
+
+			var pushCalled bool
 			fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
-				if name == "git" && len(args) > 0 && args[0] == "rev-parse" {
-					return tc.revErr
+				if name == "git" && len(args) > 0 && args[0] == "push" {
+					pushCalled = true
 				}
 				return nil
 			}
-			err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
-			if err == nil {
-				t.Errorf("expected error for rev-parse failure %q, got nil", tc.name)
+
+			if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+				t.Fatal(err)
+			}
+			if !pushCalled {
+				t.Errorf("push must be attempted when HEAD state is ambiguous (%s)", tc.name)
 			}
 		})
 	}
@@ -169,13 +174,29 @@ func TestPublish_PushesWhenCommitOutstanding(t *testing.T) {
 	if err := makeGitDir(dir); err != nil {
 		t.Fatal(err)
 	}
+	// HEAD points at a branch that has a commit (loose ref file exists).
+	if err := os.MkdirAll(filepath.Join(dir, ".git", "refs", "heads"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "HEAD"),
+		[]byte("ref: refs/heads/main\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "refs", "heads", "main"),
+		[]byte("a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4e5f6a1b2\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
 
 	var pushCalled bool
 	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
 		if name == "git" && len(args) > 0 && args[0] == "push" {
 			pushCalled = true
 		}
-		return nil // diff exits 0 = clean index, but push is still needed
+		return nil // diff exits 0 = clean index, push is still needed
 	}
 
 	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {

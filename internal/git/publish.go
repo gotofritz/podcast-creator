@@ -1,12 +1,14 @@
 package git
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 )
 
 // RunFunc runs a single command in dir. Injectable for testing.
@@ -29,8 +31,8 @@ func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 //
 // Publish skips git commit when the index is clean, but always attempts
 // git push if HEAD exists — so a failed push from a previous run is retried.
-// On a brand-new repo with no commits and nothing staged, it returns nil
-// without pushing (HEAD does not yet exist, so the refspec would be invalid).
+// On a brand-new repo with no commits and nothing staged it returns nil
+// without pushing (HEAD is unborn, so the refspec would be invalid).
 func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) error {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
@@ -51,18 +53,40 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 			return err
 		}
 	}
-	// Verify HEAD exists before pushing. On a repo with no commits and nothing
-	// staged, HEAD is unborn and `git push … HEAD:<branch>` would fail with a
-	// refspec error. git rev-parse --verify HEAD exits 128 specifically for an
-	// unborn HEAD; treat only that exit code as a successful no-op. All other
-	// errors (missing binary, repository corruption, context cancellation, …)
-	// are real failures and must be propagated.
-	if err := run(ctx, dir, "git", "rev-parse", "--verify", "HEAD"); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 128 {
-			return nil
-		}
-		return err
+	// Skip push on a brand-new repo with no commits. isUnbornHead inspects the
+	// git internals directly; unlike `git rev-parse --verify HEAD`, it is not
+	// fooled by exit-code 128, which git also uses for broken refs and other
+	// fatal errors that should not be silently suppressed.
+	if isUnbornHead(dir) {
+		return nil
 	}
 	return run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
+}
+
+// isUnbornHead reports whether dir's repository has no commits yet (HEAD is a
+// symbolic ref pointing at a branch whose ref file does not exist).
+//
+// It reads git's internal files rather than invoking git so it is not misled
+// by exit-code 128, which git uses for both "unborn HEAD" and unrelated fatal
+// errors such as broken refs or repository corruption.
+//
+// Conservative: any read error or unrecognised HEAD content returns false,
+// letting Publish attempt the push so the real failure is surfaced there.
+func isUnbornHead(dir string) bool {
+	head, err := os.ReadFile(filepath.Join(dir, ".git", "HEAD"))
+	if err != nil {
+		return false
+	}
+	ref, ok := strings.CutPrefix(strings.TrimSpace(string(head)), "ref: ")
+	if !ok {
+		return false // detached HEAD — there is at least one commit
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".git", ref)); err == nil {
+		return false // loose ref file exists — branch has commits
+	}
+	packed, err := os.ReadFile(filepath.Join(dir, ".git", "packed-refs"))
+	if err != nil {
+		return true // no loose ref and no packed-refs file — unborn
+	}
+	return !bytes.Contains(packed, []byte(" "+ref+"\n"))
 }
