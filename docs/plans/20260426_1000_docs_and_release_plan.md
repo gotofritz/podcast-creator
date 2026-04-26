@@ -319,9 +319,10 @@ This means:
 
 | Task | What | Output files |
 |------|------|--------------|
-| 24a  | Slim README | `README.md` |
-| 24b  | Developer guide | `docs/developer-guide.md` |
-| 24c  | User guide | `docs/user-guide.md` |
-| 24d  | GoReleaser config + Makefile `release` + `serve` targets | `.goreleaser.yaml`, `Makefile` |
-| 24e  | Remove `output/.gitkeep`, update `.gitignore` | `.gitignore` |
-| 24f  | Fix config loading: auto-merge `config.local.yaml` | `cmd/root.go` |
+| ~~24a~~  | ~~Slim README~~ | ~~`README.md`~~ |
+| ~~24b~~  | ~~Developer guide~~ | ~~`docs/developer-guide.md`~~ |
+| ~~24c~~  | ~~User guide~~ | ~~`docs/user-guide.md`~~ |
+| ~~24d~~  | ~~GoReleaser config + Makefile `release` + `serve` targets~~ | ~~`.goreleaser.yaml`, `Makefile`~~ |
+| ~~24e~~  | ~~Remove `output/.gitkeep`, update `.gitignore`~~ | ~~`.gitignore`~~ |
+| ~~24f~~  | ~~Fix config loading: auto-merge `config.local.yaml`~~ | ~~`cmd/root.go`~~ |
+| ~~24g~~  | ~~Automated release via GitHub Actions on `v*` tag~~ | ~~`.github/workflows/release.yml`~~ |
