@@ -13,7 +13,7 @@ import (
 // simulateStagedChanges returns a *exec.ExitError with exit code 1, matching
 // what `git diff --cached --quiet` produces when staged changes are present.
 func simulateStagedChanges() error {
-	cmd := exec.Command("sh", "-c", "exit 1")
+	cmd := exec.CommandContext(context.Background(), "sh", "-c", "exit 1")
 	return cmd.Run()
 }
 
