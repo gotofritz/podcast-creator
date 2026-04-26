@@ -52,8 +52,10 @@ run tests, contribute, or extend the tool.
 **Sections:**
 
 1. **Prerequisites** — Go 1.22+, macOS, ffmpeg, golangci-lint, Joplin desktop
-2. **Build from source** — `git clone …`, `make build`, `cp config.yaml config.local.yaml`
-3. **Configuration** — annotated `config.yaml` reference (all keys, defaults, env vars)
+2. **Build from source** — `git clone …`, `make build`
+3. **Configuration** — annotated `config.yaml` reference (all keys, defaults, env vars).
+   For local development, copy to `config.local.yaml` and edit; the tool auto-merges it
+   on top of `config.yaml` (see Task 24f). `config.local.yaml` is gitignored.
 4. **Make targets** — `test`, `coverage`, `coverage-html`, `lint`, `check`, `serve`
 5. **Local testing** — same as user guide; `make serve` is a shorthand for
    `cd $(output.dir) && python3 -m http.server 8080`. Note: reads `output.dir` from
@@ -86,11 +88,13 @@ touch the source code. They have no local clone of this repo.
      chmod +x podcast
      mv podcast /usr/local/bin/podcast
      ```
-   - Download the sample config:
+   - Create your config file in the standard location:
      ```bash
-     curl -o config.local.yaml https://raw.githubusercontent.com/gotofritz/podcast-creator/main/config.yaml
+     mkdir -p ~/.podcast
+     curl -o ~/.podcast/config.yaml https://raw.githubusercontent.com/gotofritz/podcast-creator/main/config.yaml
      ```
-   - Edit `config.local.yaml` with your podcast title, author, GitHub Pages URL, etc.
+   - Edit `~/.podcast/config.yaml` with your podcast title, author, GitHub Pages URL, etc.
+   - The tool always finds this file automatically — no flags needed, works from any directory.
 
 3. **One-time: set up a GitHub Pages audio repository**
 
@@ -266,6 +270,51 @@ source repo for end users), this no longer makes sense.
 
 ---
 
+### Task 24f — Fix config loading in `cmd/root.go`
+
+Currently `viper.SetConfigName("config")` only matches `config.yaml`, so the developer
+convention of `config.local.yaml` silently does nothing. Fix `initConfig` to:
+
+1. Load `config.yaml` (or `~/.podcast/config.yaml`) as the base
+2. Then look for and merge `config.local.yaml` from the same directory if it exists
+
+**Updated `initConfig` in `cmd/root.go`:**
+
+```go
+func initConfig() {
+    if cfgFile != "" {
+        viper.SetConfigFile(cfgFile)
+        if err := viper.ReadInConfig(); err != nil {
+            fmt.Fprintf(os.Stderr, "Error reading config: %v\n", err)
+            os.Exit(1)
+        }
+        return
+    }
+
+    viper.SetConfigName("config")
+    viper.SetConfigType("yaml")
+    viper.AddConfigPath(".")
+    viper.AddConfigPath("$HOME/.podcast")
+    viper.AutomaticEnv()
+
+    // base config — missing is fine (defaults or env vars may suffice)
+    _ = viper.ReadInConfig()
+
+    // local overrides — merge if present, ignore if absent
+    viper.SetConfigName("config.local")
+    _ = viper.MergeInConfig()
+}
+```
+
+This means:
+- **Users** put everything in `~/.podcast/config.yaml` and never need `config.local.yaml`
+- **Developers** keep secrets/local paths in `config.local.yaml` (gitignored), which
+  silently overrides the committed `config.yaml`
+- `--config /path/to/file.yaml` still works as an explicit override for scripting
+  multiple podcast repos
+
+---
+
 ## Summary table
 
 | Task | What | Output files |
@@ -275,3 +324,4 @@ source repo for end users), this no longer makes sense.
 | 24c  | User guide | `docs/user-guide.md` |
 | 24d  | GoReleaser config + Makefile `release` + `serve` targets | `.goreleaser.yaml`, `Makefile` |
 | 24e  | Remove `output/.gitkeep`, update `.gitignore` | `.gitignore` |
+| 24f  | Fix config loading: auto-merge `config.local.yaml` | `cmd/root.go` |
