@@ -81,20 +81,33 @@ func isUnbornHead(dir string) bool {
 	if !ok {
 		return false // detached HEAD — there is at least one commit
 	}
-	_, statErr := os.Stat(filepath.Join(dir, ".git", ref))
-	if statErr == nil {
-		return false // loose ref file exists — branch has commits
+	// Use Lstat, not Stat, so that a dangling symlink at the ref path is
+	// recognised as "path exists but broken" rather than "path absent".
+	// Stat follows the symlink and returns ENOENT from the missing target,
+	// which would incorrectly look like an unborn HEAD.
+	_, lstatErr := os.Lstat(filepath.Join(dir, ".git", ref))
+	if lstatErr == nil {
+		return false // path exists (file, dir, or any symlink) — not an unborn HEAD
 	}
-	if !errors.Is(statErr, os.ErrNotExist) {
-		return false // unexpected error (e.g. ENOTDIR, permission denied) — be conservative
+	if !errors.Is(lstatErr, os.ErrNotExist) {
+		return false // unexpected error (ENOTDIR, permission denied, …) — be conservative
 	}
-	// Loose ref is confirmed absent. Check packed-refs.
+	// Loose ref is truly absent (Lstat returned ErrNotExist). Check packed-refs.
+	// Again use Lstat so a dangling symlink at packed-refs is not confused with
+	// a missing file.
+	_, packedLstatErr := os.Lstat(filepath.Join(dir, ".git", "packed-refs"))
+	if errors.Is(packedLstatErr, os.ErrNotExist) {
+		return true // no loose ref and no packed-refs path at all → genuinely unborn
+	}
+	if packedLstatErr != nil {
+		return false // unexpected Lstat error — be conservative
+	}
+	// packed-refs path exists — read it. If the read fails for any reason
+	// (broken symlink → ENOENT from target, EISDIR, permission denied, …),
+	// return false conservatively so push surfaces the real problem.
 	packed, readErr := os.ReadFile(filepath.Join(dir, ".git", "packed-refs"))
 	if readErr != nil {
-		if errors.Is(readErr, os.ErrNotExist) {
-			return true // no loose ref and no packed-refs → genuinely unborn
-		}
-		return false // unexpected error (e.g. EISDIR, permission denied) — be conservative
+		return false
 	}
 	return !bytes.Contains(packed, []byte(" "+ref+"\n"))
 }

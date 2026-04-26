@@ -194,6 +194,86 @@ func TestPublish_PushesWhenPackedRefsUnreadable(t *testing.T) {
 	}
 }
 
+func TestPublish_PushesWhenLooseRefIsDanglingSymlink(t *testing.T) {
+	// Regression: os.Stat follows symlinks and returns ENOENT from the missing
+	// target, which errors.Is(err, os.ErrNotExist) treats as "path absent".
+	// A dangling symlink at the loose-ref path signals corruption, not an
+	// unborn HEAD. isUnbornHead must detect it via Lstat and return false.
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "HEAD"),
+		[]byte("ref: refs/heads/main\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(dir, ".git", "refs", "heads"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	// Dangling symlink: the symlink itself exists but its target does not.
+	if err := os.Symlink(
+		"/nonexistent/target",
+		filepath.Join(dir, ".git", "refs", "heads", "main"),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			pushCalled = true
+		}
+		return nil
+	}
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatal(err)
+	}
+	if !pushCalled {
+		t.Error("push must be attempted when the loose-ref path is a dangling symlink")
+	}
+}
+
+func TestPublish_PushesWhenPackedRefsIsDanglingSymlink(t *testing.T) {
+	// Regression: os.ReadFile follows symlinks, so a dangling symlink at
+	// .git/packed-refs returns ENOENT from the missing target, which
+	// errors.Is(err, os.ErrNotExist) would treat as "file absent → unborn".
+	// isUnbornHead must detect the symlink via Lstat and return false.
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(
+		filepath.Join(dir, ".git", "HEAD"),
+		[]byte("ref: refs/heads/main\n"), 0644,
+	); err != nil {
+		t.Fatal(err)
+	}
+	// No loose ref (truly absent via Lstat → proceed to packed-refs check).
+	// Dangling symlink at packed-refs.
+	if err := os.Symlink(
+		"/nonexistent/target",
+		filepath.Join(dir, ".git", "packed-refs"),
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	var pushCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			pushCalled = true
+		}
+		return nil
+	}
+	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+		t.Fatal(err)
+	}
+	if !pushCalled {
+		t.Error("push must be attempted when .git/packed-refs is a dangling symlink")
+	}
+}
+
 func TestPublish_PushesWhenHeadAmbiguous(t *testing.T) {
 	// If .git/HEAD is unreadable or contains unrecognised content (corruption,
 	// detached HEAD after rebase gone wrong, etc.) isUnbornHead returns false
