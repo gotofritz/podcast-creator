@@ -7,6 +7,16 @@ import (
 	"testing"
 )
 
+func TestPublishCmd_RejectsEmptyOutputDir(t *testing.T) {
+	err := runPublish(context.Background(), "", func(ctx context.Context, dir, name string, args ...string) error {
+		t.Fatal("run should not be called with empty outputDir")
+		return nil
+	})
+	if err == nil {
+		t.Fatal("expected error for empty outputDir, got nil")
+	}
+}
+
 func TestPublishCmd_RunsGit(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(dir+"/.git", 0755); err != nil {
