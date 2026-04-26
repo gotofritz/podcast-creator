@@ -53,9 +53,16 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 	}
 	// Verify HEAD exists before pushing. On a repo with no commits and nothing
 	// staged, HEAD is unborn and `git push … HEAD:<branch>` would fail with a
-	// refspec error. Treat this as a successful no-op.
+	// refspec error. git rev-parse --verify HEAD exits 128 specifically for an
+	// unborn HEAD; treat only that exit code as a successful no-op. All other
+	// errors (missing binary, repository corruption, context cancellation, …)
+	// are real failures and must be propagated.
 	if err := run(ctx, dir, "git", "rev-parse", "--verify", "HEAD"); err != nil {
-		return nil
+		var exitErr *exec.ExitError
+		if errors.As(err, &exitErr) && exitErr.ExitCode() == 128 {
+			return nil
+		}
+		return err
 	}
 	return run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
 }

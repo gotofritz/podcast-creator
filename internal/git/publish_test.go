@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -13,6 +14,13 @@ import (
 // `git diff --cached --quiet` produces when there are staged changes.
 func simulateStagedChanges() error {
 	cmd := exec.Command("sh", "-c", "exit 1")
+	return cmd.Run()
+}
+
+// simulateUnbornHead returns a *exec.ExitError with code 128, which is what
+// `git rev-parse --verify HEAD` produces when the repo has no commits yet.
+func simulateUnbornHead() error {
+	cmd := exec.Command("sh", "-c", "exit 128")
 	return cmd.Run()
 }
 
@@ -103,7 +111,7 @@ func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
 			pushCalled = true
 		}
 		if name == "git" && len(args) > 0 && args[0] == "rev-parse" {
-			return simulateStagedChanges() // non-zero = HEAD does not exist
+			return simulateUnbornHead() // exit 128 = HEAD is unborn (no commits)
 		}
 		return nil // diff exits 0 = clean index
 	}
@@ -113,6 +121,43 @@ func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
 	}
 	if pushCalled {
 		t.Error("push must not be called when HEAD does not exist (no initial commit)")
+	}
+}
+
+func TestPublish_PropagatesRevParseError(t *testing.T) {
+	// Any rev-parse failure that is NOT exit-128 (unborn HEAD) must be
+	// returned as an error — missing binary, corruption, permission denial,
+	// context cancellation, etc. Swallowing these would silently skip publish.
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	cases := []struct {
+		name    string
+		revErr  error
+	}{
+		// Non-ExitError: e.g. git binary not found.
+		{"non-exit-error", errors.New("exec: git not found")},
+		// ExitError with wrong code: e.g. repository corruption (exit 129).
+		{"exit-129", func() error { cmd := exec.Command("sh", "-c", "exit 129"); return cmd.Run() }()},
+		// ExitError code 1: wrong code, must not be treated as unborn HEAD.
+		{"exit-1", simulateStagedChanges()},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+				if name == "git" && len(args) > 0 && args[0] == "rev-parse" {
+					return tc.revErr
+				}
+				return nil
+			}
+			err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
+			if err == nil {
+				t.Errorf("expected error for rev-parse failure %q, got nil", tc.name)
+			}
+		})
 	}
 }
 
