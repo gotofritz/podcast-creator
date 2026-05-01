@@ -90,13 +90,18 @@ func normalizeOutputDir() {
 	viper.Set("output.dir", expandAndResolveDir(dir, configFile))
 }
 
-// isEnvOverride reports whether key is currently set via an environment
-// variable.  It mirrors the AutomaticEnv wiring in initConfig: dots become
-// underscores and the result is upper-cased (e.g. "output.dir" → "OUTPUT_DIR").
+// isEnvOverride reports whether key is currently set via a non-empty
+// environment variable.  It mirrors the AutomaticEnv wiring in initConfig:
+// dots become underscores and the result is upper-cased
+// (e.g. "output.dir" → "OUTPUT_DIR").
+//
+// Empty values are intentionally excluded: Viper falls back to the config-file
+// value when an env var is set but empty, so an empty OUTPUT_DIR must not be
+// treated as an active override.
 func isEnvOverride(key string) bool {
 	envKey := strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
-	_, ok := os.LookupEnv(envKey)
-	return ok
+	val, ok := os.LookupEnv(envKey)
+	return ok && val != ""
 }
 
 // expandAndResolveDir expands a leading ~ to the user home directory and

@@ -76,6 +76,36 @@ func TestExpandAndResolveDir_TildeExpandedEvenWithoutConfigFile(t *testing.T) {
 	}
 }
 
+// TestNormalizeOutputDir_EmptyEnvVarIsNotAnOverride verifies that OUTPUT_DIR=""
+// (exported but empty) does not prevent normalizeOutputDir from resolving
+// output.dir: . against the config file's directory.  Viper falls back to the
+// config-file value when the env var is empty, so isEnvOverride must do the same.
+func TestNormalizeOutputDir_EmptyEnvVarIsNotAnOverride(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	t.Setenv("OUTPUT_DIR", "") // exported-but-empty must NOT be treated as an override
+
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("output:\n  dir: .\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	viper.AutomaticEnv()
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	normalizeOutputDir()
+
+	got := viper.GetString("output.dir")
+	// output.dir: . must be resolved to configDir, not left relative to CWD.
+	if got != configDir {
+		t.Errorf("got %q, want %q (empty OUTPUT_DIR should not suppress config-dir resolution)", got, configDir)
+	}
+}
+
 // TestNormalizeOutputDir_WiresGlobalTilde is the regression test for manually-
 // written global configs that use ~/podcast-audio: the tilde must be expanded
 // to the absolute home path after the config is loaded.

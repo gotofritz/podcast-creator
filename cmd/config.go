@@ -248,8 +248,12 @@ var configPrompts = []configPrompt{
 			c.TTS.Rate = n
 		},
 		validate: func(v string) error {
-			if _, err := strconv.Atoi(v); err != nil {
+			n, err := strconv.Atoi(v)
+			if err != nil {
 				return fmt.Errorf("%q is not a valid integer", v)
+			}
+			if n <= 0 {
+				return fmt.Errorf("rate must be a positive integer, got %d", n)
 			}
 			return nil
 		},

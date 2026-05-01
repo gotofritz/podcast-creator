@@ -243,6 +243,44 @@ func TestRunConfigInit_InteractiveInvalidRateReprompts(t *testing.T) {
 	}
 }
 
+// TestRunConfigInit_InteractiveNonPositiveRateReprompts verifies that zero and
+// negative TTS rates are rejected with re-prompts, and that the first positive
+// value is accepted.
+func TestRunConfigInit_InteractiveNonPositiveRateReprompts(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Rate is at index 8. Blanks for 0-7, then "-1" and "0" (both invalid),
+	// then "150" (valid), then blanks for 9-10.
+	inputs := strings.Repeat("\n", 8) + "-1\n0\n150\n" + strings.Repeat("\n", 2)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.TTS.Rate != 150 {
+		t.Errorf("tts.rate = %d, want 150 (zero and negative must be rejected)", cfg.TTS.Rate)
+	}
+}
+
 // TestRunConfigInit_InteractiveSpecialCharacters verifies that YAML-special
 // characters in user input (colon, hash, double-quotes) are marshaled safely
 // and round-trip through yaml.Unmarshal without data loss or parse errors.
