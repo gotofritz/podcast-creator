@@ -123,7 +123,15 @@ func runConfigInitTo(stdin *os.File, dest string, global, interactive, force boo
 			if err != nil {
 				return err
 			}
-			content = strings.Replace(content, "\n  dir: .", "\n  dir: "+outputDir, 1)
+			// Marshal through the YAML encoder so a path that contains
+			// YAML-significant characters (e.g. ': ' or ' #') is quoted
+			// correctly rather than being injected as a raw string.
+			dirYAML, err := yaml.Marshal(outputDir)
+			if err != nil {
+				return fmt.Errorf("marshal output.dir: %w", err)
+			}
+			content = strings.Replace(content, "\n  dir: .",
+				"\n  dir: "+strings.TrimSuffix(string(dirYAML), "\n"), 1)
 		}
 	}
 
@@ -310,11 +318,13 @@ func buildConfigInteractive(stdin *os.File, global bool) (string, error) {
 		return "", err
 	}
 	scanner := bufio.NewScanner(stdin)
+	interrupted := false
 outer:
 	for _, p := range configPrompts {
 		for {
 			fmt.Printf("%s [%s]: ", p.label, p.get(&cfg))
 			if !scanner.Scan() {
+				interrupted = true
 				break outer
 			}
 			v := strings.TrimSpace(scanner.Text())
@@ -333,6 +343,9 @@ outer:
 	}
 	if err := scanner.Err(); err != nil {
 		return "", fmt.Errorf("read input: %w", err)
+	}
+	if interrupted {
+		return "", fmt.Errorf("interactive init cancelled before all prompts were answered")
 	}
 	return marshalConfig(cfg)
 }

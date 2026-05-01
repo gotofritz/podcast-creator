@@ -138,6 +138,34 @@ func TestRunConfigInit_CreatesParentDir(t *testing.T) {
 	}
 }
 
+// TestRunConfigInit_InteractiveTruncatedInputReturnsError verifies that EOF
+// before all prompts are answered is treated as a cancellation: the function
+// must return an error and must not write the config file.
+func TestRunConfigInit_InteractiveTruncatedInputReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Provide only 3 of the 11 prompts then close the pipe (EOF).
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString("My Show\nA podcast\nJane Doe\n"); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	r.Close()
+
+	if err == nil {
+		t.Fatal("expected error on truncated input, got nil")
+	}
+	if _, statErr := os.Stat(dest); statErr == nil {
+		t.Error("config file must not be written when interactive init is cancelled")
+	}
+}
+
 func TestRunConfigInit_Interactive(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
