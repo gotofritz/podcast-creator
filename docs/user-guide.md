@@ -79,7 +79,9 @@ podcast config init --global
 ```
 
 Either way, open the resulting `config.yaml` in any text editor and fill in
-your details:
+your details.
+
+**Local config** (inside `~/podcast-audio/`):
 
 ```yaml
 podcast:
@@ -96,8 +98,15 @@ tts:
   rate: 175      # words per minute — lower is slower
 
 output:
-  dir: ./output  # when config.yaml lives inside your GitHub Pages repo,
-                 # ./output resolves to that repo's root — adjust if needed
+  dir: .         # "." means the repo root — the directory containing config.yaml
+```
+
+**Global config** (`--global`, at `~/.podcast/config.yaml`):
+
+```yaml
+# ... same podcast/tts/publish/joplin sections ...
+output:
+  dir: ~/podcast-audio   # full path to your local GitHub Pages clone
 ```
 
 > **Tip:** keeping `config.yaml` inside `~/podcast-audio` (gitignored) means
@@ -141,7 +150,9 @@ git clone https://github.com/yourname/podcast-audio.git ~/podcast-audio
 ```
 
 The folder can be anywhere — `~/podcast-audio` is just a suggestion.
-Make sure `output.dir` in your config matches wherever you put it.
+If you put `config.yaml` inside the cloned repo (`output.dir: .`), the path
+is resolved automatically. If you use a global config, update `output.dir`
+to match wherever you cloned it.
 
 **Step 4 — Add your podcast artwork**
 

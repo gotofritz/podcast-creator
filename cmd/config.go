@@ -10,6 +10,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// configTemplate is the scaffold written by `podcast config init`.
+// output.dir defaults to "." so that when config.yaml lives in the root of the
+// GitHub Pages repo, generate/feed/publish all operate on that repo directly.
+// Global configs substitute a named path (see runConfigInitTo).
 const configTemplate = `podcast:
   title: "My Reading List"
   description: "Articles I found interesting"
@@ -25,7 +29,7 @@ tts:
   rate: 175           # words per minute
 
 output:
-  dir: ./output
+  dir: .
 
 publish:
   branch: main
@@ -36,6 +40,10 @@ joplin:
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
 `
+
+// globalOutputDir replaces the local "." default when writing a global config,
+// so the user sees a clear placeholder to fill in.
+const globalOutputDir = "~/podcast-audio"
 
 var configCmd = &cobra.Command{
 	Use:   "config",
@@ -63,7 +71,7 @@ Use --interactive to be prompted for each value.`,
 		if err != nil {
 			return err
 		}
-		return runConfigInitTo(os.Stdin, dest, interactive, force)
+		return runConfigInitTo(os.Stdin, dest, global, interactive, force)
 	},
 }
 
@@ -75,7 +83,7 @@ func init() {
 	rootCmd.AddCommand(configCmd)
 }
 
-func runConfigInitTo(stdin *os.File, dest string, interactive, force bool) error {
+func runConfigInitTo(stdin *os.File, dest string, global, interactive, force bool) error {
 	if !force {
 		if _, err := os.Stat(dest); err == nil {
 			return fmt.Errorf("%s already exists (use --force to overwrite)", dest)
@@ -86,10 +94,15 @@ func runConfigInitTo(stdin *os.File, dest string, interactive, force bool) error
 		return fmt.Errorf("create config directory: %w", err)
 	}
 
-	content := configTemplate
+	tpl := configTemplate
+	if global {
+		tpl = strings.Replace(tpl, "\n  dir: .", "\n  dir: "+globalOutputDir, 1)
+	}
+
+	content := tpl
 	if interactive {
 		var err error
-		content, err = buildConfigInteractive(stdin, content)
+		content, err = buildConfigInteractive(stdin, tpl, global)
 		if err != nil {
 			return err
 		}
@@ -115,29 +128,49 @@ func configInitDest(global bool) (string, error) {
 	return "config.yaml", nil
 }
 
-// configFields describes each interactive prompt in document order.
-var configFields = []struct {
-	placeholder string // value to replace in configTemplate
-	prompt      string
-}{
-	{`"My Reading List"`, "Podcast title"},
-	{`"Articles I found interesting"`, "Podcast description"},
-	{`"Your Name"`, "Author name"},
-	{`"you@example.com"`, "Author email"},
-	{`"en"`, "Language code (e.g. en, de, fr)"},
-	{`"https://yourname.github.io/your-podcast"`, "Base URL"},
-	{`"https://yourname.github.io/your-podcast/artwork.png"`, "Image URL"},
-	{`Ava`, "TTS voice (run `say -v ?` for a list)"},
-	{`175`, "TTS rate (words per minute)"},
-	{`./output`, "Output directory (path to your GitHub Pages repo)"},
-	{`main`, "Publish branch"},
+// configField describes one interactive prompt.
+//
+// match is the substring located in the template.
+// prefix is prepended to user input when writing back; the displayed default is
+// match with prefix stripped.  For most fields prefix is empty, meaning the
+// match IS the full value (e.g. `"My Reading List"`).  For output.dir the
+// match includes the YAML key ("  dir: .") so the short value "." is never
+// ambiguously matched against other dots in the document.
+type configField struct {
+	match  string
+	prefix string
+	prompt string
 }
 
-func buildConfigInteractive(stdin *os.File, template string) (string, error) {
+// configFieldsFor returns the interactive-prompt descriptors for a local or
+// global scaffold. The output.dir match/default differs between the two.
+func configFieldsFor(global bool) []configField {
+	outputDirMatch := "  dir: ."
+	outputDirPrefix := "  dir: "
+	if global {
+		outputDirMatch = "  dir: " + globalOutputDir
+	}
+	return []configField{
+		{`"My Reading List"`, "", "Podcast title"},
+		{`"Articles I found interesting"`, "", "Podcast description"},
+		{`"Your Name"`, "", "Author name"},
+		{`"you@example.com"`, "", "Author email"},
+		{`"en"`, "", "Language code (e.g. en, de, fr)"},
+		{`"https://yourname.github.io/your-podcast"`, "", "Base URL"},
+		{`"https://yourname.github.io/your-podcast/artwork.png"`, "", "Image URL"},
+		{`Ava`, "", "TTS voice (run `say -v ?` for a list)"},
+		{`175`, "", "TTS rate (words per minute)"},
+		{outputDirMatch, outputDirPrefix, "Output directory (path to your GitHub Pages repo)"},
+		{`main`, "", "Publish branch"},
+	}
+}
+
+func buildConfigInteractive(stdin *os.File, template string, global bool) (string, error) {
 	scanner := bufio.NewScanner(stdin)
 	result := template
-	for _, f := range configFields {
-		fmt.Printf("%s [%s]: ", f.prompt, f.placeholder)
+	for _, f := range configFieldsFor(global) {
+		shown := strings.TrimPrefix(f.match, f.prefix)
+		fmt.Printf("%s [%s]: ", f.prompt, shown)
 		if !scanner.Scan() {
 			break
 		}
@@ -145,7 +178,7 @@ func buildConfigInteractive(stdin *os.File, template string) (string, error) {
 		if input == "" {
 			continue
 		}
-		result = strings.Replace(result, f.placeholder, input, 1)
+		result = strings.Replace(result, f.match, f.prefix+input, 1)
 	}
 	if err := scanner.Err(); err != nil {
 		return "", fmt.Errorf("read input: %w", err)

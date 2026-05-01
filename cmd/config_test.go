@@ -34,8 +34,7 @@ func TestRunConfigInit_WritesFile(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	err := runConfigInitTo(os.Stdin, dest, false, false)
-	if err != nil {
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -51,6 +50,38 @@ func TestRunConfigInit_WritesFile(t *testing.T) {
 	}
 }
 
+func TestRunConfigInit_LocalOutputDirIsDot(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	if !strings.Contains(string(data), "\n  dir: .\n") {
+		t.Errorf("local config should have output.dir: . , got:\n%s", string(data))
+	}
+}
+
+func TestRunConfigInit_GlobalOutputDirIsPath(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	if err := runConfigInitTo(os.Stdin, dest, true, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	content := string(data)
+	if strings.Contains(content, "\n  dir: .\n") {
+		t.Error("global config should not have output.dir: .")
+	}
+	if !strings.Contains(content, globalOutputDir) {
+		t.Errorf("global config should contain %q as output.dir, got:\n%s", globalOutputDir, content)
+	}
+}
+
 func TestRunConfigInit_RefusesOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -58,8 +89,7 @@ func TestRunConfigInit_RefusesOverwrite(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runConfigInitTo(os.Stdin, dest, false, false)
-	if err == nil {
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err == nil {
 		t.Fatal("expected error when file already exists")
 	}
 }
@@ -71,8 +101,7 @@ func TestRunConfigInit_ForceOverwrites(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err := runConfigInitTo(os.Stdin, dest, false, true)
-	if err != nil {
+	if err := runConfigInitTo(os.Stdin, dest, false, false, true); err != nil {
 		t.Fatalf("unexpected error with --force: %v", err)
 	}
 
@@ -89,8 +118,7 @@ func TestRunConfigInit_CreatesParentDir(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "nested", "dir", "config.yaml")
 
-	err := runConfigInitTo(os.Stdin, dest, false, false)
-	if err != nil {
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
@@ -103,7 +131,6 @@ func TestRunConfigInit_Interactive(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	// Provide answers for the interactive prompts via a temp file used as stdin.
 	inputs := "My Tech Show\nTech stuff I like\nJane Doe\njane@example.com\nen\nhttps://jane.github.io/pod\nhttps://jane.github.io/pod/art.png\nSamantha\n150\n./audio\nmain\n"
 	r, w, err := os.Pipe()
 	if err != nil {
@@ -114,7 +141,7 @@ func TestRunConfigInit_Interactive(t *testing.T) {
 	}
 	w.Close()
 
-	err = runConfigInitTo(r, dest, true, false)
+	err = runConfigInitTo(r, dest, false, true, false)
 	r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -140,8 +167,9 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	// Send only newlines — every field should keep its placeholder.
-	inputs := strings.Repeat("\n", len(configFields))
+	// Send only newlines — every field should keep its default.
+	inputs := strings.Repeat("\n", len(configFieldsFor(false)))
+
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -151,7 +179,7 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	}
 	w.Close()
 
-	err = runConfigInitTo(r, dest, true, false)
+	err = runConfigInitTo(r, dest, false, true, false)
 	r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
