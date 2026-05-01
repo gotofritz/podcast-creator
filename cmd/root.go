@@ -45,23 +45,84 @@ func initConfig() {
 			fmt.Fprintf(os.Stderr, "Error reading config: %v\n", err)
 			os.Exit(1)
 		}
+	} else {
+		viper.SetConfigName("config")
+		viper.SetConfigType("yaml")
+		viper.AddConfigPath(".")
+		viper.AddConfigPath("$HOME/.podcast")
+
+		// base config — missing is fine (defaults or env vars may suffice)
+		_ = viper.ReadInConfig()
+
+		// Merge config.local.yaml only from the same directory as the base config.
+		// Using MergeInConfig() with the existing search paths would pick up an
+		// unrelated config.local.yaml from the cwd when the base config came from
+		// ~/.podcast/, silently overriding it.
+		if used := viper.ConfigFileUsed(); used != "" {
+			viper.SetConfigFile(filepath.Join(filepath.Dir(used), "config.local.yaml"))
+			_ = viper.MergeInConfig()
+		}
+	}
+
+	normalizeOutputDir()
+}
+
+// normalizeOutputDir expands ~ and resolves a relative output.dir against the
+// directory of the config file that was loaded.  This ensures "output.dir: ."
+// always means the repo root where config.yaml lives, regardless of the
+// caller's working directory.
+//
+// Exception: when output.dir is supplied via an environment variable the
+// caller controls where it points, so a relative value is left as-is (it will
+// resolve against the caller's CWD at runtime, as the user intended).
+func normalizeOutputDir() {
+	dir := viper.GetString("output.dir")
+	if dir == "" {
 		return
 	}
-
-	viper.SetConfigName("config")
-	viper.SetConfigType("yaml")
-	viper.AddConfigPath(".")
-	viper.AddConfigPath("$HOME/.podcast")
-
-	// base config — missing is fine (defaults or env vars may suffice)
-	_ = viper.ReadInConfig()
-
-	// Merge config.local.yaml only from the same directory as the base config.
-	// Using MergeInConfig() with the existing search paths would pick up an
-	// unrelated config.local.yaml from the cwd when the base config came from
-	// ~/.podcast/, silently overriding it.
-	if used := viper.ConfigFileUsed(); used != "" {
-		viper.SetConfigFile(filepath.Join(filepath.Dir(used), "config.local.yaml"))
-		_ = viper.MergeInConfig()
+	// Only rebase against the config file's directory when the value actually
+	// came from the config file.  An env-var override is relative to the
+	// caller's CWD, not to where config.yaml lives.
+	configFile := viper.ConfigFileUsed()
+	if isEnvOverride("output.dir") {
+		configFile = ""
 	}
+	viper.Set("output.dir", expandAndResolveDir(dir, configFile))
+}
+
+// isEnvOverride reports whether key is currently set via a non-empty
+// environment variable.  It mirrors the AutomaticEnv wiring in initConfig:
+// dots become underscores and the result is upper-cased
+// (e.g. "output.dir" → "OUTPUT_DIR").
+//
+// Empty values are intentionally excluded: Viper falls back to the config-file
+// value when an env var is set but empty, so an empty OUTPUT_DIR must not be
+// treated as an active override.
+func isEnvOverride(key string) bool {
+	envKey := strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+	val, ok := os.LookupEnv(envKey)
+	return ok && val != ""
+}
+
+// expandAndResolveDir expands a leading ~ to the user home directory and
+// resolves a relative dir against the directory that contains configFile.
+// If configFile is empty and dir is still relative after ~ expansion, dir is
+// returned unchanged — it will resolve against the caller's CWD at runtime,
+// which is the only sensible behaviour when no config file was loaded.
+func expandAndResolveDir(dir, configFile string) string {
+	switch {
+	case dir == "~":
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+	case strings.HasPrefix(dir, "~/"):
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, dir[2:])
+		}
+	}
+
+	if !filepath.IsAbs(dir) && configFile != "" {
+		return filepath.Join(filepath.Dir(configFile), dir)
+	}
+	return dir
 }

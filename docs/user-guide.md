@@ -53,47 +53,7 @@ For developer and contributor instructions see [developer-guide.md](developer-gu
 
 ## First-time setup
 
-### 1. Create your config file
-
-```bash
-mkdir -p ~/.podcast
-curl -o ~/.podcast/config.yaml \
-  https://raw.githubusercontent.com/gotofritz/podcast-creator/main/config.yaml
-```
-
-Open `~/.podcast/config.yaml` in any text editor and fill in your details:
-
-```yaml
-podcast:
-  title: "My Reading List"         # name shown in Spotify / Apple Podcasts
-  description: "Articles I found interesting"
-  author: "Your Name"
-  email: "you@example.com"
-  language: "en"
-  base_url: "https://yourname.github.io/podcast-audio"
-  image_url: "https://yourname.github.io/podcast-audio/artwork.png"
-
-tts:
-  voice: Ava     # run `say -v ?` in Terminal to see all available voices
-  rate: 175      # words per minute — lower is slower
-
-output:
-  dir: ~/podcast-audio   # path to your local GitHub Pages folder (see below)
-```
-
-### 2. Set your Joplin API token
-
-Find your token in Joplin → Settings → Web Clipper → "API Token".
-
-Add this line to `~/.zshrc` (or `~/.bash_profile` if you use bash):
-
-```bash
-export JOPLIN_API_TOKEN=paste_your_token_here
-```
-
-Then reload your shell: `source ~/.zshrc`
-
-### 3. Set up your GitHub Pages audio repository
+### 1. Set up your GitHub Pages audio repository
 
 This is where your MP3 files and RSS feed will be hosted. Do this once.
 
@@ -117,7 +77,9 @@ git clone https://github.com/yourname/podcast-audio.git ~/podcast-audio
 ```
 
 The folder can be anywhere — `~/podcast-audio` is just a suggestion.
-Make sure `output.dir` in your config matches wherever you put it.
+If you put `config.yaml` inside the cloned repo (`output.dir: .`), the path
+is resolved automatically. If you use a global config, update `output.dir`
+to match wherever you cloned it.
 
 **Step 4 — Add your podcast artwork**
 
@@ -130,6 +92,79 @@ git add artwork.png
 git commit -m "add artwork"
 git push
 ```
+
+### 2. Set your Joplin API token
+
+Find your token in Joplin → Settings → Web Clipper → "API Token".
+
+Add this line to `~/.zshrc` (or `~/.bash_profile` if you use bash):
+
+```bash
+export JOPLIN_API_TOKEN=paste_your_token_here
+```
+
+Then reload your shell: `source ~/.zshrc`
+
+### 3. Create your config file
+
+The easiest way is to run the built-in scaffold command from inside the
+repository you cloned in step 1:
+
+```bash
+cd ~/podcast-audio
+podcast config init
+```
+
+This writes a `config.yaml` in the current directory — keeping the config
+**local to your podcast repository**.  You can also answer every question
+interactively:
+
+```bash
+podcast config init --interactive
+```
+
+Or, if you prefer a single shared config for all your podcasts, write it to
+your home directory with:
+
+```bash
+podcast config init --global
+```
+
+Either way, open the resulting `config.yaml` in any text editor and fill in
+your details.
+
+**Local config** (inside `~/podcast-audio/`):
+
+```yaml
+podcast:
+  title: "My Reading List"         # name shown in Spotify / Apple Podcasts
+  description: "Articles I found interesting"
+  author: "Your Name"
+  email: "you@example.com"
+  language: "en"
+  base_url: "https://yourname.github.io/podcast-audio"
+  image_url: "https://yourname.github.io/podcast-audio/artwork.png"
+
+tts:
+  voice: Ava     # run `say -v ?` in Terminal to see all available voices
+  rate: 175      # words per minute — lower is slower
+
+output:
+  dir: .         # "." means the repo root — the directory containing config.yaml
+```
+
+**Global config** (`--global`, at `~/.podcast/config.yaml`):
+
+```yaml
+# ... same podcast/tts/publish/joplin sections ...
+output:
+  dir: /home/yourname/podcast-audio   # absolute path written by the scaffold
+```
+
+> **Tip:** keeping `config.yaml` inside `~/podcast-audio` (gitignored) means
+> you can just `cd ~/podcast-audio && podcast generate` without any
+> `--config` flag.  Add `config.yaml` to that repo's `.gitignore` so your
+> personal settings are never accidentally committed.
 
 ## How articles become episodes
 
@@ -235,7 +270,22 @@ You only need to submit once. New episodes appear automatically after each
 ## Multiple podcasts
 
 The tool supports running multiple separate podcasts. Clone a separate GitHub Pages
-repo for each one and use the `--config` flag to point at a different config file:
+repo for each one and run `podcast config init` in each repo — each gets its own
+local `config.yaml`:
+
+```bash
+cd ~/my-tech-podcast && podcast config init
+cd ~/my-book-club    && podcast config init
+```
+
+Then run each podcast from its own directory:
+
+```bash
+cd ~/my-tech-podcast && podcast all
+cd ~/my-book-club    && podcast all
+```
+
+Alternatively, keep the configs anywhere and use the `--config` flag:
 
 ```bash
 podcast --config ~/my-tech-podcast.yaml all

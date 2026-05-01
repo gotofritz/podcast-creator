@@ -1,0 +1,364 @@
+package cmd
+
+import (
+	"bufio"
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
+)
+
+// configTemplate is the scaffold written by `podcast config init` in
+// non-interactive mode. It is kept as a raw string so inline YAML comments are
+// preserved. output.dir defaults to "." so that when config.yaml lives in the
+// root of the GitHub Pages repo generate/feed/publish all operate on that repo
+// directly. Global configs substitute a named path (see runConfigInitTo).
+const configTemplate = `podcast:
+  title: "My Reading List"
+  description: "Articles I found interesting"
+  author: "Your Name"
+  email: "you@example.com"
+  language: "en"
+  base_url: "https://yourname.github.io/your-podcast"
+  image_url: "https://yourname.github.io/your-podcast/artwork.png"
+
+tts:
+  provider: say       # future: elevenlabs, azure
+  voice: Ava          # run ` + "`say -v ?`" + ` to list available voices
+  rate: 175           # words per minute
+
+output:
+  dir: .
+
+publish:
+  branch: main
+
+joplin:
+  api_url: "http://localhost:41184"
+  api_token: ""       # set via JOPLIN_API_TOKEN env var instead of hardcoding
+  tag_queued: "podcast:queued"
+  tag_published: "podcast:published"
+`
+
+// scaffoldGlobalOutputDir returns the absolute output path to embed in a global
+// config scaffold. Computing it from os.UserHomeDir() at scaffold time ensures
+// the generated file contains a real absolute path that filesystem operations
+// can use directly — a bare ~ is never expanded by Go or the OS.
+func scaffoldGlobalOutputDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("get home dir for output.dir: %w", err)
+	}
+	return filepath.Join(home, "podcast-audio"), nil
+}
+
+var configCmd = &cobra.Command{
+	Use:   "config",
+	Short: "Manage podcast-creator configuration",
+}
+
+var configInitCmd = &cobra.Command{
+	Use:   "init",
+	Short: "Scaffold a config.yaml file in the current directory",
+	Long: `Create a config.yaml file with sensible defaults.
+
+By default the file is created in the current directory, making the config
+local to whichever podcast output repository you are working in. Run this
+command from inside your podcast audio repository.
+
+Use --global to write to ~/.podcast/config.yaml instead (useful as a fallback
+for settings shared across multiple podcasts).
+
+Use --interactive to be prompted for the most-used settings (podcast
+metadata, TTS voice/rate, output directory, publish branch). Advanced
+fields such as tts.provider and joplin.* are written with their defaults
+and can be edited in the generated file afterwards.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		global, _ := cmd.Flags().GetBool("global")
+		interactive, _ := cmd.Flags().GetBool("interactive")
+		force, _ := cmd.Flags().GetBool("force")
+		dest, err := configInitDest(global)
+		if err != nil {
+			return err
+		}
+		return runConfigInitTo(os.Stdin, dest, global, interactive, force)
+	},
+}
+
+func init() {
+	configInitCmd.Flags().Bool("global", false, "Write to ~/.podcast/config.yaml instead of ./config.yaml")
+	configInitCmd.Flags().BoolP("interactive", "i", false, "Prompt for common config values; advanced fields use defaults")
+	configInitCmd.Flags().Bool("force", false, "Overwrite an existing config file")
+	configCmd.AddCommand(configInitCmd)
+	rootCmd.AddCommand(configCmd)
+}
+
+func runConfigInitTo(stdin *os.File, dest string, global, interactive, force bool) error {
+	if !force {
+		if _, err := os.Stat(dest); err == nil {
+			return fmt.Errorf("%s already exists (use --force to overwrite)", dest)
+		}
+	}
+
+	if err := os.MkdirAll(filepath.Dir(dest), 0755); err != nil {
+		return fmt.Errorf("create config directory: %w", err)
+	}
+
+	var content string
+	if interactive {
+		var err error
+		content, err = buildConfigInteractive(stdin, global)
+		if err != nil {
+			return err
+		}
+	} else {
+		content = configTemplate
+		if global {
+			outputDir, err := scaffoldGlobalOutputDir()
+			if err != nil {
+				return err
+			}
+			// Marshal through the YAML encoder so a path that contains
+			// YAML-significant characters (e.g. ': ' or ' #') is quoted
+			// correctly rather than being injected as a raw string.
+			dirYAML, err := yaml.Marshal(outputDir)
+			if err != nil {
+				return fmt.Errorf("marshal output.dir: %w", err)
+			}
+			content = strings.Replace(content, "\n  dir: .",
+				"\n  dir: "+strings.TrimSuffix(string(dirYAML), "\n"), 1)
+		}
+	}
+
+	if err := os.WriteFile(dest, []byte(content), 0644); err != nil {
+		return fmt.Errorf("write config: %w", err)
+	}
+
+	fmt.Printf("Config written to %s\n", dest)
+	fmt.Println("Edit it to fill in your details, then set JOPLIN_API_TOKEN in your shell.")
+	return nil
+}
+
+func configInitDest(global bool) (string, error) {
+	if global {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return "", fmt.Errorf("get home dir: %w", err)
+		}
+		return filepath.Join(home, ".podcast", "config.yaml"), nil
+	}
+	return "config.yaml", nil
+}
+
+// podcastConfig is the typed representation of config.yaml used when building
+// the file interactively. Each prompt writes to an isolated struct field, so
+// no answer can accidentally overwrite another field's value.
+type podcastConfig struct {
+	Podcast podcastFields `yaml:"podcast"`
+	TTS     ttsFields     `yaml:"tts"`
+	Output  outputFields  `yaml:"output"`
+	Publish publishFields `yaml:"publish"`
+	Joplin  joplinFields  `yaml:"joplin"`
+}
+
+type podcastFields struct {
+	Title       string `yaml:"title"`
+	Description string `yaml:"description"`
+	Author      string `yaml:"author"`
+	Email       string `yaml:"email"`
+	Language    string `yaml:"language"`
+	BaseURL     string `yaml:"base_url"`
+	ImageURL    string `yaml:"image_url"`
+}
+
+type ttsFields struct {
+	Provider string `yaml:"provider"`
+	Voice    string `yaml:"voice"`
+	Rate     int    `yaml:"rate"`
+}
+
+type outputFields struct {
+	Dir string `yaml:"dir"`
+}
+
+type publishFields struct {
+	Branch string `yaml:"branch"`
+}
+
+type joplinFields struct {
+	APIURL       string `yaml:"api_url"`
+	APIToken     string `yaml:"api_token"`
+	TagQueued    string `yaml:"tag_queued"`
+	TagPublished string `yaml:"tag_published"`
+}
+
+// configPrompt describes one user-facing field in interactive mode.
+type configPrompt struct {
+	label    string
+	get      func(*podcastConfig) string
+	set      func(*podcastConfig, string)
+	validate func(string) error // nil means any non-empty string is accepted
+}
+
+// configPrompts lists the common fields prompted during `podcast config init --interactive`.
+// Advanced settings (tts.provider, joplin.*) are not prompted and keep their defaults.
+var configPrompts = []configPrompt{
+	{
+		label: "Podcast title",
+		get:   func(c *podcastConfig) string { return c.Podcast.Title },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Title = v },
+	},
+	{
+		label: "Podcast description",
+		get:   func(c *podcastConfig) string { return c.Podcast.Description },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Description = v },
+	},
+	{
+		label: "Author name",
+		get:   func(c *podcastConfig) string { return c.Podcast.Author },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Author = v },
+	},
+	{
+		label: "Author email",
+		get:   func(c *podcastConfig) string { return c.Podcast.Email },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Email = v },
+	},
+	{
+		label: "Language code (e.g. en, de, fr)",
+		get:   func(c *podcastConfig) string { return c.Podcast.Language },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Language = v },
+	},
+	{
+		label: "Base URL",
+		get:   func(c *podcastConfig) string { return c.Podcast.BaseURL },
+		set:   func(c *podcastConfig, v string) { c.Podcast.BaseURL = v },
+	},
+	{
+		label: "Image URL",
+		get:   func(c *podcastConfig) string { return c.Podcast.ImageURL },
+		set:   func(c *podcastConfig, v string) { c.Podcast.ImageURL = v },
+	},
+	{
+		label: "TTS voice (run `say -v ?` for a list)",
+		get:   func(c *podcastConfig) string { return c.TTS.Voice },
+		set:   func(c *podcastConfig, v string) { c.TTS.Voice = v },
+	},
+	{
+		label: "TTS rate (words per minute)",
+		get:   func(c *podcastConfig) string { return strconv.Itoa(c.TTS.Rate) },
+		set: func(c *podcastConfig, v string) {
+			n, _ := strconv.Atoi(v) // validate guarantees v is a valid integer
+			c.TTS.Rate = n
+		},
+		validate: func(v string) error {
+			n, err := strconv.Atoi(v)
+			if err != nil {
+				return fmt.Errorf("%q is not a valid integer", v)
+			}
+			if n <= 0 {
+				return fmt.Errorf("rate must be a positive integer, got %d", n)
+			}
+			return nil
+		},
+	},
+	{
+		label: "Output directory (path to your GitHub Pages repo)",
+		get:   func(c *podcastConfig) string { return c.Output.Dir },
+		set:   func(c *podcastConfig, v string) { c.Output.Dir = v },
+	},
+	{
+		label: "Publish branch",
+		get:   func(c *podcastConfig) string { return c.Publish.Branch },
+		set:   func(c *podcastConfig, v string) { c.Publish.Branch = v },
+	},
+}
+
+func defaultPodcastConfig(global bool) (podcastConfig, error) {
+	outputDir := "."
+	if global {
+		var err error
+		outputDir, err = scaffoldGlobalOutputDir()
+		if err != nil {
+			return podcastConfig{}, err
+		}
+	}
+	return podcastConfig{
+		Podcast: podcastFields{
+			Title:       "My Reading List",
+			Description: "Articles I found interesting",
+			Author:      "Your Name",
+			Email:       "you@example.com",
+			Language:    "en",
+			BaseURL:     "https://yourname.github.io/your-podcast",
+			ImageURL:    "https://yourname.github.io/your-podcast/artwork.png",
+		},
+		TTS:     ttsFields{Provider: "say", Voice: "Ava", Rate: 175},
+		Output:  outputFields{Dir: outputDir},
+		Publish: publishFields{Branch: "main"},
+		Joplin: joplinFields{
+			APIURL:       "http://localhost:41184",
+			APIToken:     "",
+			TagQueued:    "podcast:queued",
+			TagPublished: "podcast:published",
+		},
+	}, nil
+}
+
+// buildConfigInteractive prompts for each field and marshals the result to YAML.
+// Using a typed struct means each answer writes to a dedicated field — no answer
+// can collide with a later field's default value.
+func buildConfigInteractive(stdin *os.File, global bool) (string, error) {
+	cfg, err := defaultPodcastConfig(global)
+	if err != nil {
+		return "", err
+	}
+	scanner := bufio.NewScanner(stdin)
+	interrupted := false
+outer:
+	for _, p := range configPrompts {
+		for {
+			fmt.Printf("%s [%s]: ", p.label, p.get(&cfg))
+			if !scanner.Scan() {
+				interrupted = true
+				break outer
+			}
+			v := strings.TrimSpace(scanner.Text())
+			if v == "" {
+				break // keep default
+			}
+			if p.validate != nil {
+				if err := p.validate(v); err != nil {
+					fmt.Fprintf(os.Stderr, "  %v — enter a new value or press Enter to keep the default\n", err)
+					continue
+				}
+			}
+			p.set(&cfg, v)
+			break
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return "", fmt.Errorf("read input: %w", err)
+	}
+	if interrupted {
+		return "", fmt.Errorf("interactive init cancelled before all prompts were answered")
+	}
+	return marshalConfig(cfg)
+}
+
+func marshalConfig(cfg podcastConfig) (string, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(cfg); err != nil {
+		return "", fmt.Errorf("marshal config: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return "", fmt.Errorf("marshal config: %w", err)
+	}
+	return buf.String(), nil
+}
