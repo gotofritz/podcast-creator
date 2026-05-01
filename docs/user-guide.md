@@ -106,7 +106,7 @@ output:
 ```yaml
 # ... same podcast/tts/publish/joplin sections ...
 output:
-  dir: ~/podcast-audio   # full path to your local GitHub Pages clone
+  dir: /home/yourname/podcast-audio   # absolute path written by the scaffold
 ```
 
 > **Tip:** keeping `config.yaml` inside `~/podcast-audio` (gitignored) means
