@@ -53,10 +53,62 @@ For developer and contributor instructions see [developer-guide.md](developer-gu
 
 ## First-time setup
 
-### 1. Create your config file
+### 1. Set up your GitHub Pages audio repository
 
-The easiest way is to run the built-in scaffold command from inside your
-podcast audio repository (see step 3 below for how to create that repository):
+This is where your MP3 files and RSS feed will be hosted. Do this once.
+
+**Step 1 — Create a new GitHub repository**
+
+Go to [github.com](https://github.com) → click the **+** → New repository.
+Name it something like `podcast-audio`. Leave it completely empty (no README, no
+.gitignore). Click Create repository.
+
+**Step 2 — Enable GitHub Pages**
+
+In your new repo: Settings → Pages → Source: "Deploy from a branch" →
+Branch: `main`, folder: `/ (root)` → Save.
+
+Your feed URL will be: `https://yourname.github.io/podcast-audio/feed.xml`
+
+**Step 3 — Clone it to your Mac**
+
+```bash
+git clone https://github.com/yourname/podcast-audio.git ~/podcast-audio
+```
+
+The folder can be anywhere — `~/podcast-audio` is just a suggestion.
+If you put `config.yaml` inside the cloned repo (`output.dir: .`), the path
+is resolved automatically. If you use a global config, update `output.dir`
+to match wherever you cloned it.
+
+**Step 4 — Add your podcast artwork**
+
+Podcast directories require a square image, at least 1400×1400 px.
+
+```bash
+cp /path/to/your/artwork.png ~/podcast-audio/artwork.png
+cd ~/podcast-audio
+git add artwork.png
+git commit -m "add artwork"
+git push
+```
+
+### 2. Set your Joplin API token
+
+Find your token in Joplin → Settings → Web Clipper → "API Token".
+
+Add this line to `~/.zshrc` (or `~/.bash_profile` if you use bash):
+
+```bash
+export JOPLIN_API_TOKEN=paste_your_token_here
+```
+
+Then reload your shell: `source ~/.zshrc`
+
+### 3. Create your config file
+
+The easiest way is to run the built-in scaffold command from inside the
+repository you cloned in step 1:
 
 ```bash
 cd ~/podcast-audio
@@ -113,58 +165,6 @@ output:
 > you can just `cd ~/podcast-audio && podcast generate` without any
 > `--config` flag.  Add `config.yaml` to that repo's `.gitignore` so your
 > personal settings are never accidentally committed.
-
-### 2. Set your Joplin API token
-
-Find your token in Joplin → Settings → Web Clipper → "API Token".
-
-Add this line to `~/.zshrc` (or `~/.bash_profile` if you use bash):
-
-```bash
-export JOPLIN_API_TOKEN=paste_your_token_here
-```
-
-Then reload your shell: `source ~/.zshrc`
-
-### 3. Set up your GitHub Pages audio repository
-
-This is where your MP3 files and RSS feed will be hosted. Do this once.
-
-**Step 1 — Create a new GitHub repository**
-
-Go to [github.com](https://github.com) → click the **+** → New repository.
-Name it something like `podcast-audio`. Leave it completely empty (no README, no
-.gitignore). Click Create repository.
-
-**Step 2 — Enable GitHub Pages**
-
-In your new repo: Settings → Pages → Source: "Deploy from a branch" →
-Branch: `main`, folder: `/ (root)` → Save.
-
-Your feed URL will be: `https://yourname.github.io/podcast-audio/feed.xml`
-
-**Step 3 — Clone it to your Mac**
-
-```bash
-git clone https://github.com/yourname/podcast-audio.git ~/podcast-audio
-```
-
-The folder can be anywhere — `~/podcast-audio` is just a suggestion.
-If you put `config.yaml` inside the cloned repo (`output.dir: .`), the path
-is resolved automatically. If you use a global config, update `output.dir`
-to match wherever you cloned it.
-
-**Step 4 — Add your podcast artwork**
-
-Podcast directories require a square image, at least 1400×1400 px.
-
-```bash
-cp /path/to/your/artwork.png ~/podcast-audio/artwork.png
-cd ~/podcast-audio
-git add artwork.png
-git commit -m "add artwork"
-git push
-```
 
 ## How articles become episodes
 
