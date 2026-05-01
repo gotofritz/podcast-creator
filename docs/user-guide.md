@@ -55,13 +55,31 @@ For developer and contributor instructions see [developer-guide.md](developer-gu
 
 ### 1. Create your config file
 
+The easiest way is to run the built-in scaffold command from inside your
+podcast audio repository (see step 3 below for how to create that repository):
+
 ```bash
-mkdir -p ~/.podcast
-curl -o ~/.podcast/config.yaml \
-  https://raw.githubusercontent.com/gotofritz/podcast-creator/main/config.yaml
+cd ~/podcast-audio
+podcast config init
 ```
 
-Open `~/.podcast/config.yaml` in any text editor and fill in your details:
+This writes a `config.yaml` in the current directory — keeping the config
+**local to your podcast repository**.  You can also answer every question
+interactively:
+
+```bash
+podcast config init --interactive
+```
+
+Or, if you prefer a single shared config for all your podcasts, write it to
+your home directory with:
+
+```bash
+podcast config init --global
+```
+
+Either way, open the resulting `config.yaml` in any text editor and fill in
+your details:
 
 ```yaml
 podcast:
@@ -78,8 +96,14 @@ tts:
   rate: 175      # words per minute — lower is slower
 
 output:
-  dir: ~/podcast-audio   # path to your local GitHub Pages folder (see below)
+  dir: ./output  # when config.yaml lives inside your GitHub Pages repo,
+                 # ./output resolves to that repo's root — adjust if needed
 ```
+
+> **Tip:** keeping `config.yaml` inside `~/podcast-audio` (gitignored) means
+> you can just `cd ~/podcast-audio && podcast generate` without any
+> `--config` flag.  Add `config.yaml` to that repo's `.gitignore` so your
+> personal settings are never accidentally committed.
 
 ### 2. Set your Joplin API token
 
@@ -235,7 +259,22 @@ You only need to submit once. New episodes appear automatically after each
 ## Multiple podcasts
 
 The tool supports running multiple separate podcasts. Clone a separate GitHub Pages
-repo for each one and use the `--config` flag to point at a different config file:
+repo for each one and run `podcast config init` in each repo — each gets its own
+local `config.yaml`:
+
+```bash
+cd ~/my-tech-podcast && podcast config init
+cd ~/my-book-club    && podcast config init
+```
+
+Then run each podcast from its own directory:
+
+```bash
+cd ~/my-tech-podcast && podcast all
+cd ~/my-book-club    && podcast all
+```
+
+Alternatively, keep the configs anywhere and use the `--config` flag:
 
 ```bash
 podcast --config ~/my-tech-podcast.yaml all
