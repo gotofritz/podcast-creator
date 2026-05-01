@@ -5,6 +5,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
 func TestConfigInitCmd_IsRegisteredWithRoot(t *testing.T) {
@@ -200,6 +202,58 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	// yaml.Marshal omits quotes for plain strings, so check without them.
 	if !strings.Contains(string(data), "My Reading List") {
 		t.Error("default title should be preserved when input is blank")
+	}
+}
+
+// TestRunConfigInit_InteractiveSpecialCharacters verifies that YAML-special
+// characters in user input (colon, hash, double-quotes) are marshaled safely
+// and round-trip through yaml.Unmarshal without data loss or parse errors.
+func TestRunConfigInit_InteractiveSpecialCharacters(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	title := "My Podcast: AI Edition"      // colon is a YAML key separator
+	description := "Top picks # best reads" // hash starts a YAML comment
+	author := `"Ghost" Writer`              // double-quotes need quoting
+
+	// Provide values for: title, description, author, then blank for the rest.
+	inputs := title + "\n" + description + "\n" + author + "\n" +
+		strings.Repeat("\n", len(configPrompts)-3)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The generated YAML must be syntactically valid.
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML is not valid: %v\nYAML:\n%s", err, string(data))
+	}
+
+	// Values must round-trip exactly — no truncation at : or # boundaries.
+	if cfg.Podcast.Title != title {
+		t.Errorf("title: got %q, want %q", cfg.Podcast.Title, title)
+	}
+	if cfg.Podcast.Description != description {
+		t.Errorf("description: got %q, want %q", cfg.Podcast.Description, description)
+	}
+	if cfg.Podcast.Author != author {
+		t.Errorf("author: got %q, want %q", cfg.Podcast.Author, author)
 	}
 }
 
