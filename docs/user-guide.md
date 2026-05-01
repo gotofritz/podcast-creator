@@ -34,6 +34,23 @@ For developer and contributor instructions see [developer-guide.md](developer-gu
    podcast --version
    ```
 
+4. **macOS security prompt — expected, one-time only**
+
+   The first time you run `podcast`, macOS will block it because the binary is not
+   signed with an Apple Developer certificate. To allow it:
+
+   - Open **System Settings → Privacy & Security**
+   - Scroll down to the Security section — you will see a message saying
+     `"podcast" was blocked from use because it is not from an identified developer`
+   - Click **Open Anyway**, then confirm in the dialog that follows
+
+   After that one-time step the binary runs normally with no further prompts.
+
+   Alternatively, remove the quarantine flag from the terminal before first run:
+   ```bash
+   xattr -d com.apple.quarantine /usr/local/bin/podcast
+   ```
+
 ## First-time setup
 
 ### 1. Create your config file
