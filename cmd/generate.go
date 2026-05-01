@@ -42,6 +42,10 @@ func init() {
 // so callers that run a longer pipeline (e.g. "all") can defer the tag until
 // the full pipeline succeeds.
 func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) ([]string, error) {
+	if err := os.MkdirAll(outputDir, 0755); err != nil {
+		return nil, fmt.Errorf("create output dir: %w", err)
+	}
+
 	notes, err := client.ListQueuedNotes(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list queued notes: %w", err)
