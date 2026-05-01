@@ -1,0 +1,220 @@
+package tts
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+// errTransport is an http.RoundTripper that always returns an error.
+type errTransport struct{ err error }
+
+func (e errTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, e.err
+}
+
+// echoCmd returns a Cmd that prints s to stdout and exits 0.
+// Used to fake ffprobe output in tests.
+func echoCmd(ctx context.Context, s string) *osexec.Cmd {
+	return osexec.CommandContext(ctx, "sh", "-c", "echo "+s)
+}
+
+func TestPocketProvider_PostsTextToTTSEndpoint(t *testing.T) {
+	var gotMethod, gotPath string
+	var gotBody map[string]string
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotMethod = r.Method
+		gotPath = r.URL.Path
+		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if _, err := w.Write([]byte("fake audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			return echoCmd(ctx, "3.0")
+		},
+	}
+
+	if _, err := p.Synthesise(context.Background(), "Hello world.", filepath.Join(dir, "out.mp3")); err != nil {
+		t.Fatal(err)
+	}
+
+	if gotMethod != http.MethodPost {
+		t.Errorf("method: got %q, want POST", gotMethod)
+	}
+	if gotPath != "/tts" {
+		t.Errorf("path: got %q, want /tts", gotPath)
+	}
+	if gotBody["text"] != "Hello world." {
+		t.Errorf("body text: got %q, want %q", gotBody["text"], "Hello world.")
+	}
+}
+
+func TestPocketProvider_WritesResponseBodyToOutPath(t *testing.T) {
+	audioData := []byte("fake mp3 audio bytes")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write(audioData); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out.mp3")
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			return echoCmd(ctx, "5.0")
+		},
+	}
+
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := os.ReadFile(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(data) != string(audioData) {
+		t.Errorf("outPath content: got %q, want %q", data, audioData)
+	}
+}
+
+func TestPocketProvider_ReturnsDuration(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			return echoCmd(ctx, "125.7")
+		},
+	}
+
+	dur, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if dur != 126 { // math.Round(125.7)
+		t.Errorf("expected 126, got %d", dur)
+	}
+}
+
+func TestPocketProvider_HTTPRequestError(t *testing.T) {
+	p := &PocketProvider{
+		BaseURL: "http://127.0.0.1:1",
+		httpClient: &http.Client{
+			Transport: errTransport{err: errors.New("connection refused")},
+		},
+	}
+
+	dir := t.TempDir()
+	_, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error for HTTP failure, got nil")
+	}
+	if !strings.Contains(err.Error(), "tts request:") {
+		t.Errorf("error should contain 'tts request:', got %v", err)
+	}
+}
+
+func TestPocketProvider_NonOKStatusError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Error(w, "internal server error", http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	p := &PocketProvider{BaseURL: srv.URL}
+	_, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error for non-OK status, got nil")
+	}
+	if !strings.Contains(err.Error(), "500") {
+		t.Errorf("error should mention status 500, got %v", err)
+	}
+}
+
+func TestPocketProvider_FFprobeFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			return osexec.CommandContext(ctx, "false")
+		},
+	}
+
+	_, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error when ffprobe fails, got nil")
+	}
+	if !strings.HasPrefix(err.Error(), "ffprobe:") {
+		t.Errorf("error should start with 'ffprobe:', got %v", err)
+	}
+}
+
+func TestPocketProvider_CleanupOnFFprobeFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out.mp3")
+
+	probeAttempt := 0
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			probeAttempt++
+			if probeAttempt == 1 {
+				return osexec.CommandContext(ctx, "false")
+			}
+			return echoCmd(ctx, "3.5")
+		},
+	}
+
+	// First call: ffprobe fails → outPath must be removed.
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err == nil {
+		t.Fatal("expected error on first call, got nil")
+	}
+	if _, err := os.Stat(outPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatal("outPath must be removed after ffprobe failure so a retry is not blocked")
+	}
+
+	// Second call: no stale file, ffprobe succeeds → must not fail.
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err != nil {
+		t.Fatalf("retry returned unexpected error: %v", err)
+	}
+}

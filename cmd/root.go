@@ -16,7 +16,7 @@ var rootCmd = &cobra.Command{
 	Use:   "podcast",
 	Short: "Turn Joplin articles into podcast episodes",
 	Long: `podcast is a CLI tool that pulls articles from Joplin, converts them to
-audio using macOS say + ffmpeg, builds an RSS feed, and publishes to GitHub Pages.`,
+audio using pocket-tts + ffmpeg, builds an RSS feed, and publishes to GitHub Pages.`,
 }
 
 func Execute() {

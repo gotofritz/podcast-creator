@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -28,9 +27,8 @@ const configTemplate = `podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: say       # future: elevenlabs, azure
-  voice: Ava          # run ` + "`say -v ?`" + ` to list available voices
-  rate: 175           # words per minute
+  provider: pocket-tts   # run: pocket-tts serve --port 8080
+  url: http://localhost:8080
 
 output:
   dir: .
@@ -178,8 +176,7 @@ type podcastFields struct {
 
 type ttsFields struct {
 	Provider string `yaml:"provider"`
-	Voice    string `yaml:"voice"`
-	Rate     int    `yaml:"rate"`
+	URL      string `yaml:"url"`
 }
 
 type outputFields struct {
@@ -244,24 +241,12 @@ var configPrompts = []configPrompt{
 		set:   func(c *podcastConfig, v string) { c.Podcast.ImageURL = v },
 	},
 	{
-		label: "TTS voice (run `say -v ?` for a list)",
-		get:   func(c *podcastConfig) string { return c.TTS.Voice },
-		set:   func(c *podcastConfig, v string) { c.TTS.Voice = v },
-	},
-	{
-		label: "TTS rate (words per minute)",
-		get:   func(c *podcastConfig) string { return strconv.Itoa(c.TTS.Rate) },
-		set: func(c *podcastConfig, v string) {
-			n, _ := strconv.Atoi(v) // validate guarantees v is a valid integer
-			c.TTS.Rate = n
-		},
+		label: "Pocket TTS server URL",
+		get:   func(c *podcastConfig) string { return c.TTS.URL },
+		set:   func(c *podcastConfig, v string) { c.TTS.URL = v },
 		validate: func(v string) error {
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				return fmt.Errorf("%q is not a valid integer", v)
-			}
-			if n <= 0 {
-				return fmt.Errorf("rate must be a positive integer, got %d", n)
+			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
+				return fmt.Errorf("URL must start with http:// or https://")
 			}
 			return nil
 		},
@@ -297,7 +282,7 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 			BaseURL:     "https://yourname.github.io/your-podcast",
 			ImageURL:    "https://yourname.github.io/your-podcast/artwork.png",
 		},
-		TTS:     ttsFields{Provider: "say", Voice: "Ava", Rate: 175},
+		TTS:     ttsFields{Provider: "pocket-tts", URL: "http://localhost:8080"},
 		Output:  outputFields{Dir: outputDir},
 		Publish: publishFields{Branch: "main"},
 		Joplin: joplinFields{

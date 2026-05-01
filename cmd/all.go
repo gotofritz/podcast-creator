@@ -34,9 +34,8 @@ var allCmd = &cobra.Command{
 			viper.GetString("joplin.tag_queued"),
 			viper.GetString("joplin.tag_published"),
 		)
-		provider := &tts.SayProvider{
-			Voice: viper.GetString("tts.voice"),
-			Rate:  viper.GetInt("tts.rate"),
+		provider := &tts.PocketProvider{
+			BaseURL: viper.GetString("tts.url"),
 		}
 		feedCfg := feed.Config{
 			Title:       viper.GetString("podcast.title"),
