@@ -47,13 +47,14 @@ joplin:
 
 // scaffoldGlobalOutputDir returns the absolute output path to embed in a global
 // config scaffold. Computing it from os.UserHomeDir() at scaffold time ensures
-// the generated file contains a real path that filesystem operations can use
-// directly — a bare ~ is never expanded by Go or the OS.
-func scaffoldGlobalOutputDir() string {
-	if home, err := os.UserHomeDir(); err == nil {
-		return filepath.Join(home, "podcast-audio")
+// the generated file contains a real absolute path that filesystem operations
+// can use directly — a bare ~ is never expanded by Go or the OS.
+func scaffoldGlobalOutputDir() (string, error) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "", fmt.Errorf("get home dir for output.dir: %w", err)
 	}
-	return "~/podcast-audio" // fallback if home dir is unavailable
+	return filepath.Join(home, "podcast-audio"), nil
 }
 
 var configCmd = &cobra.Command{
@@ -115,7 +116,11 @@ func runConfigInitTo(stdin *os.File, dest string, global, interactive, force boo
 	} else {
 		content = configTemplate
 		if global {
-			content = strings.Replace(content, "\n  dir: .", "\n  dir: "+scaffoldGlobalOutputDir(), 1)
+			outputDir, err := scaffoldGlobalOutputDir()
+			if err != nil {
+				return err
+			}
+			content = strings.Replace(content, "\n  dir: .", "\n  dir: "+outputDir, 1)
 		}
 	}
 
@@ -251,10 +256,14 @@ var configPrompts = []configPrompt{
 	},
 }
 
-func defaultPodcastConfig(global bool) podcastConfig {
+func defaultPodcastConfig(global bool) (podcastConfig, error) {
 	outputDir := "."
 	if global {
-		outputDir = scaffoldGlobalOutputDir()
+		var err error
+		outputDir, err = scaffoldGlobalOutputDir()
+		if err != nil {
+			return podcastConfig{}, err
+		}
 	}
 	return podcastConfig{
 		Podcast: podcastFields{
@@ -275,14 +284,17 @@ func defaultPodcastConfig(global bool) podcastConfig {
 			TagQueued:    "podcast:queued",
 			TagPublished: "podcast:published",
 		},
-	}
+	}, nil
 }
 
 // buildConfigInteractive prompts for each field and marshals the result to YAML.
 // Using a typed struct means each answer writes to a dedicated field — no answer
 // can collide with a later field's default value.
 func buildConfigInteractive(stdin *os.File, global bool) (string, error) {
-	cfg := defaultPodcastConfig(global)
+	cfg, err := defaultPodcastConfig(global)
+	if err != nil {
+		return "", err
+	}
 	scanner := bufio.NewScanner(stdin)
 	for _, p := range configPrompts {
 		fmt.Printf("%s [%s]: ", p.label, p.get(&cfg))
