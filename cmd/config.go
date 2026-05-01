@@ -74,7 +74,10 @@ command from inside your podcast audio repository.
 Use --global to write to ~/.podcast/config.yaml instead (useful as a fallback
 for settings shared across multiple podcasts).
 
-Use --interactive to be prompted for each value.`,
+Use --interactive to be prompted for the most-used settings (podcast
+metadata, TTS voice/rate, output directory, publish branch). Advanced
+fields such as tts.provider and joplin.* are written with their defaults
+and can be edited in the generated file afterwards.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		global, _ := cmd.Flags().GetBool("global")
 		interactive, _ := cmd.Flags().GetBool("interactive")
@@ -89,7 +92,7 @@ Use --interactive to be prompted for each value.`,
 
 func init() {
 	configInitCmd.Flags().Bool("global", false, "Write to ~/.podcast/config.yaml instead of ./config.yaml")
-	configInitCmd.Flags().BoolP("interactive", "i", false, "Prompt for each config value")
+	configInitCmd.Flags().BoolP("interactive", "i", false, "Prompt for common config values; advanced fields use defaults")
 	configInitCmd.Flags().Bool("force", false, "Overwrite an existing config file")
 	configCmd.AddCommand(configInitCmd)
 	rootCmd.AddCommand(configCmd)
@@ -194,7 +197,8 @@ type configPrompt struct {
 	validate func(string) error // nil means any non-empty string is accepted
 }
 
-// configPrompts lists every field shown during `podcast config init --interactive`.
+// configPrompts lists the common fields prompted during `podcast config init --interactive`.
+// Advanced settings (tts.provider, joplin.*) are not prompted and keep their defaults.
 var configPrompts = []configPrompt{
 	{
 		label: "Podcast title",
