@@ -205,6 +205,44 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	}
 }
 
+// TestRunConfigInit_InteractiveInvalidRateReprompts verifies that entering a
+// non-numeric TTS rate triggers a re-prompt rather than silently keeping the
+// default, and that the second (valid) answer is recorded correctly.
+func TestRunConfigInit_InteractiveInvalidRateReprompts(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Rate prompt is at index 8 (0-based). Supply blanks for prompts 0-7,
+	// then an invalid value followed by a valid one, then blanks for 9-10.
+	inputs := strings.Repeat("\n", 8) + "fast\n200\n" + strings.Repeat("\n", 2)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.TTS.Rate != 200 {
+		t.Errorf("tts.rate = %d after invalid+valid input, want 200", cfg.TTS.Rate)
+	}
+}
+
 // TestRunConfigInit_InteractiveSpecialCharacters verifies that YAML-special
 // characters in user input (colon, hash, double-quotes) are marshaled safely
 // and round-trip through yaml.Unmarshal without data loss or parse errors.

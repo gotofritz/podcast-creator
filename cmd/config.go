@@ -188,71 +188,77 @@ type joplinFields struct {
 
 // configPrompt describes one user-facing field in interactive mode.
 type configPrompt struct {
-	label string
-	get   func(*podcastConfig) string
-	set   func(*podcastConfig, string)
+	label    string
+	get      func(*podcastConfig) string
+	set      func(*podcastConfig, string)
+	validate func(string) error // nil means any non-empty string is accepted
 }
 
 // configPrompts lists every field shown during `podcast config init --interactive`.
 var configPrompts = []configPrompt{
 	{
-		"Podcast title",
-		func(c *podcastConfig) string { return c.Podcast.Title },
-		func(c *podcastConfig, v string) { c.Podcast.Title = v },
+		label: "Podcast title",
+		get:   func(c *podcastConfig) string { return c.Podcast.Title },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Title = v },
 	},
 	{
-		"Podcast description",
-		func(c *podcastConfig) string { return c.Podcast.Description },
-		func(c *podcastConfig, v string) { c.Podcast.Description = v },
+		label: "Podcast description",
+		get:   func(c *podcastConfig) string { return c.Podcast.Description },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Description = v },
 	},
 	{
-		"Author name",
-		func(c *podcastConfig) string { return c.Podcast.Author },
-		func(c *podcastConfig, v string) { c.Podcast.Author = v },
+		label: "Author name",
+		get:   func(c *podcastConfig) string { return c.Podcast.Author },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Author = v },
 	},
 	{
-		"Author email",
-		func(c *podcastConfig) string { return c.Podcast.Email },
-		func(c *podcastConfig, v string) { c.Podcast.Email = v },
+		label: "Author email",
+		get:   func(c *podcastConfig) string { return c.Podcast.Email },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Email = v },
 	},
 	{
-		"Language code (e.g. en, de, fr)",
-		func(c *podcastConfig) string { return c.Podcast.Language },
-		func(c *podcastConfig, v string) { c.Podcast.Language = v },
+		label: "Language code (e.g. en, de, fr)",
+		get:   func(c *podcastConfig) string { return c.Podcast.Language },
+		set:   func(c *podcastConfig, v string) { c.Podcast.Language = v },
 	},
 	{
-		"Base URL",
-		func(c *podcastConfig) string { return c.Podcast.BaseURL },
-		func(c *podcastConfig, v string) { c.Podcast.BaseURL = v },
+		label: "Base URL",
+		get:   func(c *podcastConfig) string { return c.Podcast.BaseURL },
+		set:   func(c *podcastConfig, v string) { c.Podcast.BaseURL = v },
 	},
 	{
-		"Image URL",
-		func(c *podcastConfig) string { return c.Podcast.ImageURL },
-		func(c *podcastConfig, v string) { c.Podcast.ImageURL = v },
+		label: "Image URL",
+		get:   func(c *podcastConfig) string { return c.Podcast.ImageURL },
+		set:   func(c *podcastConfig, v string) { c.Podcast.ImageURL = v },
 	},
 	{
-		"TTS voice (run `say -v ?` for a list)",
-		func(c *podcastConfig) string { return c.TTS.Voice },
-		func(c *podcastConfig, v string) { c.TTS.Voice = v },
+		label: "TTS voice (run `say -v ?` for a list)",
+		get:   func(c *podcastConfig) string { return c.TTS.Voice },
+		set:   func(c *podcastConfig, v string) { c.TTS.Voice = v },
 	},
 	{
-		"TTS rate (words per minute)",
-		func(c *podcastConfig) string { return strconv.Itoa(c.TTS.Rate) },
-		func(c *podcastConfig, v string) {
-			if n, err := strconv.Atoi(v); err == nil {
-				c.TTS.Rate = n
+		label: "TTS rate (words per minute)",
+		get:   func(c *podcastConfig) string { return strconv.Itoa(c.TTS.Rate) },
+		set: func(c *podcastConfig, v string) {
+			n, _ := strconv.Atoi(v) // validate guarantees v is a valid integer
+			c.TTS.Rate = n
+		},
+		validate: func(v string) error {
+			if _, err := strconv.Atoi(v); err != nil {
+				return fmt.Errorf("%q is not a valid integer", v)
 			}
+			return nil
 		},
 	},
 	{
-		"Output directory (path to your GitHub Pages repo)",
-		func(c *podcastConfig) string { return c.Output.Dir },
-		func(c *podcastConfig, v string) { c.Output.Dir = v },
+		label: "Output directory (path to your GitHub Pages repo)",
+		get:   func(c *podcastConfig) string { return c.Output.Dir },
+		set:   func(c *podcastConfig, v string) { c.Output.Dir = v },
 	},
 	{
-		"Publish branch",
-		func(c *podcastConfig) string { return c.Publish.Branch },
-		func(c *podcastConfig, v string) { c.Publish.Branch = v },
+		label: "Publish branch",
+		get:   func(c *podcastConfig) string { return c.Publish.Branch },
+		set:   func(c *podcastConfig, v string) { c.Publish.Branch = v },
 	},
 }
 
@@ -296,13 +302,25 @@ func buildConfigInteractive(stdin *os.File, global bool) (string, error) {
 		return "", err
 	}
 	scanner := bufio.NewScanner(stdin)
+outer:
 	for _, p := range configPrompts {
-		fmt.Printf("%s [%s]: ", p.label, p.get(&cfg))
-		if !scanner.Scan() {
-			break
-		}
-		if v := strings.TrimSpace(scanner.Text()); v != "" {
+		for {
+			fmt.Printf("%s [%s]: ", p.label, p.get(&cfg))
+			if !scanner.Scan() {
+				break outer
+			}
+			v := strings.TrimSpace(scanner.Text())
+			if v == "" {
+				break // keep default
+			}
+			if p.validate != nil {
+				if err := p.validate(v); err != nil {
+					fmt.Fprintf(os.Stderr, "  %v — enter a new value or press Enter to keep the default\n", err)
+					continue
+				}
+			}
 			p.set(&cfg, v)
+			break
 		}
 	}
 	if err := scanner.Err(); err != nil {
