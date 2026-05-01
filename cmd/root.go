@@ -71,12 +71,32 @@ func initConfig() {
 // directory of the config file that was loaded.  This ensures "output.dir: ."
 // always means the repo root where config.yaml lives, regardless of the
 // caller's working directory.
+//
+// Exception: when output.dir is supplied via an environment variable the
+// caller controls where it points, so a relative value is left as-is (it will
+// resolve against the caller's CWD at runtime, as the user intended).
 func normalizeOutputDir() {
 	dir := viper.GetString("output.dir")
 	if dir == "" {
 		return
 	}
-	viper.Set("output.dir", expandAndResolveDir(dir, viper.ConfigFileUsed()))
+	// Only rebase against the config file's directory when the value actually
+	// came from the config file.  An env-var override is relative to the
+	// caller's CWD, not to where config.yaml lives.
+	configFile := viper.ConfigFileUsed()
+	if isEnvOverride("output.dir") {
+		configFile = ""
+	}
+	viper.Set("output.dir", expandAndResolveDir(dir, configFile))
+}
+
+// isEnvOverride reports whether key is currently set via an environment
+// variable.  It mirrors the AutomaticEnv wiring in initConfig: dots become
+// underscores and the result is upper-cased (e.g. "output.dir" → "OUTPUT_DIR").
+func isEnvOverride(key string) bool {
+	envKey := strings.ToUpper(strings.ReplaceAll(key, ".", "_"))
+	_, ok := os.LookupEnv(envKey)
+	return ok
 }
 
 // expandAndResolveDir expands a leading ~ to the user home directory and

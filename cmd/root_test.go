@@ -3,6 +3,7 @@ package cmd
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -143,6 +144,37 @@ func TestNormalizeOutputDir_ResolvesAgainstConfigDirNotCwd(t *testing.T) {
 	}
 	if got != configDir {
 		t.Errorf("got %q, want %q", got, configDir)
+	}
+}
+
+// TestNormalizeOutputDir_EnvVarNotRebasedAgainstConfigDir is the regression
+// test for OUTPUT_DIR overrides: a relative env-var value must stay relative to
+// the caller's CWD, not be rebased to the directory that holds config.yaml.
+func TestNormalizeOutputDir_EnvVarNotRebasedAgainstConfigDir(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	t.Setenv("OUTPUT_DIR", "../scratch")
+
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("output:\n  dir: .\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mirror what initConfig does so Viper picks up OUTPUT_DIR.
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	viper.AutomaticEnv()
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	normalizeOutputDir()
+
+	got := viper.GetString("output.dir")
+	// The env var supplies a relative path; it must NOT be rebased against
+	// configDir.  The caller's CWD resolves it at runtime.
+	if got != "../scratch" {
+		t.Errorf("got %q, want %q (env-var relative path must not be rebased to config dir)", got, "../scratch")
 	}
 }
 
