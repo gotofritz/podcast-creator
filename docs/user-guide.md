@@ -13,6 +13,11 @@ For developer and contributor instructions see [developer-guide.md](developer-gu
   brew install ffmpeg
   ```
   (If you don't have Homebrew: [brew.sh](https://brew.sh))
+- `pocket-tts` for text-to-speech — install it separately (see its documentation),
+  then start the server before running `podcast generate`:
+  ```bash
+  pocket-tts serve --port 8080
+  ```
 - A free GitHub account
 
 ## Install
@@ -146,8 +151,8 @@ podcast:
   image_url: "https://yourname.github.io/podcast-audio/artwork.png"
 
 tts:
-  voice: Ava     # run `say -v ?` in Terminal to see all available voices
-  rate: 175      # words per minute — lower is slower
+  provider: pocket-tts        # run: pocket-tts serve --port 8080
+  url: http://localhost:8080  # pocket-tts server address
 
 output:
   dir: .         # "." means the repo root — the directory containing config.yaml
@@ -206,8 +211,13 @@ applied to the notes you chose.
 ### podcast generate — converting to audio
 
 `podcast generate` finds all Joplin notes tagged `podcast:queued`, converts each one
-to MP3 using the macOS `say` command and `ffmpeg`, writes a `.meta.yaml` sidecar, and
+to MP3 by calling the pocket-tts server and `ffmpeg`, writes a `.meta.yaml` sidecar, and
 re-tags the note `podcast:published` so it won't be picked up again.
+
+> **pocket-tts must be running** before you call `podcast generate`:
+> ```bash
+> pocket-tts serve --port 8080
+> ```
 
 ## Daily use
 

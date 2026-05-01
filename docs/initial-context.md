@@ -2,12 +2,12 @@
 
 ## Purpose
 
-CLI tool (Go) that converts Joplin notes into a self-hosted podcast: pulls articles from the Joplin API, converts text to speech via macOS `say` + `ffmpeg`, builds an RSS feed, and publishes to GitHub Pages.
+CLI tool (Go) that converts Joplin notes into a self-hosted podcast: pulls articles from the Joplin API, converts text to speech via pocket-tts + `ffmpeg`, builds an RSS feed, and publishes to GitHub Pages.
 
 ## Tech Stack
 
 - Go 1.22, Cobra (CLI), Viper (config)
-- macOS-only runtime (uses `say` for TTS)
+- macOS build target; requires pocket-tts (separate install) and ffmpeg
 - golangci-lint for linting
 
 ## Directory Layout
@@ -20,7 +20,7 @@ internal/
   git/          GitHub Pages publishing
   joplin/       Joplin REST API client
   markdown/     article parsing & text cleanup
-  tts/          text-to-speech provider interface + say impl
+  tts/          text-to-speech provider interface + pocket-tts HTTP client
 docs/           user and developer guides
 scripts/        helper shell scripts
 main.go         entry point

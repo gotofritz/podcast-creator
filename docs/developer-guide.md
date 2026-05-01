@@ -5,8 +5,12 @@ For end-user install instructions see [user-guide.md](user-guide.md).
 ## Prerequisites
 
 - Go 1.22+
-- macOS (the TTS engine uses the built-in `say` command)
+- macOS (Apple Silicon or Intel)
 - `ffmpeg` — `brew install ffmpeg`
+- `pocket-tts` — install separately and start before running `podcast generate`:
+  ```bash
+  pocket-tts serve --port 8080
+  ```
 - `golangci-lint` — `brew install golangci-lint`
 - `goreleaser` — `brew install goreleaser` (only needed to cut releases)
 - Joplin desktop app with Web Clipper service enabled (Settings → Web Clipper)
@@ -46,9 +50,8 @@ podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: say       # only supported provider; future: elevenlabs, azure
-  voice: Ava          # run `say -v ?` to list available voices
-  rate: 175           # words per minute
+  provider: pocket-tts          # run: pocket-tts serve --port 8080
+  url: http://localhost:8080    # pocket-tts server address
 
 output:
   dir: ./output       # path to the GitHub Pages git repo (any location on disk)
@@ -129,7 +132,7 @@ podcast-creator/
 ├── internal/
 │   ├── joplin/               # Joplin Data API client (search, body, tag)
 │   ├── markdown/             # text extraction and cleaning pipeline
-│   ├── tts/                  # Provider interface + macOS say implementation
+│   ├── tts/                  # Provider interface + pocket-tts HTTP client
 │   ├── feed/                 # RSS 2.0 feed builder and meta.yaml scanner
 │   ├── episode/              # meta.yaml read/write, slug generation
 │   └── git/                  # shell-out to git for publish
