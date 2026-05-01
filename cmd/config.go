@@ -27,8 +27,8 @@ const configTemplate = `podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: pocket-tts   # run: pocket-tts serve --port 8080
-  url: http://localhost:8080
+  provider: pocket-tts   # run: uvx pocket-tts serve
+  url: http://localhost:8000
 
 output:
   dir: .
@@ -282,7 +282,7 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 			BaseURL:     "https://yourname.github.io/your-podcast",
 			ImageURL:    "https://yourname.github.io/your-podcast/artwork.png",
 		},
-		TTS:     ttsFields{Provider: "pocket-tts", URL: "http://localhost:8080"},
+		TTS:     ttsFields{Provider: "pocket-tts", URL: "http://localhost:8000"},
 		Output:  outputFields{Dir: outputDir},
 		Publish: publishFields{Branch: "main"},
 		Joplin: joplinFields{

@@ -367,8 +367,8 @@ func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	// title="http://localhost:8080" (same as TTS URL default), all other fields blank.
-	inputs := "http://localhost:8080\n" + strings.Repeat("\n", len(configPrompts)-1)
+	// title="http://localhost:8000" (same as TTS URL default), all other fields blank.
+	inputs := "http://localhost:8000\n" + strings.Repeat("\n", len(configPrompts)-1)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -389,11 +389,11 @@ func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("generated YAML invalid: %v", err)
 	}
-	if cfg.TTS.URL != "http://localhost:8080" {
+	if cfg.TTS.URL != "http://localhost:8000" {
 		t.Errorf("tts.url = %q; default must be preserved when title matches it", cfg.TTS.URL)
 	}
-	if cfg.Podcast.Title != "http://localhost:8080" {
-		t.Errorf("podcast.title = %q, want %q", cfg.Podcast.Title, "http://localhost:8080")
+	if cfg.Podcast.Title != "http://localhost:8000" {
+		t.Errorf("podcast.title = %q, want %q", cfg.Podcast.Title, "http://localhost:8000")
 	}
 }
 

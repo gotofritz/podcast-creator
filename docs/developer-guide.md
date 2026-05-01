@@ -7,10 +7,18 @@ For end-user install instructions see [user-guide.md](user-guide.md).
 - Go 1.22+
 - macOS (Apple Silicon or Intel)
 - `ffmpeg` — `brew install ffmpeg`
-- `pocket-tts` — install separately and start before running `podcast generate`:
+- `pocket-tts` ([kyutai-labs/pocket-tts](https://github.com/kyutai-labs/pocket-tts)) — the
+  recommended way is via `uv` (no permanent install required):
   ```bash
-  pocket-tts serve --port 8080
+  uvx pocket-tts serve        # starts the TTS server at http://localhost:8000
   ```
+  Or install it permanently first:
+  ```bash
+  uv tool install pocket-tts
+  pocket-tts serve
+  ```
+  The server must be running whenever you call `podcast generate`.
+  Python 3.10+ and PyTorch 2.5+ are required.
 - `golangci-lint` — `brew install golangci-lint`
 - `goreleaser` — `brew install goreleaser` (only needed to cut releases)
 - Joplin desktop app with Web Clipper service enabled (Settings → Web Clipper)
@@ -50,8 +58,8 @@ podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: pocket-tts          # run: pocket-tts serve --port 8080
-  url: http://localhost:8080    # pocket-tts server address
+  provider: pocket-tts        # run: uvx pocket-tts serve
+  url: http://localhost:8000  # pocket-tts default address
 
 output:
   dir: ./output       # path to the GitHub Pages git repo (any location on disk)

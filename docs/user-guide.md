@@ -13,11 +13,20 @@ For developer and contributor instructions see [developer-guide.md](developer-gu
   brew install ffmpeg
   ```
   (If you don't have Homebrew: [brew.sh](https://brew.sh))
-- `pocket-tts` for text-to-speech — install it separately (see its documentation),
-  then start the server before running `podcast generate`:
+- `pocket-tts` for text-to-speech
+  ([kyutai-labs/pocket-tts](https://github.com/kyutai-labs/pocket-tts)).
+  The recommended way is via `uv` — no permanent install required:
   ```bash
-  pocket-tts serve --port 8080
+  uvx pocket-tts serve        # starts TTS server at http://localhost:8000
   ```
+  If you prefer a permanent install:
+  ```bash
+  uv tool install pocket-tts
+  pocket-tts serve
+  ```
+  To install `uv` itself: [docs.astral.sh/uv](https://docs.astral.sh/uv/).
+  Requires Python 3.10+ and PyTorch 2.5+. The server must be running
+  whenever you use `podcast generate`.
 - A free GitHub account
 
 ## Install
@@ -151,8 +160,8 @@ podcast:
   image_url: "https://yourname.github.io/podcast-audio/artwork.png"
 
 tts:
-  provider: pocket-tts        # run: pocket-tts serve --port 8080
-  url: http://localhost:8080  # pocket-tts server address
+  provider: pocket-tts        # run: uvx pocket-tts serve
+  url: http://localhost:8000  # pocket-tts default address
 
 output:
   dir: .         # "." means the repo root — the directory containing config.yaml
@@ -216,7 +225,7 @@ re-tags the note `podcast:published` so it won't be picked up again.
 
 > **pocket-tts must be running** before you call `podcast generate`:
 > ```bash
-> pocket-tts serve --port 8080
+> uvx pocket-tts serve        # keeps running in a separate terminal tab
 > ```
 
 ## Daily use
