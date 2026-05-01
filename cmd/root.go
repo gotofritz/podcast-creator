@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -55,7 +56,12 @@ func initConfig() {
 	// base config — missing is fine (defaults or env vars may suffice)
 	_ = viper.ReadInConfig()
 
-	// local overrides — merge if present, ignore if absent
-	viper.SetConfigName("config.local")
-	_ = viper.MergeInConfig()
+	// Merge config.local.yaml only from the same directory as the base config.
+	// Using MergeInConfig() with the existing search paths would pick up an
+	// unrelated config.local.yaml from the cwd when the base config came from
+	// ~/.podcast/, silently overriding it.
+	if used := viper.ConfigFileUsed(); used != "" {
+		viper.SetConfigFile(filepath.Join(filepath.Dir(used), "config.local.yaml"))
+		_ = viper.MergeInConfig()
+	}
 }
