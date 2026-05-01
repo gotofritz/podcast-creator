@@ -2,18 +2,22 @@ package cmd
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"gopkg.in/yaml.v3"
 )
 
-// configTemplate is the scaffold written by `podcast config init`.
-// output.dir defaults to "." so that when config.yaml lives in the root of the
-// GitHub Pages repo, generate/feed/publish all operate on that repo directly.
-// Global configs substitute a named path (see runConfigInitTo).
+// configTemplate is the scaffold written by `podcast config init` in
+// non-interactive mode. It is kept as a raw string so inline YAML comments are
+// preserved. output.dir defaults to "." so that when config.yaml lives in the
+// root of the GitHub Pages repo generate/feed/publish all operate on that repo
+// directly. Global configs substitute a named path (see runConfigInitTo).
 const configTemplate = `podcast:
   title: "My Reading List"
   description: "Articles I found interesting"
@@ -94,17 +98,17 @@ func runConfigInitTo(stdin *os.File, dest string, global, interactive, force boo
 		return fmt.Errorf("create config directory: %w", err)
 	}
 
-	tpl := configTemplate
-	if global {
-		tpl = strings.Replace(tpl, "\n  dir: .", "\n  dir: "+globalOutputDir, 1)
-	}
-
-	content := tpl
+	var content string
 	if interactive {
 		var err error
-		content, err = buildConfigInteractive(stdin, tpl, global)
+		content, err = buildConfigInteractive(stdin, global)
 		if err != nil {
 			return err
+		}
+	} else {
+		content = configTemplate
+		if global {
+			content = strings.Replace(content, "\n  dir: .", "\n  dir: "+globalOutputDir, 1)
 		}
 	}
 
@@ -128,60 +132,175 @@ func configInitDest(global bool) (string, error) {
 	return "config.yaml", nil
 }
 
-// configField describes one interactive prompt.
-//
-// match is the substring located in the template.
-// prefix is prepended to user input when writing back; the displayed default is
-// match with prefix stripped.  For most fields prefix is empty, meaning the
-// match IS the full value (e.g. `"My Reading List"`).  For output.dir the
-// match includes the YAML key ("  dir: .") so the short value "." is never
-// ambiguously matched against other dots in the document.
-type configField struct {
-	match  string
-	prefix string
-	prompt string
+// podcastConfig is the typed representation of config.yaml used when building
+// the file interactively. Each prompt writes to an isolated struct field, so
+// no answer can accidentally overwrite another field's value.
+type podcastConfig struct {
+	Podcast podcastFields `yaml:"podcast"`
+	TTS     ttsFields     `yaml:"tts"`
+	Output  outputFields  `yaml:"output"`
+	Publish publishFields `yaml:"publish"`
+	Joplin  joplinFields  `yaml:"joplin"`
 }
 
-// configFieldsFor returns the interactive-prompt descriptors for a local or
-// global scaffold. The output.dir match/default differs between the two.
-func configFieldsFor(global bool) []configField {
-	outputDirMatch := "  dir: ."
-	outputDirPrefix := "  dir: "
+type podcastFields struct {
+	Title       string `yaml:"title"`
+	Description string `yaml:"description"`
+	Author      string `yaml:"author"`
+	Email       string `yaml:"email"`
+	Language    string `yaml:"language"`
+	BaseURL     string `yaml:"base_url"`
+	ImageURL    string `yaml:"image_url"`
+}
+
+type ttsFields struct {
+	Provider string `yaml:"provider"`
+	Voice    string `yaml:"voice"`
+	Rate     int    `yaml:"rate"`
+}
+
+type outputFields struct {
+	Dir string `yaml:"dir"`
+}
+
+type publishFields struct {
+	Branch string `yaml:"branch"`
+}
+
+type joplinFields struct {
+	APIURL       string `yaml:"api_url"`
+	APIToken     string `yaml:"api_token"`
+	TagQueued    string `yaml:"tag_queued"`
+	TagPublished string `yaml:"tag_published"`
+}
+
+// configPrompt describes one user-facing field in interactive mode.
+type configPrompt struct {
+	label string
+	get   func(*podcastConfig) string
+	set   func(*podcastConfig, string)
+}
+
+// configPrompts lists every field shown during `podcast config init --interactive`.
+var configPrompts = []configPrompt{
+	{
+		"Podcast title",
+		func(c *podcastConfig) string { return c.Podcast.Title },
+		func(c *podcastConfig, v string) { c.Podcast.Title = v },
+	},
+	{
+		"Podcast description",
+		func(c *podcastConfig) string { return c.Podcast.Description },
+		func(c *podcastConfig, v string) { c.Podcast.Description = v },
+	},
+	{
+		"Author name",
+		func(c *podcastConfig) string { return c.Podcast.Author },
+		func(c *podcastConfig, v string) { c.Podcast.Author = v },
+	},
+	{
+		"Author email",
+		func(c *podcastConfig) string { return c.Podcast.Email },
+		func(c *podcastConfig, v string) { c.Podcast.Email = v },
+	},
+	{
+		"Language code (e.g. en, de, fr)",
+		func(c *podcastConfig) string { return c.Podcast.Language },
+		func(c *podcastConfig, v string) { c.Podcast.Language = v },
+	},
+	{
+		"Base URL",
+		func(c *podcastConfig) string { return c.Podcast.BaseURL },
+		func(c *podcastConfig, v string) { c.Podcast.BaseURL = v },
+	},
+	{
+		"Image URL",
+		func(c *podcastConfig) string { return c.Podcast.ImageURL },
+		func(c *podcastConfig, v string) { c.Podcast.ImageURL = v },
+	},
+	{
+		"TTS voice (run `say -v ?` for a list)",
+		func(c *podcastConfig) string { return c.TTS.Voice },
+		func(c *podcastConfig, v string) { c.TTS.Voice = v },
+	},
+	{
+		"TTS rate (words per minute)",
+		func(c *podcastConfig) string { return strconv.Itoa(c.TTS.Rate) },
+		func(c *podcastConfig, v string) {
+			if n, err := strconv.Atoi(v); err == nil {
+				c.TTS.Rate = n
+			}
+		},
+	},
+	{
+		"Output directory (path to your GitHub Pages repo)",
+		func(c *podcastConfig) string { return c.Output.Dir },
+		func(c *podcastConfig, v string) { c.Output.Dir = v },
+	},
+	{
+		"Publish branch",
+		func(c *podcastConfig) string { return c.Publish.Branch },
+		func(c *podcastConfig, v string) { c.Publish.Branch = v },
+	},
+}
+
+func defaultPodcastConfig(global bool) podcastConfig {
+	outputDir := "."
 	if global {
-		outputDirMatch = "  dir: " + globalOutputDir
+		outputDir = globalOutputDir
 	}
-	return []configField{
-		{`"My Reading List"`, "", "Podcast title"},
-		{`"Articles I found interesting"`, "", "Podcast description"},
-		{`"Your Name"`, "", "Author name"},
-		{`"you@example.com"`, "", "Author email"},
-		{`"en"`, "", "Language code (e.g. en, de, fr)"},
-		{`"https://yourname.github.io/your-podcast"`, "", "Base URL"},
-		{`"https://yourname.github.io/your-podcast/artwork.png"`, "", "Image URL"},
-		{`Ava`, "", "TTS voice (run `say -v ?` for a list)"},
-		{`175`, "", "TTS rate (words per minute)"},
-		{outputDirMatch, outputDirPrefix, "Output directory (path to your GitHub Pages repo)"},
-		{`main`, "", "Publish branch"},
+	return podcastConfig{
+		Podcast: podcastFields{
+			Title:       "My Reading List",
+			Description: "Articles I found interesting",
+			Author:      "Your Name",
+			Email:       "you@example.com",
+			Language:    "en",
+			BaseURL:     "https://yourname.github.io/your-podcast",
+			ImageURL:    "https://yourname.github.io/your-podcast/artwork.png",
+		},
+		TTS: ttsFields{Provider: "say", Voice: "Ava", Rate: 175},
+		Output:  outputFields{Dir: outputDir},
+		Publish: publishFields{Branch: "main"},
+		Joplin: joplinFields{
+			APIURL:       "http://localhost:41184",
+			APIToken:     "",
+			TagQueued:    "podcast:queued",
+			TagPublished: "podcast:published",
+		},
 	}
 }
 
-func buildConfigInteractive(stdin *os.File, template string, global bool) (string, error) {
+// buildConfigInteractive prompts for each field and marshals the result to YAML.
+// Using a typed struct means each answer writes to a dedicated field — no answer
+// can collide with a later field's default value.
+func buildConfigInteractive(stdin *os.File, global bool) (string, error) {
+	cfg := defaultPodcastConfig(global)
 	scanner := bufio.NewScanner(stdin)
-	result := template
-	for _, f := range configFieldsFor(global) {
-		shown := strings.TrimPrefix(f.match, f.prefix)
-		fmt.Printf("%s [%s]: ", f.prompt, shown)
+	for _, p := range configPrompts {
+		fmt.Printf("%s [%s]: ", p.label, p.get(&cfg))
 		if !scanner.Scan() {
 			break
 		}
-		input := strings.TrimSpace(scanner.Text())
-		if input == "" {
-			continue
+		if v := strings.TrimSpace(scanner.Text()); v != "" {
+			p.set(&cfg, v)
 		}
-		result = strings.Replace(result, f.match, f.prefix+input, 1)
 	}
 	if err := scanner.Err(); err != nil {
 		return "", fmt.Errorf("read input: %w", err)
 	}
-	return result, nil
+	return marshalConfig(cfg)
+}
+
+func marshalConfig(cfg podcastConfig) (string, error) {
+	var buf bytes.Buffer
+	enc := yaml.NewEncoder(&buf)
+	enc.SetIndent(2)
+	if err := enc.Encode(cfg); err != nil {
+		return "", fmt.Errorf("marshal config: %w", err)
+	}
+	if err := enc.Close(); err != nil {
+		return "", fmt.Errorf("marshal config: %w", err)
+	}
+	return buf.String(), nil
 }

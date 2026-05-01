@@ -168,8 +168,7 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	dest := filepath.Join(dir, "config.yaml")
 
 	// Send only newlines — every field should keep its default.
-	inputs := strings.Repeat("\n", len(configFieldsFor(false)))
-
+	inputs := strings.Repeat("\n", len(configPrompts))
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -189,7 +188,42 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(data), `"My Reading List"`) {
+	// yaml.Marshal omits quotes for plain strings, so check without them.
+	if !strings.Contains(string(data), "My Reading List") {
 		t.Error("default title should be preserved when input is blank")
+	}
+}
+
+func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
+	// Entering "Ava" as the podcast title (same string as the TTS voice default)
+	// must not corrupt the TTS voice field. With struct-based collection each
+	// prompt writes to an isolated field, so there is no collision risk.
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// title="Ava", all other fields blank (keep defaults).
+	inputs := "Ava\n" + strings.Repeat("\n", len(configPrompts)-1)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	content := string(data)
+	if !strings.Contains(content, "voice: Ava") {
+		t.Error("tts.voice should remain Ava even when title is also set to Ava")
+	}
+	if !strings.Contains(content, "title: Ava") {
+		t.Error("podcast.title should be Ava")
 	}
 }
