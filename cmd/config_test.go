@@ -153,10 +153,10 @@ func TestRunConfigInit_InteractiveTruncatedInputReturnsError(t *testing.T) {
 	if _, err := w.WriteString("My Show\nA podcast\nJane Doe\n"); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 
 	err = runConfigInitTo(r, dest, false, true, false)
-	r.Close()
+	_ = r.Close()
 
 	if err == nil {
 		t.Fatal("expected error on truncated input, got nil")
@@ -178,10 +178,10 @@ func TestRunConfigInit_Interactive(t *testing.T) {
 	if _, err := w.WriteString(inputs); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 
 	err = runConfigInitTo(r, dest, false, true, false)
-	r.Close()
+	_ = r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -215,10 +215,10 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	if _, err := w.WriteString(inputs); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 
 	err = runConfigInitTo(r, dest, false, true, false)
-	r.Close()
+	_ = r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -250,10 +250,10 @@ func TestRunConfigInit_InteractiveInvalidRateReprompts(t *testing.T) {
 	if _, err := w.WriteString(inputs); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 
 	err = runConfigInitTo(r, dest, false, true, false)
-	r.Close()
+	_ = r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -288,10 +288,10 @@ func TestRunConfigInit_InteractiveNonPositiveRateReprompts(t *testing.T) {
 	if _, err := w.WriteString(inputs); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 
 	err = runConfigInitTo(r, dest, false, true, false)
-	r.Close()
+	_ = r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -316,7 +316,7 @@ func TestRunConfigInit_InteractiveSpecialCharacters(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	title := "My Podcast: AI Edition"      // colon is a YAML key separator
+	title := "My Podcast: AI Edition"       // colon is a YAML key separator
 	description := "Top picks # best reads" // hash starts a YAML comment
 	author := `"Ghost" Writer`              // double-quotes need quoting
 
@@ -330,10 +330,10 @@ func TestRunConfigInit_InteractiveSpecialCharacters(t *testing.T) {
 	if _, err := w.WriteString(inputs); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 
 	err = runConfigInitTo(r, dest, false, true, false)
-	r.Close()
+	_ = r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -377,10 +377,10 @@ func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
 	if _, err := w.WriteString(inputs); err != nil {
 		t.Fatal(err)
 	}
-	w.Close()
+	_ = w.Close()
 
 	err = runConfigInitTo(r, dest, false, true, false)
-	r.Close()
+	_ = r.Close()
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -392,5 +392,60 @@ func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
 	}
 	if !strings.Contains(content, "title: Ava") {
 		t.Error("podcast.title should be Ava")
+	}
+}
+
+func TestConfigInitDest_LocalReturnsRelativePath(t *testing.T) {
+	got, err := configInitDest(false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != "config.yaml" {
+		t.Errorf("got %q, want %q", got, "config.yaml")
+	}
+}
+
+func TestConfigInitDest_GlobalReturnsAbsolutePath(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir")
+	}
+	want := filepath.Join(home, ".podcast", "config.yaml")
+
+	got, err := configInitDest(true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestDefaultPodcastConfig_GlobalUsesAbsoluteOutputDir(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir")
+	}
+	want := filepath.Join(home, "podcast-audio")
+
+	cfg, err := defaultPodcastConfig(true)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Output.Dir != want {
+		t.Errorf("output.dir = %q, want %q", cfg.Output.Dir, want)
+	}
+	if !filepath.IsAbs(cfg.Output.Dir) {
+		t.Errorf("output.dir %q should be absolute for global config", cfg.Output.Dir)
+	}
+}
+
+func TestDefaultPodcastConfig_LocalUsesDot(t *testing.T) {
+	cfg, err := defaultPodcastConfig(false)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Output.Dir != "." {
+		t.Errorf("output.dir = %q, want %q", cfg.Output.Dir, ".")
 	}
 }

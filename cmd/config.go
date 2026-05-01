@@ -297,7 +297,7 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 			BaseURL:     "https://yourname.github.io/your-podcast",
 			ImageURL:    "https://yourname.github.io/your-podcast/artwork.png",
 		},
-		TTS: ttsFields{Provider: "say", Voice: "Ava", Rate: 175},
+		TTS:     ttsFields{Provider: "say", Voice: "Ava", Rate: 175},
 		Output:  outputFields{Dir: outputDir},
 		Publish: publishFields{Branch: "main"},
 		Joplin: joplinFields{
