@@ -1,0 +1,100 @@
+package cmd
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/spf13/viper"
+)
+
+func TestExpandAndResolveDir_TildeSlash(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir")
+	}
+	got := expandAndResolveDir("~/podcast-audio", "")
+	want := filepath.Join(home, "podcast-audio")
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExpandAndResolveDir_TildeAlone(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir")
+	}
+	got := expandAndResolveDir("~", "")
+	if got != home {
+		t.Errorf("got %q, want %q", got, home)
+	}
+}
+
+func TestExpandAndResolveDir_RelativeResolvedAgainstConfigDir(t *testing.T) {
+	configFile := "/some/repo/config.yaml"
+	got := expandAndResolveDir(".", configFile)
+	if got != "/some/repo" {
+		t.Errorf("got %q, want %q", got, "/some/repo")
+	}
+}
+
+func TestExpandAndResolveDir_RelativeSubdirResolvedAgainstConfigDir(t *testing.T) {
+	configFile := "/some/repo/config.yaml"
+	got := expandAndResolveDir("./output", configFile)
+	want := "/some/repo/output"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestExpandAndResolveDir_AbsolutePathUnchanged(t *testing.T) {
+	abs := "/absolute/path/to/repo"
+	got := expandAndResolveDir(abs, "/does/not/matter/config.yaml")
+	if got != abs {
+		t.Errorf("got %q, want %q", got, abs)
+	}
+}
+
+func TestExpandAndResolveDir_RelativeWithNoConfigFileUnchanged(t *testing.T) {
+	got := expandAndResolveDir("./output", "")
+	if got != "./output" {
+		t.Errorf("got %q, want %q", got, "./output")
+	}
+}
+
+func TestExpandAndResolveDir_TildeExpandedEvenWithoutConfigFile(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir")
+	}
+	got := expandAndResolveDir("~/repos/pod", "")
+	want := filepath.Join(home, "repos/pod")
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestNormalizeOutputDir_WiresIntoViper verifies that normalizeOutputDir reads
+// from and writes back to Viper, exercising the real config-file wiring.
+func TestNormalizeOutputDir_WiresIntoViper(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("output:\n  dir: .\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	normalizeOutputDir()
+
+	got := viper.GetString("output.dir")
+	if got != configDir {
+		t.Errorf("got %q, want %q", got, configDir)
+	}
+}

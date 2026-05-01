@@ -45,23 +45,59 @@ func initConfig() {
 			fmt.Fprintf(os.Stderr, "Error reading config: %v\n", err)
 			os.Exit(1)
 		}
+	} else {
+		viper.SetConfigName("config")
+		viper.SetConfigType("yaml")
+		viper.AddConfigPath(".")
+		viper.AddConfigPath("$HOME/.podcast")
+
+		// base config — missing is fine (defaults or env vars may suffice)
+		_ = viper.ReadInConfig()
+
+		// Merge config.local.yaml only from the same directory as the base config.
+		// Using MergeInConfig() with the existing search paths would pick up an
+		// unrelated config.local.yaml from the cwd when the base config came from
+		// ~/.podcast/, silently overriding it.
+		if used := viper.ConfigFileUsed(); used != "" {
+			viper.SetConfigFile(filepath.Join(filepath.Dir(used), "config.local.yaml"))
+			_ = viper.MergeInConfig()
+		}
+	}
+
+	normalizeOutputDir()
+}
+
+// normalizeOutputDir expands ~ and resolves a relative output.dir against the
+// directory of the config file that was loaded.  This ensures "output.dir: ."
+// always means the repo root where config.yaml lives, regardless of the
+// caller's working directory.
+func normalizeOutputDir() {
+	dir := viper.GetString("output.dir")
+	if dir == "" {
 		return
 	}
+	viper.Set("output.dir", expandAndResolveDir(dir, viper.ConfigFileUsed()))
+}
 
-	viper.SetConfigName("config")
-	viper.SetConfigType("yaml")
-	viper.AddConfigPath(".")
-	viper.AddConfigPath("$HOME/.podcast")
-
-	// base config — missing is fine (defaults or env vars may suffice)
-	_ = viper.ReadInConfig()
-
-	// Merge config.local.yaml only from the same directory as the base config.
-	// Using MergeInConfig() with the existing search paths would pick up an
-	// unrelated config.local.yaml from the cwd when the base config came from
-	// ~/.podcast/, silently overriding it.
-	if used := viper.ConfigFileUsed(); used != "" {
-		viper.SetConfigFile(filepath.Join(filepath.Dir(used), "config.local.yaml"))
-		_ = viper.MergeInConfig()
+// expandAndResolveDir expands a leading ~ to the user home directory and
+// resolves a relative dir against the directory that contains configFile.
+// If configFile is empty and dir is still relative after ~ expansion, dir is
+// returned unchanged — it will resolve against the caller's CWD at runtime,
+// which is the only sensible behaviour when no config file was loaded.
+func expandAndResolveDir(dir, configFile string) string {
+	switch {
+	case dir == "~":
+		if home, err := os.UserHomeDir(); err == nil {
+			return home
+		}
+	case strings.HasPrefix(dir, "~/"):
+		if home, err := os.UserHomeDir(); err == nil {
+			return filepath.Join(home, dir[2:])
+		}
 	}
+
+	if !filepath.IsAbs(dir) && configFile != "" {
+		return filepath.Join(filepath.Dir(configFile), dir)
+	}
+	return dir
 }
