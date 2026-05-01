@@ -45,9 +45,16 @@ joplin:
   tag_published: "podcast:published"
 `
 
-// globalOutputDir replaces the local "." default when writing a global config,
-// so the user sees a clear placeholder to fill in.
-const globalOutputDir = "~/podcast-audio"
+// scaffoldGlobalOutputDir returns the absolute output path to embed in a global
+// config scaffold. Computing it from os.UserHomeDir() at scaffold time ensures
+// the generated file contains a real path that filesystem operations can use
+// directly — a bare ~ is never expanded by Go or the OS.
+func scaffoldGlobalOutputDir() string {
+	if home, err := os.UserHomeDir(); err == nil {
+		return filepath.Join(home, "podcast-audio")
+	}
+	return "~/podcast-audio" // fallback if home dir is unavailable
+}
 
 var configCmd = &cobra.Command{
 	Use:   "config",
@@ -108,7 +115,7 @@ func runConfigInitTo(stdin *os.File, dest string, global, interactive, force boo
 	} else {
 		content = configTemplate
 		if global {
-			content = strings.Replace(content, "\n  dir: .", "\n  dir: "+globalOutputDir, 1)
+			content = strings.Replace(content, "\n  dir: .", "\n  dir: "+scaffoldGlobalOutputDir(), 1)
 		}
 	}
 
@@ -247,7 +254,7 @@ var configPrompts = []configPrompt{
 func defaultPodcastConfig(global bool) podcastConfig {
 	outputDir := "."
 	if global {
-		outputDir = globalOutputDir
+		outputDir = scaffoldGlobalOutputDir()
 	}
 	return podcastConfig{
 		Podcast: podcastFields{

@@ -64,7 +64,13 @@ func TestRunConfigInit_LocalOutputDirIsDot(t *testing.T) {
 	}
 }
 
-func TestRunConfigInit_GlobalOutputDirIsPath(t *testing.T) {
+func TestRunConfigInit_GlobalOutputDirIsAbsolute(t *testing.T) {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir")
+	}
+	want := filepath.Join(home, "podcast-audio")
+
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
@@ -77,8 +83,11 @@ func TestRunConfigInit_GlobalOutputDirIsPath(t *testing.T) {
 	if strings.Contains(content, "\n  dir: .\n") {
 		t.Error("global config should not have output.dir: .")
 	}
-	if !strings.Contains(content, globalOutputDir) {
-		t.Errorf("global config should contain %q as output.dir, got:\n%s", globalOutputDir, content)
+	if strings.Contains(content, "~/") {
+		t.Error("global config should not contain unexpanded ~/... in output.dir")
+	}
+	if !strings.Contains(content, want) {
+		t.Errorf("global config should contain absolute path %q, got:\n%s", want, content)
 	}
 }
 

@@ -75,6 +75,37 @@ func TestExpandAndResolveDir_TildeExpandedEvenWithoutConfigFile(t *testing.T) {
 	}
 }
 
+// TestNormalizeOutputDir_WiresGlobalTilde is the regression test for manually-
+// written global configs that use ~/podcast-audio: the tilde must be expanded
+// to the absolute home path after the config is loaded.
+func TestNormalizeOutputDir_WiresGlobalTilde(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	home, err := os.UserHomeDir()
+	if err != nil {
+		t.Skip("cannot determine home dir")
+	}
+
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("output:\n  dir: ~/podcast-audio\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	normalizeOutputDir()
+
+	want := filepath.Join(home, "podcast-audio")
+	got := viper.GetString("output.dir")
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
 // TestNormalizeOutputDir_WiresIntoViper verifies that normalizeOutputDir reads
 // from and writes back to Viper, exercising the real config-file wiring.
 func TestNormalizeOutputDir_WiresIntoViper(t *testing.T) {
