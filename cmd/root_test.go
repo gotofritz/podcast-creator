@@ -106,6 +106,46 @@ func TestNormalizeOutputDir_WiresGlobalTilde(t *testing.T) {
 	}
 }
 
+// TestNormalizeOutputDir_ResolvesAgainstConfigDirNotCwd is the regression test
+// for `podcast --config /repo/config.yaml <cmd>` invoked from an unrelated
+// working directory. output.dir: . must resolve to the repo root that owns the
+// config file, not to the caller's CWD.
+func TestNormalizeOutputDir_ResolvesAgainstConfigDirNotCwd(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	// Config lives in a temp directory (the "podcast audio repo").
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("output:\n  dir: .\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// The test process's working directory (the cmd/ package dir) is different
+	// from configDir — exactly the "invoked from elsewhere" scenario.
+	cwd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cwd == configDir {
+		t.Skip("CWD happens to equal config dir; test would be inconclusive")
+	}
+
+	// Mirror what initConfig does for the --config flag path.
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	normalizeOutputDir()
+
+	got := viper.GetString("output.dir")
+	if got == cwd {
+		t.Errorf("output.dir resolved to caller CWD %q; want config dir %q", cwd, configDir)
+	}
+	if got != configDir {
+		t.Errorf("got %q, want %q", got, configDir)
+	}
+}
+
 // TestNormalizeOutputDir_WiresIntoViper verifies that normalizeOutputDir reads
 // from and writes back to Viper, exercising the real config-file wiring.
 func TestNormalizeOutputDir_WiresIntoViper(t *testing.T) {
