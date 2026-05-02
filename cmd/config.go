@@ -150,7 +150,11 @@ func runConfigDoctor(out io.Writer) error {
 	ttsURL := viper.GetString("tts.url")
 	if err := validateHTTPURL(ttsURL); err != nil {
 		fmt.Fprintf(out, "  url: %s  [ERROR]\n", ttsURL) //nolint:errcheck
-		addErr("tts.url " + err.Error())
+		msg := "tts.url " + err.Error()
+		if viper.GetString("tts.voice") != "" || viper.GetInt("tts.rate") != 0 {
+			msg += " — legacy tts.voice/tts.rate config detected; replace with tts.url: http://localhost:8000"
+		}
+		addErr(msg)
 	} else {
 		fmt.Fprintf(out, "  url: %s  [OK]\n", ttsURL) //nolint:errcheck
 	}

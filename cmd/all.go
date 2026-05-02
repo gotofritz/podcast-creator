@@ -7,7 +7,6 @@ import (
 	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/feed"
 	"github.com/user/podcast-creator/internal/git"
-	"github.com/user/podcast-creator/internal/tts"
 )
 
 // allRunner bundles the four steps executed by "podcast all".
@@ -27,16 +26,17 @@ var allCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 
-		client, err := newJoplinClient()
+		provider, err := newTTSProvider()
 		if err != nil {
 			return err
 		}
 		verbose, _ := cmd.Flags().GetBool("verbose")
-		provider := &tts.PocketProvider{
-			BaseURL: viper.GetString("tts.url"),
-		}
 		if verbose {
 			provider.Log = cmd.ErrOrStderr()
+		}
+		client, err := newJoplinClient()
+		if err != nil {
+			return err
 		}
 		feedCfg := feed.Config{
 			Title:       viper.GetString("podcast.title"),

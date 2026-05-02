@@ -176,6 +176,7 @@ func TestGenerateCmd_ViperKeyNames(t *testing.T) {
 	}))
 	defer srv.Close()
 
+	viper.Set("tts.url", "http://localhost:8000") // required by newTTSProvider
 	viper.Set("joplin.api_url", srv.URL)
 	viper.Set("joplin.api_token", "test-token")
 	viper.Set("joplin.tag_queued", "podcast:queued")
@@ -203,6 +204,28 @@ func TestGenerateCmd_IsRegisteredWithRoot(t *testing.T) {
 	t.Error("generateCmd is not registered with rootCmd")
 }
 
+func TestGenerateCmd_LegacyTTSConfigReturnsHelpfulError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "tok")
+	viper.Set("joplin.api_url", "http://localhost:41184")
+	viper.Set("joplin.tag_queued", "podcast:queued")
+	viper.Set("joplin.tag_published", "podcast:published")
+	viper.Set("output.dir", t.TempDir())
+	viper.Set("tts.url", "")      // no url — legacy config
+	viper.Set("tts.voice", "Ava") // old shape
+
+	generateCmd.SetContext(context.Background())
+	t.Cleanup(func() { generateCmd.SetContext(context.TODO()) })
+
+	err := generateCmd.RunE(generateCmd, nil)
+	if err == nil {
+		t.Fatal("expected error for legacy tts config, got nil")
+	}
+	if !strings.Contains(err.Error(), "tts.url") {
+		t.Errorf("error should mention tts.url, got: %v", err)
+	}
+}
+
 func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	// Simulate the 403 Joplin returns when the token is missing.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -212,6 +235,7 @@ func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	defer srv.Close()
 
 	t.Cleanup(viper.Reset)
+	viper.Set("tts.url", "http://localhost:8000") // required by newTTSProvider
 	viper.Set("joplin.api_url", srv.URL)
 	viper.Set("joplin.api_token", "") // intentionally empty
 	viper.Set("joplin.tag_queued", "podcast:queued")

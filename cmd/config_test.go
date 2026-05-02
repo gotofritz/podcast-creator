@@ -655,3 +655,20 @@ func TestRunConfigDoctor_OutputDirIsFileReturnsError(t *testing.T) {
 		t.Fatalf("expected error when output.dir is a regular file, got nil")
 	}
 }
+
+func TestRunConfigDoctor_LegacyTTSVoiceFieldSuggestsMigration(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("tts.url", "")      // no url — legacy config
+	viper.Set("tts.voice", "Ava") // old shape
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	if err == nil {
+		t.Fatal("expected error for legacy tts config, got nil")
+	}
+	combined := out.String() + err.Error()
+	// Must detect the old key and tell the user what to change.
+	if !strings.Contains(combined, "tts.voice") {
+		t.Errorf("output should mention the legacy tts.voice key to guide migration, got:\n%s\n%v", out.String(), err)
+	}
+}

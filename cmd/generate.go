@@ -19,16 +19,17 @@ var generateCmd = &cobra.Command{
 	Use:   "generate",
 	Short: "Generate podcast episodes from Joplin notes",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		client, err := newJoplinClient()
+		provider, err := newTTSProvider()
 		if err != nil {
 			return err
 		}
 		verbose, _ := cmd.Flags().GetBool("verbose")
-		provider := &tts.PocketProvider{
-			BaseURL: viper.GetString("tts.url"),
-		}
 		if verbose {
 			provider.Log = cmd.ErrOrStderr()
+		}
+		client, err := newJoplinClient()
+		if err != nil {
+			return err
 		}
 		return runGenerate(cmd.Context(), client, provider, viper.GetString("output.dir"))
 	},

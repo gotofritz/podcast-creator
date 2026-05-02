@@ -8,12 +8,11 @@ podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: say       # future: elevenlabs, azure
-  voice: Ava          # run `say -v ?` to list available voices
-  rate: 175           # words per minute
+  provider: pocket-tts   # run: uvx pocket-tts serve
+  url: http://localhost:8000
 
 output:
-  dir: ./output
+  dir: .
 
 publish:
   branch: main
