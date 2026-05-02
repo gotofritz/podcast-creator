@@ -355,10 +355,7 @@ var configPrompts = []configPrompt{
 		get:   func(c *podcastConfig) string { return c.TTS.URL },
 		set:   func(c *podcastConfig, v string) { c.TTS.URL = v },
 		validate: func(v string) error {
-			if !strings.HasPrefix(v, "http://") && !strings.HasPrefix(v, "https://") {
-				return fmt.Errorf("URL must start with http:// or https://")
-			}
-			return nil
+			return validateHTTPURL(v)
 		},
 	},
 	{

@@ -310,6 +310,43 @@ func TestRunConfigInit_InteractiveURLMultipleInvalidReprompts(t *testing.T) {
 	}
 }
 
+// TestRunConfigInit_InteractiveSchemeOnlyURLIsRejected verifies that a URL with
+// a valid scheme but no host (e.g. "http://") is re-prompted rather than accepted.
+func TestRunConfigInit_InteractiveSchemeOnlyURLIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// TTS URL is at index 7. Supply "http://" (passes old prefix check, fails
+	// validateHTTPURL), then a valid URL.
+	inputs := strings.Repeat("\n", 7) + "http://\nhttp://localhost:8000\n" + strings.Repeat("\n", 2)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.TTS.URL != "http://localhost:8000" {
+		t.Errorf("tts.url = %q; scheme-only URL must be rejected and re-prompted", cfg.TTS.URL)
+	}
+}
+
 // TestRunConfigInit_InteractiveSpecialCharacters verifies that YAML-special
 // characters in user input (colon, hash, double-quotes) are marshaled safely
 // and round-trip through yaml.Unmarshal without data loss or parse errors.
