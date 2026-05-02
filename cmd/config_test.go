@@ -488,9 +488,8 @@ func TestRunConfigDoctor_TokenMissingReturnsError(t *testing.T) {
 }
 
 func TestRunConfigDoctor_TokenSetReturnsNil(t *testing.T) {
-	t.Cleanup(viper.Reset)
+	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "test-secret-token")
-	viper.Set("output.dir", t.TempDir())
 
 	var out strings.Builder
 	if err := runConfigDoctor(&out); err != nil {
@@ -499,9 +498,8 @@ func TestRunConfigDoctor_TokenSetReturnsNil(t *testing.T) {
 }
 
 func TestRunConfigDoctor_MasksToken(t *testing.T) {
-	t.Cleanup(viper.Reset)
+	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "super-secret-token-value")
-	viper.Set("output.dir", t.TempDir())
 
 	var out strings.Builder
 	_ = runConfigDoctor(&out)
@@ -511,9 +509,8 @@ func TestRunConfigDoctor_MasksToken(t *testing.T) {
 }
 
 func TestRunConfigDoctor_ShowsSetWhenTokenPresent(t *testing.T) {
-	t.Cleanup(viper.Reset)
+	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "any-token")
-	viper.Set("output.dir", t.TempDir())
 
 	var out strings.Builder
 	_ = runConfigDoctor(&out)
@@ -523,7 +520,8 @@ func TestRunConfigDoctor_ShowsSetWhenTokenPresent(t *testing.T) {
 }
 
 func TestRunConfigDoctor_ShowsNotSetWhenTokenAbsent(t *testing.T) {
-	t.Cleanup(viper.Reset)
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "")
 
 	var out strings.Builder
 	_ = runConfigDoctor(&out)
@@ -533,10 +531,8 @@ func TestRunConfigDoctor_ShowsNotSetWhenTokenAbsent(t *testing.T) {
 }
 
 func TestRunConfigDoctor_OutputDirExistsShowsOK(t *testing.T) {
-	t.Cleanup(viper.Reset)
-	viper.Set("joplin.api_token", "tok")
-	dir := t.TempDir()
-	viper.Set("output.dir", dir)
+	validDoctorConfig(t)
+	dir := viper.GetString("output.dir")
 
 	var out strings.Builder
 	_ = runConfigDoctor(&out)
@@ -546,8 +542,7 @@ func TestRunConfigDoctor_OutputDirExistsShowsOK(t *testing.T) {
 }
 
 func TestRunConfigDoctor_OutputDirMissingShowsWarning(t *testing.T) {
-	t.Cleanup(viper.Reset)
-	viper.Set("joplin.api_token", "tok")
+	validDoctorConfig(t)
 	viper.Set("output.dir", "/nonexistent/path/for/testing")
 
 	var out strings.Builder
@@ -564,10 +559,8 @@ func TestRunConfigDoctor_OutputDirMissingShowsWarning(t *testing.T) {
 }
 
 func TestRunConfigDoctor_ShowsJoplinURL(t *testing.T) {
-	t.Cleanup(viper.Reset)
-	viper.Set("joplin.api_token", "tok")
+	validDoctorConfig(t)
 	viper.Set("joplin.api_url", "http://localhost:41184")
-	viper.Set("output.dir", t.TempDir())
 
 	var out strings.Builder
 	_ = runConfigDoctor(&out)
@@ -577,14 +570,88 @@ func TestRunConfigDoctor_ShowsJoplinURL(t *testing.T) {
 }
 
 func TestRunConfigDoctor_ShowsTTSURL(t *testing.T) {
-	t.Cleanup(viper.Reset)
-	viper.Set("joplin.api_token", "tok")
+	validDoctorConfig(t)
 	viper.Set("tts.url", "http://localhost:8000")
-	viper.Set("output.dir", t.TempDir())
 
 	var out strings.Builder
 	_ = runConfigDoctor(&out)
 	if !strings.Contains(out.String(), "http://localhost:8000") {
 		t.Errorf("output should include tts.url, got:\n%s", out.String())
+	}
+}
+
+// validDoctorConfig sets all required fields so individual tests can override
+// exactly the one field they are exercising.
+func validDoctorConfig(t *testing.T) {
+	t.Helper()
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "tok")
+	viper.Set("joplin.api_url", "http://localhost:41184")
+	viper.Set("tts.url", "http://localhost:8000")
+	viper.Set("output.dir", t.TempDir())
+}
+
+func TestRunConfigDoctor_EmptyJoplinURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_url", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty joplin.api_url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_MalformedJoplinURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_url", "not-a-url")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for malformed joplin.api_url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_EmptyTTSURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("tts.url", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty tts.url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_MalformedTTSURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("tts.url", "localhost:8000") // missing scheme
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for malformed tts.url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_EmptyOutputDirReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("output.dir", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty output.dir, got nil")
+	}
+}
+
+func TestRunConfigDoctor_OutputDirIsFileReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	f, err := os.CreateTemp(t.TempDir(), "*.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	viper.Set("output.dir", f.Name())
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatalf("expected error when output.dir is a regular file, got nil")
 	}
 }

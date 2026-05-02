@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -111,9 +112,11 @@ func init() {
 }
 
 // runConfigDoctor writes a human-readable summary of the resolved config and
-// returns an error if any critical value is missing.
+// returns an error if any required value is missing or invalid.
 func runConfigDoctor(out io.Writer) error {
 	var errs []string
+
+	addErr := func(msg string) { errs = append(errs, msg) }
 
 	// Config file
 	if cf := viper.ConfigFileUsed(); cf != "" {
@@ -124,32 +127,48 @@ func runConfigDoctor(out io.Writer) error {
 	fmt.Fprintln(out) //nolint:errcheck
 
 	// Joplin section
-	fmt.Fprintln(out, "Joplin:")                                                      //nolint:errcheck
-	fmt.Fprintf(out, "  api_url:      %s\n", viper.GetString("joplin.api_url"))       //nolint:errcheck
+	fmt.Fprintln(out, "Joplin:") //nolint:errcheck
+	joplinURL := viper.GetString("joplin.api_url")
+	if err := validateHTTPURL(joplinURL); err != nil {
+		fmt.Fprintf(out, "  api_url:      %s  [ERROR]\n", joplinURL) //nolint:errcheck
+		addErr("joplin.api_url " + err.Error())
+	} else {
+		fmt.Fprintf(out, "  api_url:      %s  [OK]\n", joplinURL) //nolint:errcheck
+	}
 	fmt.Fprintf(out, "  tag_queued:   %s\n", viper.GetString("joplin.tag_queued"))    //nolint:errcheck
 	fmt.Fprintf(out, "  tag_published:%s\n", viper.GetString("joplin.tag_published")) //nolint:errcheck
 	if token := viper.GetString("joplin.api_token"); token != "" {
 		fmt.Fprintf(out, "  api_token:    set (%s...)\n", truncate(token, 8)) //nolint:errcheck
 	} else {
 		fmt.Fprintln(out, "  api_token:    not set  [ERROR]") //nolint:errcheck
-		errs = append(errs, "joplin.api_token is not set — export JOPLIN_API_TOKEN=<token> in your shell and run: source ~/.zshrc (or ~/.bash_profile)")
+		addErr("joplin.api_token is not set — export JOPLIN_API_TOKEN=<token> in your shell and run: source ~/.zshrc (or ~/.bash_profile)")
 	}
 
 	// TTS section
-	fmt.Fprintln(out)                                           //nolint:errcheck
-	fmt.Fprintln(out, "TTS:")                                   //nolint:errcheck
-	fmt.Fprintf(out, "  url: %s\n", viper.GetString("tts.url")) //nolint:errcheck
+	fmt.Fprintln(out)         //nolint:errcheck
+	fmt.Fprintln(out, "TTS:") //nolint:errcheck
+	ttsURL := viper.GetString("tts.url")
+	if err := validateHTTPURL(ttsURL); err != nil {
+		fmt.Fprintf(out, "  url: %s  [ERROR]\n", ttsURL) //nolint:errcheck
+		addErr("tts.url " + err.Error())
+	} else {
+		fmt.Fprintf(out, "  url: %s  [OK]\n", ttsURL) //nolint:errcheck
+	}
 
 	// Output section
 	fmt.Fprintln(out)            //nolint:errcheck
 	fmt.Fprintln(out, "Output:") //nolint:errcheck
 	dir := viper.GetString("output.dir")
 	if dir == "" {
-		fmt.Fprintln(out, "  dir: (not set)") //nolint:errcheck
-	} else if _, err := os.Stat(dir); err == nil {
+		fmt.Fprintln(out, "  dir: (not set)  [ERROR]") //nolint:errcheck
+		addErr("output.dir is not set")
+	} else if fi, err := os.Stat(dir); err == nil && !fi.IsDir() {
+		fmt.Fprintf(out, "  dir: %s  [ERROR: not a directory]\n", dir) //nolint:errcheck
+		addErr(fmt.Sprintf("output.dir %q exists but is not a directory", dir))
+	} else if err == nil {
 		fmt.Fprintf(out, "  dir: %s  [OK]\n", dir) //nolint:errcheck
 	} else {
-		fmt.Fprintf(out, "  dir: %s  [WARN: not found]\n", dir) //nolint:errcheck
+		fmt.Fprintf(out, "  dir: %s  [WARN: not found — will be created on first run]\n", dir) //nolint:errcheck
 	}
 
 	// Summary
@@ -159,6 +178,18 @@ func runConfigDoctor(out io.Writer) error {
 			fmt.Fprintf(out, "ERROR: %s\n", e) //nolint:errcheck
 		}
 		return fmt.Errorf("%d issue(s) found", len(errs))
+	}
+	return nil
+}
+
+// validateHTTPURL returns an error if rawURL is empty or not a valid http/https URL.
+func validateHTTPURL(rawURL string) error {
+	if rawURL == "" {
+		return fmt.Errorf("is not set")
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%q is not a valid http/https URL", rawURL)
 	}
 	return nil
 }
