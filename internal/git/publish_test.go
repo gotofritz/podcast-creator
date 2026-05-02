@@ -472,6 +472,17 @@ func TestDefaultRun_ExecutesCommand(t *testing.T) {
 	}
 }
 
+func TestDefaultRun_ErrorIncludesStderr(t *testing.T) {
+	// sh -c 'echo sentinel >&2; exit 1' produces a known stderr message.
+	err := DefaultRun(context.Background(), t.TempDir(), "sh", "-c", "echo sentinel >&2; exit 1")
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !strings.Contains(err.Error(), "sentinel") {
+		t.Errorf("error should include stderr output, got: %v", err)
+	}
+}
+
 // makeGitDir creates a minimal .git directory so Publish's repo check passes.
 func makeGitDir(dir string) error {
 	return os.Mkdir(dir+"/.git", 0755)

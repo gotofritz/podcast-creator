@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +16,27 @@ import (
 type RunFunc func(ctx context.Context, dir, name string, args ...string) error
 
 // DefaultRun is the production RunFunc: exec.CommandContext with Dir set.
+// On failure the error message includes the command's stderr so callers see
+// the actual git error rather than a bare exit status.
 func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	return cmd.Run()
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	stderrBytes, _ := io.ReadAll(stderr)
+	if err := cmd.Wait(); err != nil {
+		msg := strings.TrimSpace(string(stderrBytes))
+		if msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
 }
 
 // Publish stages all changes, commits, and pushes in the git repository rooted
