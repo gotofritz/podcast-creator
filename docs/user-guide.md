@@ -243,7 +243,7 @@ your details.
 
 ```yaml
 podcast:
-  title: "My Reading List"         # name shown in Spotify / Apple Podcasts
+  title: "My Reading List"         # name shown in podcast apps
   description: "Articles I found interesting"
   author: "Your Name"
   email: "you@example.com"
@@ -366,16 +366,21 @@ Then open `http://localhost:8080/feed.xml` in a browser to inspect the XML.
 If your phone and Mac are on the same Wi-Fi, replace `localhost` with your Mac's
 local IP address (System Settings → Wi-Fi → Details → IP Address).
 
-## Submit to podcast directories (one-time)
+## Listen in a podcast app
 
-Once you have at least one episode live on GitHub Pages, submit your feed URL:
+Once you have at least one episode live on GitHub Pages, add your feed URL to
+any podcast app that supports RSS. Good options:
 
-- **Spotify** — [Spotify for Podcasters](https://podcasters.spotify.com)
-- **Apple Podcasts** — [Apple Podcasts Connect](https://podcastsconnect.apple.com)
+- [Pocket Casts](https://pocketcasts.com) — iOS and Android
+- [Podcast Addict](https://podcastaddict.com) — Android
+- [AntennaPod](https://antennapod.org) — free, open-source, Android
+- [Overcast](https://overcast.fm) — iOS
+- Many more at [podcastindex.org/apps](https://podcastindex.org/apps?appTypes=app)
 
 Your feed URL is: `https://yourname.github.io/podcast-audio/feed.xml`
 
-You only need to submit once. New episodes appear automatically after each
+In the app, look for "Add by URL", "Subscribe via RSS", or similar. You only
+need to add it once — new episodes appear automatically after each
 `podcast publish`.
 
 ## Multiple podcasts
