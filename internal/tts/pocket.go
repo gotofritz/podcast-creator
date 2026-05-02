@@ -53,7 +53,8 @@ func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, fmt.Errorf("tts server: status %d", resp.StatusCode)
+		detail, _ := io.ReadAll(resp.Body)
+		return 0, fmt.Errorf("tts server: status %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
 	}
 
 	audio, err := io.ReadAll(resp.Body)

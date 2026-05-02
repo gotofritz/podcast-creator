@@ -157,6 +157,28 @@ func TestPocketProvider_NonOKStatusError(t *testing.T) {
 	}
 }
 
+func TestPocketProvider_NonOKStatusIncludesBody(t *testing.T) {
+	// The response body (e.g. FastAPI 422 JSON) must appear in the error so
+	// the caller can diagnose what the server rejected.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		if _, err := w.Write([]byte(`{"detail":"text too long"}`)); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	p := &PocketProvider{BaseURL: srv.URL}
+	_, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error for 422, got nil")
+	}
+	if !strings.Contains(err.Error(), "text too long") {
+		t.Errorf("error should include response body, got: %v", err)
+	}
+}
+
 func TestPocketProvider_FFprobeFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
