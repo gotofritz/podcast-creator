@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -161,6 +162,60 @@ func TestGenerateCmd_ProcessesAllQueuedNotes(t *testing.T) {
 	}
 	if len(metas) != total {
 		t.Errorf("expected %d metas (all queued notes), got %d", total, len(metas))
+	}
+}
+
+func TestGenerateCmd_FailsIfMP3AlreadyExists(t *testing.T) {
+	dir := t.TempDir()
+	// Pre-create the output file that would be generated for "Rust Wins".
+	if err := os.WriteFile(filepath.Join(dir, "rust-wins.mp3"), []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
+	}}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when slug.mp3 already exists, got nil")
+	}
+	if !strings.Contains(err.Error(), "rust-wins.mp3") {
+		t.Errorf("error should mention the conflicting file path, got: %v", err)
+	}
+}
+
+func TestGenerateCmd_FailsIfMetaAlreadyExists(t *testing.T) {
+	dir := t.TempDir()
+	// Pre-create the sidecar that would be written for "Rust Wins".
+	if err := os.WriteFile(filepath.Join(dir, "rust-wins.meta.yaml"), []byte("old"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
+	}}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when slug.meta.yaml already exists, got nil")
+	}
+	if !strings.Contains(err.Error(), "rust-wins.meta.yaml") {
+		t.Errorf("error should mention the conflicting file path, got: %v", err)
+	}
+}
+
+func TestGenerateCmd_DuplicateSlugFails(t *testing.T) {
+	dir := t.TempDir()
+	// Two notes with identical titles produce the same slug.
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nFirst."},
+		{ID: "n2", Title: "Rust Wins", Body: "# Rust Wins\n\nSecond."},
+	}}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error for duplicate slug, got nil")
 	}
 }
 

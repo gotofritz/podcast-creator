@@ -75,6 +75,13 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		}
 
 		outPath := filepath.Join(outputDir, slug+".mp3")
+		metaPath := filepath.Join(outputDir, slug+".meta.yaml")
+		for _, existing := range []string{outPath, metaPath} {
+			if _, err := os.Stat(existing); err == nil {
+				return nil, fmt.Errorf("output file already exists: %s — two queued notes may share the same title, or a previous episode used this slug", existing)
+			}
+		}
+
 		durationSeconds, err := provider.Synthesise(ctx, article.SpeakableText(), outPath)
 		if err != nil {
 			return nil, fmt.Errorf("synthesise %s: %w", slug, err)
