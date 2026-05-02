@@ -1,7 +1,6 @@
 package tts
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -10,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	osexec "os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 )
@@ -68,25 +68,37 @@ func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (
 		return 0, fmt.Errorf("tts server: status %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
 	}
 
-	wavData, err := io.ReadAll(resp.Body)
+	// Stream resp.Body directly into ffmpeg stdin; write MP3 output to a temp
+	// file in the same directory as outPath so the final rename is atomic.
+	tmp, err := os.CreateTemp(filepath.Dir(outPath), ".tts-*.mp3")
 	if err != nil {
-		return 0, fmt.Errorf("read response: %w", err)
+		return 0, fmt.Errorf("create temp file: %w", err)
 	}
-	p.logf("← %d bytes received (WAV)", len(wavData))
+	tmpPath := tmp.Name()
 
 	ffmpegCmd := exec(ctx, "ffmpeg",
 		"-hide_banner", "-loglevel", "error",
 		"-y", "-i", "pipe:0",
 		"-f", "mp3", "pipe:1",
 	)
-	ffmpegCmd.Stdin = bytes.NewReader(wavData)
-	mp3Data, err := ffmpegCmd.Output()
-	if err != nil {
-		return 0, fmt.Errorf("ffmpeg convert: %w", err)
+	ffmpegCmd.Stdin = resp.Body
+	ffmpegCmd.Stdout = tmp
+
+	runErr := ffmpegCmd.Run()
+	fi, _ := tmp.Stat()
+	_ = tmp.Close()
+	if runErr != nil {
+		_ = os.Remove(tmpPath)
+		return 0, fmt.Errorf("ffmpeg convert: %w", runErr)
 	}
 
-	if err := os.WriteFile(outPath, mp3Data, 0644); err != nil {
-		return 0, fmt.Errorf("write mp3: %w", err)
+	if fi != nil {
+		p.logf("← %d bytes MP3", fi.Size())
+	}
+
+	if err := os.Rename(tmpPath, outPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, fmt.Errorf("rename mp3: %w", err)
 	}
 
 	// outPath now exists; remove it on any subsequent failure so a retry is

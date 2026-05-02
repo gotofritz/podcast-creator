@@ -355,6 +355,8 @@ func TestPocketProvider_VerboseLogsResponseStatus(t *testing.T) {
 }
 
 func TestPocketProvider_VerboseLogsBytesReceived(t *testing.T) {
+	// cat passes the 1024 WAV bytes through unchanged, so the MP3 output is
+	// also 1024 bytes — that size should appear in the verbose log.
 	audioData := bytes.Repeat([]byte("x"), 1024)
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write(audioData); err != nil {
@@ -381,6 +383,6 @@ func TestPocketProvider_VerboseLogsBytesReceived(t *testing.T) {
 
 	got := buf.String()
 	if !strings.Contains(got, "1024") {
-		t.Errorf("log should mention 1024 bytes received, got: %q", got)
+		t.Errorf("log should mention 1024 bytes (MP3 output size), got: %q", got)
 	}
 }
