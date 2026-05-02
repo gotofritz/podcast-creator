@@ -545,6 +545,29 @@ func TestRunConfigDoctor_MasksToken(t *testing.T) {
 	}
 }
 
+func TestRunConfigDoctor_TokenPrefixNotPrinted(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "super-secret-token-value")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	// The first 8 bytes are "super-se" — none of them should appear.
+	if strings.Contains(out.String(), "super-se") {
+		t.Errorf("output must not expose any prefix bytes of the token, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_TokenShowsRedacted(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "any-token")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "[redacted]") {
+		t.Errorf("output should show [redacted] for the token, got:\n%s", out.String())
+	}
+}
+
 func TestRunConfigDoctor_ShowsSetWhenTokenPresent(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "any-token")

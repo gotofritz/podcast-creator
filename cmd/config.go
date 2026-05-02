@@ -148,7 +148,7 @@ func runConfigDoctor(out io.Writer) error {
 		addErr("joplin.tag_published is not set")
 	}
 	if token := viper.GetString("joplin.api_token"); token != "" {
-		fmt.Fprintf(out, "  api_token:    set (%s...)\n", truncate(token, 8)) //nolint:errcheck
+		fmt.Fprintf(out, "  api_token:    set ([redacted], %d chars)\n", len(token)) //nolint:errcheck
 	} else {
 		fmt.Fprintln(out, "  api_token:    not set  [ERROR]") //nolint:errcheck
 		addErr("joplin.api_token is not set — export JOPLIN_API_TOKEN=<token> in your shell and run: source ~/.zshrc (or ~/.bash_profile)")
@@ -206,14 +206,6 @@ func validateHTTPURL(rawURL string) error {
 		return fmt.Errorf("%q is not a valid http/https URL", rawURL)
 	}
 	return nil
-}
-
-// truncate returns the first n bytes of s (or all of s if shorter).
-func truncate(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	return s[:n]
 }
 
 func runConfigInitTo(stdin *os.File, dest string, global, interactive, force bool) error {
