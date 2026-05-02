@@ -51,6 +51,22 @@ make build       # produces bin/podcast
 
 golangci-lint with: `govet`, `errcheck`, `staticcheck`, `unused`, `ineffassign`, `godot` (comments end with `.`), `noctx`
 
+## CLI Subcommands
+
+```
+podcast select              # browse Joplin notes and tag chosen ones as queued
+podcast generate [-v]       # synthesise MP3s + write metadata for queued notes, mark published
+podcast feed                # rebuild feed.xml from episode metadata in output.dir
+podcast publish             # git add/commit/push the output directory to GitHub Pages
+podcast all [-v]            # generate → feed → publish in one step (tags only on full success)
+podcast list                # list published episodes
+podcast archive             # remove old episodes from the output directory
+podcast config init         # scaffold config.yaml (--global, --interactive, --force)
+podcast config doctor       # validate loaded config; reports missing token, bad paths, etc.
+```
+
+`-v` / `--verbose` on `generate` and `all` prints TTS request/response details to stderr.
+
 ## Config System
 
 `config.yaml` is the committed base; `config.local.yaml` (git-ignored) overlays secrets locally. Viper maps env vars: `JOPLIN_API_TOKEN` → `joplin.api_token`.
