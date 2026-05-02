@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 )
 
@@ -449,5 +450,141 @@ func TestDefaultPodcastConfig_LocalUsesDot(t *testing.T) {
 	}
 	if cfg.Output.Dir != "." {
 		t.Errorf("output.dir = %q, want %q", cfg.Output.Dir, ".")
+	}
+}
+
+// ── config doctor ──────────────────────────────────────────────────────────
+
+func TestConfigDoctorCmd_IsRegisteredWithConfig(t *testing.T) {
+	var found bool
+	for _, c := range rootCmd.Commands() {
+		if c.Use == "config" {
+			for _, sub := range c.Commands() {
+				if sub.Use == "doctor" {
+					found = true
+					break
+				}
+			}
+			break
+		}
+	}
+	if !found {
+		t.Error("configDoctorCmd is not registered under configCmd")
+	}
+}
+
+func TestRunConfigDoctor_TokenMissingReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	// joplin.api_token intentionally absent
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	if err == nil {
+		t.Fatal("expected error when token is missing, got nil")
+	}
+	if !strings.Contains(out.String(), "JOPLIN_API_TOKEN") {
+		t.Errorf("output should mention JOPLIN_API_TOKEN, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_TokenSetReturnsNil(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "test-secret-token")
+	viper.Set("output.dir", t.TempDir())
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err != nil {
+		t.Errorf("expected no error when token is set, got: %v", err)
+	}
+}
+
+func TestRunConfigDoctor_MasksToken(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "super-secret-token-value")
+	viper.Set("output.dir", t.TempDir())
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "super-secret-token-value") {
+		t.Error("output must not print the literal token value")
+	}
+}
+
+func TestRunConfigDoctor_ShowsSetWhenTokenPresent(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "any-token")
+	viper.Set("output.dir", t.TempDir())
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "set") {
+		t.Errorf("output should say 'set' for the token, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_ShowsNotSetWhenTokenAbsent(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "not set") {
+		t.Errorf("output should say 'not set' for missing token, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_OutputDirExistsShowsOK(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "tok")
+	dir := t.TempDir()
+	viper.Set("output.dir", dir)
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), dir) {
+		t.Errorf("output should include output.dir path, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_OutputDirMissingShowsWarning(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "tok")
+	viper.Set("output.dir", "/nonexistent/path/for/testing")
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	// missing output.dir is a warning, not a fatal error
+	if err != nil {
+		t.Errorf("missing output.dir should not cause an error, got: %v", err)
+	}
+	if !strings.Contains(strings.ToLower(out.String()), "warn") &&
+		!strings.Contains(out.String(), "not found") &&
+		!strings.Contains(out.String(), "does not exist") {
+		t.Errorf("output should warn about missing output.dir, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_ShowsJoplinURL(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "tok")
+	viper.Set("joplin.api_url", "http://localhost:41184")
+	viper.Set("output.dir", t.TempDir())
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "http://localhost:41184") {
+		t.Errorf("output should include joplin.api_url, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_ShowsTTSURL(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_token", "tok")
+	viper.Set("tts.url", "http://localhost:8000")
+	viper.Set("output.dir", t.TempDir())
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "http://localhost:8000") {
+		t.Errorf("output should include tts.url, got:\n%s", out.String())
 	}
 }

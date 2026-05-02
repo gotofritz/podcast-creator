@@ -4,11 +4,13 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 )
 
@@ -88,12 +90,85 @@ and can be edited in the generated file afterwards.`,
 	},
 }
 
+var configDoctorCmd = &cobra.Command{
+	Use:   "doctor",
+	Short: "Validate the loaded configuration and report problems",
+	Long: `Check that all required configuration values are present and that the
+output directory exists. Exits with a non-zero status if any critical
+issue is found so it can be used in scripts.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runConfigDoctor(cmd.OutOrStdout())
+	},
+}
+
 func init() {
 	configInitCmd.Flags().Bool("global", false, "Write to ~/.podcast/config.yaml instead of ./config.yaml")
 	configInitCmd.Flags().BoolP("interactive", "i", false, "Prompt for common config values; advanced fields use defaults")
 	configInitCmd.Flags().Bool("force", false, "Overwrite an existing config file")
 	configCmd.AddCommand(configInitCmd)
+	configCmd.AddCommand(configDoctorCmd)
 	rootCmd.AddCommand(configCmd)
+}
+
+// runConfigDoctor writes a human-readable summary of the resolved config and
+// returns an error if any critical value is missing.
+func runConfigDoctor(out io.Writer) error {
+	var errs []string
+
+	// Config file
+	if cf := viper.ConfigFileUsed(); cf != "" {
+		fmt.Fprintf(out, "Config file: %s\n", cf) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "Config file: (none loaded — using defaults and env vars)") //nolint:errcheck
+	}
+	fmt.Fprintln(out) //nolint:errcheck
+
+	// Joplin section
+	fmt.Fprintln(out, "Joplin:")                                                      //nolint:errcheck
+	fmt.Fprintf(out, "  api_url:      %s\n", viper.GetString("joplin.api_url"))       //nolint:errcheck
+	fmt.Fprintf(out, "  tag_queued:   %s\n", viper.GetString("joplin.tag_queued"))    //nolint:errcheck
+	fmt.Fprintf(out, "  tag_published:%s\n", viper.GetString("joplin.tag_published")) //nolint:errcheck
+	if token := viper.GetString("joplin.api_token"); token != "" {
+		fmt.Fprintf(out, "  api_token:    set (%s...)\n", truncate(token, 8)) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "  api_token:    not set  [ERROR]") //nolint:errcheck
+		errs = append(errs, "joplin.api_token is not set — export JOPLIN_API_TOKEN=<token> in your shell and run: source ~/.zshrc (or ~/.bash_profile)")
+	}
+
+	// TTS section
+	fmt.Fprintln(out)                                           //nolint:errcheck
+	fmt.Fprintln(out, "TTS:")                                   //nolint:errcheck
+	fmt.Fprintf(out, "  url: %s\n", viper.GetString("tts.url")) //nolint:errcheck
+
+	// Output section
+	fmt.Fprintln(out)            //nolint:errcheck
+	fmt.Fprintln(out, "Output:") //nolint:errcheck
+	dir := viper.GetString("output.dir")
+	if dir == "" {
+		fmt.Fprintln(out, "  dir: (not set)") //nolint:errcheck
+	} else if _, err := os.Stat(dir); err == nil {
+		fmt.Fprintf(out, "  dir: %s  [OK]\n", dir) //nolint:errcheck
+	} else {
+		fmt.Fprintf(out, "  dir: %s  [WARN: not found]\n", dir) //nolint:errcheck
+	}
+
+	// Summary
+	if len(errs) > 0 {
+		fmt.Fprintln(out) //nolint:errcheck
+		for _, e := range errs {
+			fmt.Fprintf(out, "ERROR: %s\n", e) //nolint:errcheck
+		}
+		return fmt.Errorf("%d issue(s) found", len(errs))
+	}
+	return nil
+}
+
+// truncate returns the first n bytes of s (or all of s if shorter).
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
 }
 
 func runConfigInitTo(stdin *os.File, dest string, global, interactive, force bool) error {
