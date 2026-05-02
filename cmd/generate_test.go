@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/spf13/viper"
@@ -200,4 +201,31 @@ func TestGenerateCmd_IsRegisteredWithRoot(t *testing.T) {
 		}
 	}
 	t.Error("generateCmd is not registered with rootCmd")
+}
+
+func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
+	// Simulate the 403 Joplin returns when the token is missing.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		w.Write([]byte(`{"error":"Missing token parameter"}`)) //nolint:errcheck
+	}))
+	defer srv.Close()
+
+	t.Cleanup(viper.Reset)
+	viper.Set("joplin.api_url", srv.URL)
+	viper.Set("joplin.api_token", "") // intentionally empty
+	viper.Set("joplin.tag_queued", "podcast:queued")
+	viper.Set("joplin.tag_published", "podcast:published")
+	viper.Set("output.dir", t.TempDir())
+
+	generateCmd.SetContext(context.Background())
+	t.Cleanup(func() { generateCmd.SetContext(context.TODO()) })
+
+	err := generateCmd.RunE(generateCmd, nil)
+	if err == nil {
+		t.Fatal("expected error for empty token, got nil")
+	}
+	if !strings.Contains(err.Error(), "JOPLIN_API_TOKEN") {
+		t.Errorf("error should mention JOPLIN_API_TOKEN, got: %v", err)
+	}
 }

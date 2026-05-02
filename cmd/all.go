@@ -7,7 +7,6 @@ import (
 	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/feed"
 	"github.com/user/podcast-creator/internal/git"
-	"github.com/user/podcast-creator/internal/joplin"
 	"github.com/user/podcast-creator/internal/tts"
 )
 
@@ -28,12 +27,10 @@ var allCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, args []string) error {
 		ctx := cmd.Context()
 
-		client := joplin.NewHTTPClient(
-			viper.GetString("joplin.api_url"),
-			viper.GetString("joplin.api_token"),
-			viper.GetString("joplin.tag_queued"),
-			viper.GetString("joplin.tag_published"),
-		)
+		client, err := newJoplinClient()
+		if err != nil {
+			return err
+		}
 		provider := &tts.PocketProvider{
 			BaseURL: viper.GetString("tts.url"),
 		}

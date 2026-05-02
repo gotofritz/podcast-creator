@@ -16,12 +16,10 @@ var selectCmd = &cobra.Command{
 	Use:   "select",
 	Short: "Interactively select Joplin notes to queue as podcast episodes",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		client := joplin.NewHTTPClient(
-			viper.GetString("joplin.api_url"),
-			viper.GetString("joplin.api_token"),
-			viper.GetString("joplin.tag_queued"),
-			viper.GetString("joplin.tag_published"),
-		)
+		client, err := newJoplinClient()
+		if err != nil {
+			return err
+		}
 		return runSelect(cmd.Context(), client, cmd.InOrStdin(), cmd.OutOrStdout())
 	},
 }

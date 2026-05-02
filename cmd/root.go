@@ -8,9 +8,26 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/joplin"
 )
 
 var cfgFile string
+
+// newJoplinClient reads Joplin config from Viper and returns a ready-to-use client.
+// Returns an error immediately when joplin.api_token is empty so callers get a
+// clear diagnosis instead of a cryptic 403 from the Joplin server.
+func newJoplinClient() (*joplin.HTTPClient, error) {
+	token := viper.GetString("joplin.api_token")
+	if token == "" {
+		return nil, fmt.Errorf("joplin API token is not set — export JOPLIN_API_TOKEN=<token> in your shell profile and run: source ~/.zshrc (or ~/.bash_profile)")
+	}
+	return joplin.NewHTTPClient(
+		viper.GetString("joplin.api_url"),
+		token,
+		viper.GetString("joplin.tag_queued"),
+		viper.GetString("joplin.tag_published"),
+	), nil
+}
 
 var rootCmd = &cobra.Command{
 	Use:   "podcast",
