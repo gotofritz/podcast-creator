@@ -1,6 +1,7 @@
 package tts
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -18,8 +19,16 @@ type execFunc func(ctx context.Context, name string, args ...string) *osexec.Cmd
 // PocketProvider synthesises speech via a running pocket-tts HTTP server.
 type PocketProvider struct {
 	BaseURL    string
+	Log        io.Writer // nil = silent; set to os.Stderr for verbose progress
 	httpClient *http.Client
 	execCmd    execFunc
+}
+
+// logf writes a formatted line to p.Log when it is non-nil.
+func (p *PocketProvider) logf(format string, args ...any) {
+	if p.Log != nil {
+		fmt.Fprintf(p.Log, format+"\n", args...) //nolint:errcheck
+	}
 }
 
 // Synthesise posts text to the pocket-tts server, writes the returned audio
@@ -44,24 +53,40 @@ func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
+	p.logf("→ POST %s/tts (%d chars)", p.BaseURL, len(text))
+
 	resp, err := client.Do(req)
 	if err != nil {
 		return 0, fmt.Errorf("tts request: %w", err)
 	}
 	defer func() { _ = resp.Body.Close() }()
 
+	p.logf("← %s", resp.Status)
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		detail, _ := io.ReadAll(resp.Body)
 		return 0, fmt.Errorf("tts server: status %d: %s", resp.StatusCode, strings.TrimSpace(string(detail)))
 	}
 
-	audio, err := io.ReadAll(resp.Body)
+	wavData, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return 0, fmt.Errorf("read response: %w", err)
 	}
+	p.logf("← %d bytes received (WAV)", len(wavData))
 
-	if err := os.WriteFile(outPath, audio, 0644); err != nil {
-		return 0, fmt.Errorf("write audio: %w", err)
+	ffmpegCmd := exec(ctx, "ffmpeg",
+		"-hide_banner", "-loglevel", "error",
+		"-y", "-i", "pipe:0",
+		"-f", "mp3", "pipe:1",
+	)
+	ffmpegCmd.Stdin = bytes.NewReader(wavData)
+	mp3Data, err := ffmpegCmd.Output()
+	if err != nil {
+		return 0, fmt.Errorf("ffmpeg convert: %w", err)
+	}
+
+	if err := os.WriteFile(outPath, mp3Data, 0644); err != nil {
+		return 0, fmt.Errorf("write mp3: %w", err)
 	}
 
 	// outPath now exists; remove it on any subsequent failure so a retry is

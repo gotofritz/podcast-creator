@@ -1,6 +1,7 @@
 package tts
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net/http"
@@ -47,6 +48,9 @@ func TestPocketProvider_PostsTextToTTSEndpoint(t *testing.T) {
 	p := &PocketProvider{
 		BaseURL: srv.URL,
 		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
 			return echoCmd(ctx, "3.0")
 		},
 	}
@@ -83,6 +87,9 @@ func TestPocketProvider_WritesResponseBodyToOutPath(t *testing.T) {
 	p := &PocketProvider{
 		BaseURL: srv.URL,
 		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
 			return echoCmd(ctx, "5.0")
 		},
 	}
@@ -112,6 +119,9 @@ func TestPocketProvider_ReturnsDuration(t *testing.T) {
 	p := &PocketProvider{
 		BaseURL: srv.URL,
 		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
 			return echoCmd(ctx, "125.7")
 		},
 	}
@@ -194,7 +204,10 @@ func TestPocketProvider_FFprobeFailure(t *testing.T) {
 	p := &PocketProvider{
 		BaseURL: srv.URL,
 		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
-			return osexec.CommandContext(ctx, "false")
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat") // pass WAV through as fake MP3
+			}
+			return osexec.CommandContext(ctx, "false") // ffprobe fails
 		},
 	}
 
@@ -204,6 +217,34 @@ func TestPocketProvider_FFprobeFailure(t *testing.T) {
 	}
 	if !strings.HasPrefix(err.Error(), "ffprobe:") {
 		t.Errorf("error should start with 'ffprobe:', got %v", err)
+	}
+}
+
+func TestPocketProvider_FFmpegFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "false") // conversion fails
+			}
+			return echoCmd(ctx, "3.0")
+		},
+	}
+
+	_, err := p.Synthesise(context.Background(), "text", filepath.Join(dir, "out.mp3"))
+	if err == nil {
+		t.Fatal("expected error when ffmpeg fails, got nil")
+	}
+	if !strings.HasPrefix(err.Error(), "ffmpeg convert:") {
+		t.Errorf("error should start with 'ffmpeg convert:', got: %v", err)
 	}
 }
 
@@ -222,6 +263,9 @@ func TestPocketProvider_CleanupOnFFprobeFailure(t *testing.T) {
 	p := &PocketProvider{
 		BaseURL: srv.URL,
 		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
 			probeAttempt++
 			if probeAttempt == 1 {
 				return osexec.CommandContext(ctx, "false")
@@ -241,5 +285,102 @@ func TestPocketProvider_CleanupOnFFprobeFailure(t *testing.T) {
 	// Second call: no stale file, ffprobe succeeds → must not fail.
 	if _, err := p.Synthesise(context.Background(), "text", outPath); err != nil {
 		t.Fatalf("retry returned unexpected error: %v", err)
+	}
+}
+
+func TestPocketProvider_VerboseLogsRequestLine(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		Log:     &buf,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
+			return echoCmd(ctx, "3.0")
+		},
+	}
+
+	if _, err := p.Synthesise(context.Background(), "hello world", filepath.Join(t.TempDir(), "out.mp3")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buf.String()
+	if !strings.Contains(got, "POST") {
+		t.Errorf("log should mention POST, got: %q", got)
+	}
+	if !strings.Contains(got, "/tts") {
+		t.Errorf("log should mention /tts, got: %q", got)
+	}
+	if !strings.Contains(got, "11") { // len("hello world") == 11
+		t.Errorf("log should mention text length 11, got: %q", got)
+	}
+}
+
+func TestPocketProvider_VerboseLogsResponseStatus(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		Log:     &buf,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
+			return echoCmd(ctx, "3.0")
+		},
+	}
+
+	if _, err := p.Synthesise(context.Background(), "text", filepath.Join(t.TempDir(), "out.mp3")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buf.String()
+	if !strings.Contains(got, "200") {
+		t.Errorf("log should mention response status 200, got: %q", got)
+	}
+}
+
+func TestPocketProvider_VerboseLogsBytesReceived(t *testing.T) {
+	audioData := bytes.Repeat([]byte("x"), 1024)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write(audioData); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	var buf bytes.Buffer
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		Log:     &buf,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
+			return echoCmd(ctx, "3.0")
+		},
+	}
+
+	if _, err := p.Synthesise(context.Background(), "text", filepath.Join(t.TempDir(), "out.mp3")); err != nil {
+		t.Fatal(err)
+	}
+
+	got := buf.String()
+	if !strings.Contains(got, "1024") {
+		t.Errorf("log should mention 1024 bytes received, got: %q", got)
 	}
 }

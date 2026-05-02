@@ -23,14 +23,19 @@ var generateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		verbose, _ := cmd.Flags().GetBool("verbose")
 		provider := &tts.PocketProvider{
 			BaseURL: viper.GetString("tts.url"),
+		}
+		if verbose {
+			provider.Log = cmd.ErrOrStderr()
 		}
 		return runGenerate(cmd.Context(), client, provider, viper.GetString("output.dir"))
 	},
 }
 
 func init() {
+	generateCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
 	rootCmd.AddCommand(generateCmd)
 }
 

@@ -31,8 +31,12 @@ var allCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		verbose, _ := cmd.Flags().GetBool("verbose")
 		provider := &tts.PocketProvider{
 			BaseURL: viper.GetString("tts.url"),
+		}
+		if verbose {
+			provider.Log = cmd.ErrOrStderr()
 		}
 		feedCfg := feed.Config{
 			Title:       viper.GetString("podcast.title"),
@@ -69,6 +73,7 @@ var allCmd = &cobra.Command{
 }
 
 func init() {
+	allCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
 	rootCmd.AddCommand(allCmd)
 }
 
