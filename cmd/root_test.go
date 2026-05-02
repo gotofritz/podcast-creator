@@ -208,6 +208,32 @@ func TestNormalizeOutputDir_EnvVarNotRebasedAgainstConfigDir(t *testing.T) {
 	}
 }
 
+func TestNewTTSProvider_MalformedURLReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("tts.url", "localhost:8000") // missing scheme
+
+	_, err := newTTSProvider()
+	if err == nil {
+		t.Fatal("expected error for malformed tts.url, got nil")
+	}
+	if !strings.Contains(err.Error(), "tts.url") {
+		t.Errorf("error should mention tts.url, got: %v", err)
+	}
+}
+
+func TestNewTTSProvider_TrailingSlashIsStripped(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("tts.url", "http://localhost:8000/")
+
+	p, err := newTTSProvider()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if strings.HasSuffix(p.BaseURL, "/") {
+		t.Errorf("BaseURL should not have trailing slash, got %q", p.BaseURL)
+	}
+}
+
 // TestNormalizeOutputDir_WiresIntoViper verifies that normalizeOutputDir reads
 // from and writes back to Viper, exercising the real config-file wiring.
 func TestNormalizeOutputDir_WiresIntoViper(t *testing.T) {

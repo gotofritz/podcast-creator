@@ -135,8 +135,18 @@ func runConfigDoctor(out io.Writer) error {
 	} else {
 		fmt.Fprintf(out, "  api_url:      %s  [OK]\n", joplinURL) //nolint:errcheck
 	}
-	fmt.Fprintf(out, "  tag_queued:   %s\n", viper.GetString("joplin.tag_queued"))    //nolint:errcheck
-	fmt.Fprintf(out, "  tag_published:%s\n", viper.GetString("joplin.tag_published")) //nolint:errcheck
+	if tq := viper.GetString("joplin.tag_queued"); tq != "" {
+		fmt.Fprintf(out, "  tag_queued:   %s  [OK]\n", tq) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "  tag_queued:   (not set)  [ERROR]") //nolint:errcheck
+		addErr("joplin.tag_queued is not set")
+	}
+	if tp := viper.GetString("joplin.tag_published"); tp != "" {
+		fmt.Fprintf(out, "  tag_published:%s  [OK]\n", tp) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "  tag_published:(not set)  [ERROR]") //nolint:errcheck
+		addErr("joplin.tag_published is not set")
+	}
 	if token := viper.GetString("joplin.api_token"); token != "" {
 		fmt.Fprintf(out, "  api_token:    set (%s...)\n", truncate(token, 8)) //nolint:errcheck
 	} else {

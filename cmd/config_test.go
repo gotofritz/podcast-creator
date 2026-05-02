@@ -624,6 +624,8 @@ func validDoctorConfig(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("joplin.api_token", "tok")
 	viper.Set("joplin.api_url", "http://localhost:41184")
+	viper.Set("joplin.tag_queued", "podcast:queued")
+	viper.Set("joplin.tag_published", "podcast:published")
 	viper.Set("tts.url", "http://localhost:8000")
 	viper.Set("output.dir", t.TempDir())
 }
@@ -707,5 +709,25 @@ func TestRunConfigDoctor_LegacyTTSVoiceFieldSuggestsMigration(t *testing.T) {
 	// Must detect the old key and tell the user what to change.
 	if !strings.Contains(combined, "tts.voice") {
 		t.Errorf("output should mention the legacy tts.voice key to guide migration, got:\n%s\n%v", out.String(), err)
+	}
+}
+
+func TestRunConfigDoctor_EmptyTagQueuedReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.tag_queued", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty joplin.tag_queued, got nil")
+	}
+}
+
+func TestRunConfigDoctor_EmptyTagPublishedReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.tag_published", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty joplin.tag_published, got nil")
 	}
 }

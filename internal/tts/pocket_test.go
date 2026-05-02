@@ -73,6 +73,34 @@ func TestPocketProvider_PostsTextToTTSEndpoint(t *testing.T) {
 	}
 }
 
+func TestPocketProvider_TrailingSlashInBaseURLSendsCorrectPath(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	p := &PocketProvider{
+		BaseURL: srv.URL + "/", // trailing slash
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
+			return echoCmd(ctx, "3.0")
+		},
+	}
+
+	if _, err := p.Synthesise(context.Background(), "text", filepath.Join(t.TempDir(), "out.mp3")); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/tts" {
+		t.Errorf("path: got %q, want /tts (trailing slash in BaseURL must not produce //tts)", gotPath)
+	}
+}
+
 func TestPocketProvider_WritesResponseBodyToOutPath(t *testing.T) {
 	audioData := []byte("fake mp3 audio bytes")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

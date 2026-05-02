@@ -47,13 +47,17 @@ func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (
 	form.Set("text", text)
 	encoded := strings.NewReader(form.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+"/tts", encoded)
+	endpoint, err := url.JoinPath(p.BaseURL, "tts")
+	if err != nil {
+		return 0, fmt.Errorf("build tts URL: %w", err)
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint, encoded)
 	if err != nil {
 		return 0, fmt.Errorf("build request: %w", err)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
-	p.logf("→ POST %s/tts (%d chars)", p.BaseURL, len(text))
+	p.logf("→ POST %s (%d chars)", endpoint, len(text))
 
 	resp, err := client.Do(req)
 	if err != nil {

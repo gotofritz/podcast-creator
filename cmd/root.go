@@ -48,7 +48,10 @@ func newTTSProvider() (*tts.PocketProvider, error) {
 		}
 		return nil, fmt.Errorf("tts.url is not set — add 'tts.url: http://localhost:8000' to your config.yaml")
 	}
-	return &tts.PocketProvider{BaseURL: rawURL}, nil
+	if err := validateHTTPURL(rawURL); err != nil {
+		return nil, fmt.Errorf("tts.url %w", err)
+	}
+	return &tts.PocketProvider{BaseURL: strings.TrimRight(rawURL, "/")}, nil
 }
 
 var rootCmd = &cobra.Command{
