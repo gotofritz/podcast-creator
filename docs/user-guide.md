@@ -65,6 +65,98 @@ For developer and contributor instructions see [developer-guide.md](developer-gu
    xattr -d com.apple.quarantine /usr/local/bin/podcast
    ```
 
+## Set up the TTS server
+
+`podcast generate` converts text to speech by talking to a small local server called
+**pocket-tts** that runs entirely on your Mac. You start it in a terminal window,
+leave it running in the background, and stop it when you are done for the day.
+
+### Step 1 — Install uv
+
+`uv` is a fast Python package manager. You only need it to run pocket-tts; you do not
+need to know Python.
+
+```bash
+brew install uv
+```
+
+Or, without Homebrew:
+
+```bash
+curl -LsSf https://astral.sh/uv/install.sh | sh
+```
+
+### Step 2 — Start the server
+
+Open a **new terminal window** (you will leave this one open while you work) and run:
+
+```bash
+uvx pocket-tts serve --voice alba
+```
+
+**First run only:** the model weights (~a few hundred MB) are downloaded automatically
+from Hugging Face. This can take a couple of minutes depending on your connection.
+Subsequent starts are instant.
+
+When the server is ready you will see output like:
+
+```
+INFO:     Uvicorn running on http://0.0.0.0:8000 (Press CTRL+C to quit)
+```
+
+### Step 3 — Verify it is running
+
+Open `http://localhost:8000` in your browser. You should see the pocket-tts web
+interface where you can test voices interactively.
+
+### Available voices
+
+| Voice | Character |
+|---|---|
+| `alba` | Female |
+| `anna` | Female |
+| `jane` | Female |
+| `mary` | Female |
+| `eve` | Female |
+| `vera` | Female |
+| `marius` | Male |
+| `jean` | Male |
+| `paul` | Male |
+| `george` | Male |
+| `charles` | Male |
+| `michael` | Male |
+
+Pass any voice name with `--voice`:
+
+```bash
+uvx pocket-tts serve --voice jane
+```
+
+### Workflow: server + podcast tool
+
+The server and the `podcast` command run in **separate terminal windows**:
+
+| Window | What runs there |
+|---|---|
+| Terminal A | `uvx pocket-tts serve --voice alba` — leave open |
+| Terminal B | `podcast generate`, `podcast all`, etc. |
+
+Stop the server when you are done: switch to Terminal A and press **Ctrl+C**.
+
+### Changing the server address
+
+By default the server listens on `http://localhost:8000`, which matches the default
+`tts.url` in `config.yaml`. If you need a different port:
+
+```bash
+# start on a different port
+uvx pocket-tts serve --voice alba --port 9000
+
+# update config.yaml to match
+tts:
+  url: http://localhost:9000
+```
+
 ## First-time setup
 
 ### 1. Set up your GitHub Pages audio repository

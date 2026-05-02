@@ -100,6 +100,22 @@ export JOPLIN_API_TOKEN=your_token_here
 
 ## Local testing
 
+### Starting the TTS server
+
+pocket-tts must be running in a separate terminal before you call `podcast generate`.
+The first invocation downloads model weights from Hugging Face automatically.
+
+```bash
+uvx pocket-tts serve --voice alba
+```
+
+The server starts at `http://localhost:8000`, matching the default `tts.url` in
+`config.yaml`. To use a different port, pass `--port` and update `tts.url` accordingly.
+
+Available voices: `alba`, `anna`, `jane`, `mary`, `eve`, `vera`, `marius`, `jean`,
+`paul`, `george`, `charles`, `michael`, and others — see the
+[pocket-tts README](https://github.com/kyutai-labs/pocket-tts) for the full list.
+
 **Check audio** — open any `.mp3` in `output/` directly in Finder or QuickLook.
 
 **Check the feed** — start a local HTTP server:
