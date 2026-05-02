@@ -2,7 +2,6 @@ package tts
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -27,16 +26,17 @@ func echoCmd(ctx context.Context, s string) *osexec.Cmd {
 }
 
 func TestPocketProvider_PostsTextToTTSEndpoint(t *testing.T) {
-	var gotMethod, gotPath string
-	var gotBody map[string]string
+	var gotMethod, gotPath, gotContentType, gotText string
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		gotMethod = r.Method
 		gotPath = r.URL.Path
-		if err := json.NewDecoder(r.Body).Decode(&gotBody); err != nil {
+		gotContentType = r.Header.Get("Content-Type")
+		if err := r.ParseForm(); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
+		gotText = r.FormValue("text")
 		if _, err := w.Write([]byte("fake audio")); err != nil {
 			t.Errorf("write response: %v", err)
 		}
@@ -61,8 +61,11 @@ func TestPocketProvider_PostsTextToTTSEndpoint(t *testing.T) {
 	if gotPath != "/tts" {
 		t.Errorf("path: got %q, want /tts", gotPath)
 	}
-	if gotBody["text"] != "Hello world." {
-		t.Errorf("body text: got %q, want %q", gotBody["text"], "Hello world.")
+	if gotContentType != "application/x-www-form-urlencoded" {
+		t.Errorf("Content-Type: got %q, want application/x-www-form-urlencoded", gotContentType)
+	}
+	if gotText != "Hello world." {
+		t.Errorf("form text: got %q, want %q", gotText, "Hello world.")
 	}
 }
 

@@ -1,13 +1,12 @@
 package tts
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"os"
 	osexec "os/exec"
 	"strconv"
@@ -35,16 +34,15 @@ func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (
 		exec = osexec.CommandContext
 	}
 
-	body, err := json.Marshal(map[string]string{"text": text})
-	if err != nil {
-		return 0, fmt.Errorf("marshal request: %w", err)
-	}
+	form := url.Values{}
+	form.Set("text", text)
+	encoded := strings.NewReader(form.Encode())
 
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+"/tts", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.BaseURL+"/tts", encoded)
 	if err != nil {
 		return 0, fmt.Errorf("build request: %w", err)
 	}
-	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	resp, err := client.Do(req)
 	if err != nil {
