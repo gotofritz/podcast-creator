@@ -2,7 +2,7 @@
 
 # Build the binary
 build:
-	go build -o bin/podcast ./...
+	go build -o bin/podcast .
 
 # Run all tests
 test:
