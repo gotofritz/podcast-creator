@@ -563,6 +563,40 @@ func TestPublish_CommitMadeFalseOnCleanTree(t *testing.T) {
 	}
 }
 
+// TestPublish_ResetsIndexWhenCommitFails verifies that Publish runs git reset to
+// unstage files after a git commit failure. Without this, the generated files
+// remain staged in the index even after the working-tree rollback performed by
+// runAll, and a subsequent manual git commit can accidentally publish the
+// rolled-back batch.
+func TestPublish_ResetsIndexWhenCommitFails(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	var resetCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			return simulateStagedChanges()
+		}
+		if name == "git" && len(args) > 0 && args[0] == "commit" {
+			return errors.New("simulated: user.email not configured")
+		}
+		if name == "git" && len(args) > 0 && args[0] == "reset" {
+			resetCalled = true
+		}
+		return nil
+	}
+
+	_, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
+	if err == nil {
+		t.Fatal("expected commit error, got nil")
+	}
+	if !resetCalled {
+		t.Error("Publish must run git reset to unstage files when git commit fails — otherwise a manual commit can publish rolled-back files")
+	}
+}
+
 // makeGitDir creates a minimal .git directory so Publish's repo check passes.
 func makeGitDir(dir string) error {
 	return os.Mkdir(dir+"/.git", 0755)

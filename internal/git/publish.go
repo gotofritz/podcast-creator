@@ -72,6 +72,14 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 		}
 		// Staged changes are present — commit them before pushing.
 		if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
+			// git add -A already staged the generated files. Unstage them so the
+			// index matches HEAD again (or is empty on an unborn repo); without
+			// this a subsequent manual commit would publish the rolled-back batch.
+			if isUnbornHead(dir) {
+				_ = run(ctx, dir, "git", "rm", "--cached", "-r", ".")
+			} else {
+				_ = run(ctx, dir, "git", "reset", "HEAD")
+			}
 			return false, err
 		}
 		commitMade = true
