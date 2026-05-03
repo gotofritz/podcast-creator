@@ -237,11 +237,12 @@ for i := 0; i < 2; i++ {
 }
 ```
 
-Retry on: network errors, non-200 responses, malformed JSON, `ErrSuspiciousOutput`
+Retry on: network errors, 5xx responses, malformed JSON, `ErrSuspiciousOutput`
 (a different generation may pass validation where the first did not).
 
-Do not retry on: `context.Canceled` or `context.DeadlineExceeded` — the caller
-has explicitly signalled stop.
+Do not retry on: 4xx responses (bad request, wrong endpoint, auth failure — these
+are configuration errors, not transient failures; retrying wastes time and hides
+the real problem), `context.Canceled`, or `context.DeadlineExceeded`.
 
 #### Timeout
 Use both mechanisms — they cover different failure modes:
@@ -271,8 +272,10 @@ Table-driven cases:
 - Response content has leading/trailing whitespace → stripped before returning.
 - Context cancellation → request aborted, no retry.
 - `TimeoutSecs: 0` → defaults to 60.
-- Server fails first attempt, succeeds second → success returned, two requests observed.
-- Server fails both attempts → error returned.
+- Server returns 500 on first attempt, succeeds on second → success returned, two requests observed.
+- Server returns 500 on both attempts → error returned.
+- Server returns 400 → error returned immediately, no retry attempted.
+- Server returns 404 → error returned immediately, no retry attempted.
 - Server that never responds + short `TimeoutSecs` → times out and error returned (verifies `Client.Timeout` is wired independently of `ctx`).
 - `Log` set to a `bytes.Buffer` → buffer receives output for each log site (request, response, validation failure, retry, fallback); exact format not asserted.
 - `cfg.Model == ""` → request body contains `"model":"default"`.
