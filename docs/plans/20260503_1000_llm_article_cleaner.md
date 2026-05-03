@@ -146,6 +146,31 @@ func (NoOpCleaner) Clean(_ context.Context, markdown string) (string, error) {
 
 Create `internal/cleaner/llm.go`.
 
+#### Logging
+
+Add a `Log io.Writer` field — nil by default (silent); set to `os.Stderr`
+when `--verbose` is active. Matches the pattern in `internal/tts/pocket.go`.
+
+```go
+type LLMCleaner struct {
+    cfg Config
+    Log io.Writer // nil = silent; set to os.Stderr for verbose output
+}
+```
+
+Log these events, never to stdout:
+
+| Event | Fields |
+|---|---|
+| Request sent | attempt number, input size (chars) |
+| Response received | HTTP status, response size (chars), duration |
+| Validation failed | which check, reason string |
+| Retry triggered | attempt number |
+| Fallback triggered | reason (`ErrSuspiciousOutput` or other error) |
+
+Format: single line per event, `→` prefix for requests, `←` for responses
+(matches pocket-tts conventions).
+
 #### Request shape
 POST to `{endpoint}/v1/chat/completions` with JSON body:
 ```json
@@ -241,6 +266,7 @@ Table-driven cases:
 - Server fails first attempt, succeeds second → success returned, two requests observed.
 - Server fails both attempts → error returned.
 - Server that never responds + short `TimeoutSecs` → times out and error returned (verifies `Client.Timeout` is wired independently of `ctx`).
+- `Log` set to a `bytes.Buffer` → buffer receives output for each log site (request, response, validation failure, retry, fallback); exact format not asserted.
 - `cfg.Model == ""` → request body contains `"model":"default"`.
 - Any `cfg.Model` value → request body always contains `"stream":false`.
 
@@ -349,7 +375,8 @@ In `cmd/generate.go` and `cmd/all.go`:
 2. Construct `cleaner.Config` and call `cleaner.New(cfg)`.
 3. Pass resulting `Cleaner` to `markdown.ParseWithCleaner`.
 4. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config.
-5. On `errors.Is(err, cleaner.ErrSuspiciousOutput)`: log a warning to stderr and continue with the uncleaned text rather than aborting the episode.
+5. Set `LLMCleaner.Log = os.Stderr` when `--verbose` is active (same flag already used for pocket-tts verbosity).
+6. On `errors.Is(err, cleaner.ErrSuspiciousOutput)`: log a warning to stderr and continue with the uncleaned text rather than aborting the episode.
 
 Update `config.yaml` with commented-out cleaner block:
 ```yaml
