@@ -264,8 +264,16 @@ var ErrSuspiciousOutput = errors.New("suspicious output from cleaner")
 1. `len(strings.TrimSpace(output)) == 0` → empty output.
 2. `float64(len(output))/float64(len(input)) < MinOutputRatio` → too short.
 3. `output == input` → unchanged (model did nothing).
+4. Output begins with a preamble line — first non-empty line ends with `:` or
+   matches a known meta-opener pattern (e.g. "Here is", "Sure!", "Certainly").
+   These pass checks 1–3 but would cause TTS to read a meta-sentence aloud.
 
 Returns `ErrSuspiciousOutput` (wrapped with a reason string) on any failure, nil otherwise.
+
+**Why not strip the preamble instead?** Detecting reliably where a preamble ends
+and the article begins is as hard as the original problem. Failing validation and
+retrying is simpler and reuses the mechanism already in place; a second generation
+usually complies.
 
 `LLMCleaner.Clean` calls `validate` after parsing the response. On failure it returns
 `return markdown, fmt.Errorf("cleaner: %w", ErrSuspiciousOutput)` — the **original**
@@ -276,6 +284,10 @@ markdown, not the suspicious output.
 - Output at exactly 19% of input length → error.
 - Output at exactly 20% of input length → no error.
 - Output identical to input → error.
+- Output starts with `"Here is the cleaned article:\n\n..."` → error.
+- Output starts with `"Sure! Here's the article:\n\n..."` → error.
+- Output starts with a normal paragraph → no error.
+- Output starts with a markdown heading (`#`) → no error.
 - Clean output passing all checks → no error.
 
 `llm_test.go` — add cases verifying that `LLMCleaner.Clean` propagates `ErrSuspiciousOutput`
