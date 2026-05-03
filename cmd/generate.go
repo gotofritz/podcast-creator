@@ -138,6 +138,16 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 					slug, outPath, metaPath,
 				)
 			}
+			// Guard against a Joplin-title-only change on notes without a
+			// markdown heading. SpeakableText prepends "The following article is
+			// titled <title>." so a changed title produces different audio even
+			// when the body hash is unchanged.
+			if existing.Title != article.Title {
+				return nil, nil, fmt.Errorf(
+					"note title changed since last synthesis (slug %q) — delete %s and %s to regenerate",
+					slug, outPath, metaPath,
+				)
+			}
 			// Files belong to this note and the content is unchanged. Mark the
 			// task so Phase 2 skips synthesis and reuses the existing files.
 			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, alreadySynthesised: true})

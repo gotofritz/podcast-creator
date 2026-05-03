@@ -59,20 +59,21 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
 		return false, fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
 	}
+	// Snapshot the index before staging so that a failed rollback restores only
+	// the pre-existing staged state, not a blank slate. Without this, git reset
+	// HEAD after git add -A would clear any changes the user had already staged
+	// before running Publish, silently discarding unrelated in-progress work.
+	priorTree := captureIndexTree(ctx, dir)
 	if err := run(ctx, dir, "git", "add", "-A"); err != nil {
 		return false, err
 	}
-	// Any failure after git-add and before a successful commit must reset the
-	// index so it matches the working tree again. Without this, runAll removes
-	// the generated files from disk while they remain staged; a subsequent
-	// manual git commit would publish the rolled-back batch.
+	// Any failure after git-add and before a successful commit must restore the
+	// index so it matches the pre-Publish state again. Without this, runAll
+	// removes the generated files from disk while they remain staged; a
+	// subsequent manual git commit would publish the rolled-back batch.
 	defer func() {
 		if outErr != nil && !commitMade {
-			if isUnbornHead(dir) {
-				_ = run(ctx, dir, "git", "rm", "--cached", "-r", ".")
-			} else {
-				_ = run(ctx, dir, "git", "reset", "HEAD")
-			}
+			restoreIndex(ctx, dir, priorTree, run)
 		}
 	}()
 	// git diff --cached --quiet exits 0 when the index is clean (nothing to
@@ -97,6 +98,37 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 		return commitMade, nil
 	}
 	return commitMade, run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
+}
+
+// captureIndexTree runs git write-tree and returns the SHA of the tree object
+// that represents the current index. It uses exec directly (not the injectable
+// RunFunc) so the snapshot is taken even in test environments where RunFunc is
+// mocked. Returns "" when git is unavailable or the directory is not a real
+// repository; callers must fall back to a full index reset in that case.
+func captureIndexTree(ctx context.Context, dir string) string {
+	cmd := exec.CommandContext(ctx, "git", "write-tree")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// restoreIndex restores the git index to the tree captured by captureIndexTree.
+// When priorTree is empty (captureIndexTree failed), it falls back to resetting
+// the entire index, which is the behaviour that existed before the snapshot
+// approach was introduced.
+func restoreIndex(ctx context.Context, dir, priorTree string, run RunFunc) {
+	if priorTree != "" {
+		_ = run(ctx, dir, "git", "read-tree", priorTree)
+		return
+	}
+	if isUnbornHead(dir) {
+		_ = run(ctx, dir, "git", "rm", "--cached", "-r", ".")
+	} else {
+		_ = run(ctx, dir, "git", "reset", "HEAD")
+	}
 }
 
 // isUnbornHead reports whether dir's repository has no commits yet (HEAD is a

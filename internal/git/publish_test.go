@@ -630,6 +630,68 @@ func TestPublish_ResetsIndexWhenCommitFails(t *testing.T) {
 	}
 }
 
+// TestPublish_PreservesPreExistingStagedChangesOnRollback verifies that when
+// Publish rolls back after a commit failure, files the user had already staged
+// before calling Publish remain staged. The old "git reset HEAD" approach
+// cleared the entire index, losing pre-existing staged changes.
+func TestPublish_PreservesPreExistingStagedChangesOnRollback(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git binary not found: " + err.Error())
+	}
+
+	dir := t.TempDir()
+	ctx := context.Background()
+	mustGit := func(args ...string) {
+		t.Helper()
+		cmd := exec.CommandContext(ctx, "git", args...)
+		cmd.Dir = dir
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	mustGit("init")
+	mustGit("config", "user.email", "test@test.com")
+	mustGit("config", "user.name", "Test")
+	mustGit("config", "commit.gpgsign", "false")
+	mustGit("commit", "--allow-empty", "-m", "init")
+
+	// Pre-stage a file that Publish must not disturb during its rollback.
+	preStagedPath := filepath.Join(dir, "pre-staged.txt")
+	if err := os.WriteFile(preStagedPath, []byte("content"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mustGit("add", "pre-staged.txt")
+
+	// Also write a new episode file that Publish should stage and then roll back.
+	if err := os.WriteFile(filepath.Join(dir, "episode.mp3"), []byte("audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// fakeRun: use the real git binary for everything except commit, which fails.
+	fakeRun := func(ctx context.Context, runDir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "commit" {
+			return errors.New("simulated commit failure")
+		}
+		return DefaultRun(ctx, runDir, name, args...)
+	}
+
+	if _, pubErr := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); pubErr == nil {
+		t.Fatal("expected commit error, got nil")
+	}
+
+	staged, err := exec.CommandContext(ctx, "git", "-C", dir, "diff", "--cached", "--name-only").Output()
+	if err != nil {
+		t.Fatalf("git diff --cached: %v", err)
+	}
+	// pre-staged.txt must still be staged; episode.mp3 must not be.
+	if !strings.Contains(string(staged), "pre-staged.txt") {
+		t.Errorf("pre-existing staged file must remain staged after rollback, got: %q", string(staged))
+	}
+	if strings.Contains(string(staged), "episode.mp3") {
+		t.Errorf("newly-staged file must be unstaged after rollback, got: %q", string(staged))
+	}
+}
+
 // makeGitDir creates a minimal .git directory so Publish's repo check passes.
 func makeGitDir(dir string) error {
 	return os.Mkdir(dir+"/.git", 0755)

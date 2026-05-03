@@ -616,6 +616,33 @@ func TestGenerateAssets_FailsIfBodyHashMissing(t *testing.T) {
 	}
 }
 
+// TestGenerateAssets_FailsIfTitleChangedWithoutMarkdownHeading verifies that
+// when a note has no markdown heading (so article.Title comes from note.Title),
+// changing the Joplin title without changing the body is detected as stale even
+// when the slug stays the same. Without this check the old MP3 — which includes
+// "The following article is titled OldTitle." in the spoken intro — would be
+// reused silently for an episode advertised under the new title in the feed.
+func TestGenerateAssets_FailsIfTitleChangedWithoutMarkdownHeading(t *testing.T) {
+	dir := t.TempDir()
+	// Synthesised under Joplin title "My Article"; body has no markdown heading
+	// so the title was sourced from note.Title.
+	const body = "Some content without a heading."
+	writeEpisodeFiles(t, dir, "my-article", "n1", "My Article", body)
+
+	// Joplin title has changed; "My Article!" slugifies to the same "my-article".
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "My Article!", Body: body},
+	}}
+
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when Joplin title changed but body unchanged (no markdown heading), got nil")
+	}
+	if !strings.Contains(err.Error(), "my-article") {
+		t.Errorf("error should mention the slug so the user knows what to delete, got: %v", err)
+	}
+}
+
 // TestGenerateAssets_FailsIfNoteHasOldSlugFiles verifies the "publish
 // succeeded, tag failed, note renamed before retry" scenario. The old *.mp3
 // and *.meta.yaml are committed to git under slug A; the note is then renamed
