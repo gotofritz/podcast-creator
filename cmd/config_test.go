@@ -641,16 +641,21 @@ func TestRunConfigDoctor_ShowsTTSURL(t *testing.T) {
 }
 
 // validDoctorConfig sets all required fields so individual tests can override
-// exactly the one field they are exercising.
+// exactly the one field they are exercising. The output.dir is a temp directory
+// with a .git subdirectory so the git-repo check passes.
 func validDoctorConfig(t *testing.T) {
 	t.Helper()
 	t.Cleanup(viper.Reset)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0755); err != nil {
+		t.Fatalf("create .git in temp dir: %v", err)
+	}
 	viper.Set("joplin.api_token", "tok")
 	viper.Set("joplin.api_url", "http://localhost:41184")
 	viper.Set("joplin.tag_queued", "podcast:queued")
 	viper.Set("joplin.tag_published", "podcast:published")
 	viper.Set("tts.url", "http://localhost:8000")
-	viper.Set("output.dir", t.TempDir())
+	viper.Set("output.dir", dir)
 }
 
 func TestRunConfigDoctor_EmptyJoplinURLReturnsError(t *testing.T) {
@@ -752,5 +757,35 @@ func TestRunConfigDoctor_EmptyTagPublishedReturnsError(t *testing.T) {
 	var out strings.Builder
 	if err := runConfigDoctor(&out); err == nil {
 		t.Fatal("expected error for empty joplin.tag_published, got nil")
+	}
+}
+
+func TestRunConfigDoctor_OutputDirNotGitRepoReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	// Replace output.dir with a plain directory that has no .git inside.
+	plainDir := t.TempDir()
+	viper.Set("output.dir", plainDir)
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	if err == nil {
+		t.Fatal("expected error when output.dir exists but contains no .git, got nil")
+	}
+	combined := out.String() + err.Error()
+	if !strings.Contains(combined, ".git") {
+		t.Errorf("error should mention .git, got:\n%s\n%v", out.String(), err)
+	}
+}
+
+func TestRunConfigDoctor_OutputDirIsGitRepoShowsOK(t *testing.T) {
+	validDoctorConfig(t)
+	// validDoctorConfig creates a temp dir with .git, so this should pass cleanly.
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err != nil {
+		t.Errorf("expected no error for valid git repo output.dir, got: %v\noutput:\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "[OK]") {
+		t.Errorf("expected [OK] for output.dir, got:\n%s", out.String())
 	}
 }

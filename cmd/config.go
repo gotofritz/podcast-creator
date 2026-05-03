@@ -180,7 +180,12 @@ func runConfigDoctor(out io.Writer) error {
 		fmt.Fprintf(out, "  dir: %s  [ERROR: not a directory]\n", dir) //nolint:errcheck
 		addErr(fmt.Sprintf("output.dir %q exists but is not a directory", dir))
 	} else if err == nil {
-		fmt.Fprintf(out, "  dir: %s  [OK]\n", dir) //nolint:errcheck
+		if _, gitErr := os.Stat(filepath.Join(dir, ".git")); gitErr != nil {
+			fmt.Fprintf(out, "  dir: %s  [ERROR: not a git repository]\n", dir) //nolint:errcheck
+			addErr(fmt.Sprintf("output.dir %q exists but contains no .git — publish requires a git repository root", dir))
+		} else {
+			fmt.Fprintf(out, "  dir: %s  [OK]\n", dir) //nolint:errcheck
+		}
 	} else {
 		fmt.Fprintf(out, "  dir: %s  [WARN: not found — will be created on first run]\n", dir) //nolint:errcheck
 	}
