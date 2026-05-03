@@ -176,6 +176,8 @@ chrome that is not part of the article body.
 
 Return ONLY the article body as clean markdown prose. Do not add any
 explanation, preamble, or commentary. Do not alter the article's wording.
+Preserve paragraph structure, headings, and lists where they are part of the article content.
+Remove repeated navigation text and boilerplate even if it appears multiple times.
 Strip all non-content elements.
 ```
 
