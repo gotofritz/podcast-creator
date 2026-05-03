@@ -76,9 +76,9 @@ Use --global to write to ~/.podcast/config.yaml instead (useful as a fallback
 for settings shared across multiple podcasts).
 
 Use --interactive to be prompted for the most-used settings (podcast
-metadata, TTS voice/rate, output directory, publish branch). Advanced
-fields such as tts.provider and joplin.* are written with their defaults
-and can be edited in the generated file afterwards.`,
+metadata, pocket-tts server URL, output directory, publish branch). Advanced
+fields such as joplin.* are written with their defaults and can be edited
+in the generated file afterwards.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		global, _ := cmd.Flags().GetBool("global")
 		interactive, _ := cmd.Flags().GetBool("interactive")
