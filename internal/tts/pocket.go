@@ -90,10 +90,17 @@ func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (
 
 	runErr := ffmpegCmd.Run()
 	fi, _ := tmp.Stat()
-	_ = tmp.Close()
+	// Close must be checked before Rename: a write failure that only surfaces
+	// on flush (e.g. ENOSPC) is reported here, not by ffmpegCmd.Run(). Renaming
+	// a partially-written temp file would silently corrupt the MP3.
+	closeErr := tmp.Close()
 	if runErr != nil {
 		_ = os.Remove(tmpPath)
 		return 0, fmt.Errorf("ffmpeg convert: %w", runErr)
+	}
+	if closeErr != nil {
+		_ = os.Remove(tmpPath)
+		return 0, fmt.Errorf("close temp mp3: %w", closeErr)
 	}
 
 	if fi != nil {
