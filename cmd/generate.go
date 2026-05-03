@@ -203,10 +203,13 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 	}
 	for i, id := range ids {
 		if err := client.AddTag(ctx, id, tagPublished); err != nil {
-			// Notes 0..i-1 are already marked published in Joplin; preserve
-			// their files. Notes i..N-1 were never tagged; remove their files
-			// so the next run isn't blocked by the existing-file conflict check.
-			for j := i; j < len(noteFiles); j++ {
+			// Notes 0..i-1 are definitively tagged; preserve their files.
+			// Note i is uncertain: AddTag is an HTTP POST that can succeed
+			// server-side before the response fails, so the tag may have been
+			// applied. Preserve its files too; the alreadySynthesised check
+			// handles retries. Notes i+1..N-1 were never touched; remove their
+			// files so the batch can be retried without a conflict check error.
+			for j := i + 1; j < len(noteFiles); j++ {
 				for _, f := range noteFiles[j] {
 					_ = os.Remove(f)
 				}

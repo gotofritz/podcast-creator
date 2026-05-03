@@ -391,18 +391,20 @@ func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	}
 }
 
-// TestGenerateCmd_RollsBackFilesWhenNoTagsSucceed verifies that generated files
-// are removed when the very first AddTag call fails (zero notes were tagged).
-// No note has been marked published yet, so the files are safe to remove and
-// the batch can be retried cleanly once the transient error is resolved.
-func TestGenerateCmd_RollsBackFilesWhenNoTagsSucceed(t *testing.T) {
+// TestGenerateCmd_PreservesCurrentNoteFilesWhenAddTagFails verifies that when
+// AddTag returns an error for note i, the files for note i are preserved rather
+// than deleted. AddTag is an HTTP POST: the server may apply the tag and then
+// the response may fail to arrive (network drop, timeout). In that case the
+// note leaves the queue, and deleting its local files would permanently lose
+// the episode. The alreadySynthesised path handles retries when files exist.
+func TestGenerateCmd_PreservesCurrentNoteFilesWhenAddTagFails(t *testing.T) {
 	dir := t.TempDir()
 	fakeJoplin := &fakeClient{
 		queuedNotes: []joplin.Note{
 			{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 		},
 		addTagErr:       errors.New("simulated tag failure"),
-		addTagFailAfter: 0, // fail immediately — zero notes tagged
+		addTagFailAfter: 0, // fail immediately — server may still have applied the tag
 	}
 
 	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
@@ -410,20 +412,18 @@ func TestGenerateCmd_RollsBackFilesWhenNoTagsSucceed(t *testing.T) {
 		t.Fatal("expected error from AddTag failure, got nil")
 	}
 
-	entries, _ := os.ReadDir(dir)
-	if len(entries) != 0 {
-		names := make([]string, len(entries))
-		for i, e := range entries {
-			names[i] = e.Name()
+	for _, name := range []string{"rust-wins.mp3", "rust-wins.meta.yaml"} {
+		if _, statErr := os.Stat(filepath.Join(dir, name)); statErr != nil {
+			t.Errorf("file %s must be preserved when AddTag fails (server may have applied the tag): %v", name, statErr)
 		}
-		t.Errorf("expected files rolled back when zero notes tagged, found: %v", names)
 	}
 }
 
 // TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure verifies that when
-// AddTag succeeds for note N but fails for note N+1, only note N's files are
-// preserved. Note N is already marked published in Joplin and cannot be
-// regenerated; note N+1 was never tagged so its files can be safely removed.
+// AddTag succeeds for note N and fails for note N+1, both notes' files are
+// preserved. Note N is definitively tagged; note N+1 may also have been tagged
+// on the server (AddTag is a POST that can succeed server-side before the
+// response fails). The alreadySynthesised path handles the retry for note N+1.
 func TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure(t *testing.T) {
 	dir := t.TempDir()
 	fakeJoplin := &fakeClient{
@@ -440,16 +440,57 @@ func TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure(t *testing.T) {
 		t.Fatal("expected error from partial AddTag failure, got nil")
 	}
 
-	// n1 was tagged — its files must be preserved (deleting would lose the episode).
+	// n1: definitively tagged — must be preserved.
 	for _, name := range []string{"article-one.mp3", "article-one.meta.yaml"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-			t.Errorf("n1 file %s must be preserved (note already tagged in Joplin), got: %v", name, err)
+		if _, statErr := os.Stat(filepath.Join(dir, name)); statErr != nil {
+			t.Errorf("n1 file %s must be preserved (note tagged in Joplin), got: %v", name, statErr)
 		}
 	}
-	// n2 was not tagged — its files must be removed so the batch can be retried.
+	// n2: AddTag error — server may have applied the tag; must also be preserved.
 	for _, name := range []string{"article-two.mp3", "article-two.meta.yaml"} {
-		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
-			t.Errorf("n2 file %s must be removed (note never tagged), but it still exists", name)
+		if _, statErr := os.Stat(filepath.Join(dir, name)); statErr != nil {
+			t.Errorf("n2 file %s must be preserved (AddTag may have succeeded on server), got: %v", name, statErr)
+		}
+	}
+}
+
+// TestGenerateCmd_RollsBackSubsequentNotesOnAddTagError verifies that only
+// notes whose AddTag was never called have their files removed. When AddTag
+// fails for note i, notes i+1..N-1 are definitively untagged and their files
+// are rolled back so the batch can be retried cleanly.
+func TestGenerateCmd_RollsBackSubsequentNotesOnAddTagError(t *testing.T) {
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
+			{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
+			{ID: "n3", Title: "Article Three", Body: "# Article Three\n\nContent."},
+		},
+		addTagErr:       errors.New("simulated tag failure"),
+		addTagFailAfter: 1, // n1 succeeds, n2 fails
+	}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error from AddTag failure, got nil")
+	}
+
+	// n1: definitively tagged — must be preserved.
+	for _, name := range []string{"article-one.mp3", "article-one.meta.yaml"} {
+		if _, statErr := os.Stat(filepath.Join(dir, name)); statErr != nil {
+			t.Errorf("n1 file %s must be preserved (note tagged), got: %v", name, statErr)
+		}
+	}
+	// n2: AddTag error — may have been tagged server-side; must be preserved.
+	for _, name := range []string{"article-two.mp3", "article-two.meta.yaml"} {
+		if _, statErr := os.Stat(filepath.Join(dir, name)); statErr != nil {
+			t.Errorf("n2 file %s must be preserved (AddTag may have succeeded on server), got: %v", name, statErr)
+		}
+	}
+	// n3: AddTag never called — definitively untagged; must be rolled back.
+	for _, name := range []string{"article-three.mp3", "article-three.meta.yaml"} {
+		if _, statErr := os.Stat(filepath.Join(dir, name)); statErr == nil {
+			t.Errorf("n3 file %s must be removed (AddTag never called for this note)", name)
 		}
 	}
 }
