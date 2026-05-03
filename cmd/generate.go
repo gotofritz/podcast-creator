@@ -159,21 +159,18 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 // runGenerate is the implementation for the standalone 'generate' command.
 // It calls runGenerateAssets and immediately tags every processed note as
-// published. If tagging fails, created files are rolled back so the batch
-// can be retried cleanly.
-func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (outErr error) {
+// published.
+//
+// Files are intentionally NOT rolled back on tag failure: by the time AddTag
+// is called, some notes may already be marked published in Joplin and will no
+// longer appear in ListQueuedNotes. Deleting their files would lose those
+// episodes permanently.
+func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
 	tagPublished := viper.GetString("joplin.tag_published")
-	ids, createdFiles, err := runGenerateAssets(ctx, client, provider, outputDir)
+	ids, _, err := runGenerateAssets(ctx, client, provider, outputDir)
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if outErr != nil {
-			for _, f := range createdFiles {
-				_ = os.Remove(f)
-			}
-		}
-	}()
 	for _, id := range ids {
 		if err := client.AddTag(ctx, id, tagPublished); err != nil {
 			return fmt.Errorf("add tag %s: %w", id, err)

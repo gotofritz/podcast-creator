@@ -81,24 +81,31 @@ func init() {
 
 // runAll executes the pipeline: generate assets → build feed → publish → tag.
 // Tagging is the last step so that Joplin notes are only marked published once
-// the site is live. On feed or publish failure the generated files are rolled
-// back so the batch can be retried without hitting stale-file conflicts.
-func runAll(r allRunner) (outErr error) {
+// the site is live.
+//
+// Feed and publish failures roll back generated files so the batch can be
+// retried cleanly — no note has been tagged yet at those points, so removal is
+// safe. Tag failures do NOT roll back: some notes may already be marked
+// published in Joplin and will no longer appear in ListQueuedNotes, so deleting
+// their files would lose those episodes permanently.
+func runAll(r allRunner) error {
 	ids, createdFiles, err := r.generateAssets()
 	if err != nil {
 		return err
 	}
-	defer func() {
-		if outErr != nil {
-			for _, f := range createdFiles {
-				_ = os.Remove(f)
-			}
+
+	rollback := func() {
+		for _, f := range createdFiles {
+			_ = os.Remove(f)
 		}
-	}()
+	}
+
 	if err := r.feed(); err != nil {
+		rollback()
 		return err
 	}
 	if err := r.publish(); err != nil {
+		rollback()
 		return err
 	}
 	return r.tag(ids)

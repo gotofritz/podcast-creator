@@ -174,3 +174,32 @@ func TestAllCmd_RollsBackFilesOnPublishFailure(t *testing.T) {
 		t.Errorf("expected files rolled back after publish failure, found: %v", names)
 	}
 }
+
+// TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
+// removed when the tag step fails. By the time tag runs, some notes may already
+// be marked published in Joplin; rolling back their files would leave those
+// episodes permanently lost because the notes will never reappear in the queue.
+func TestAllCmd_PreservesFilesOnTagFailure(t *testing.T) {
+	dir := t.TempDir()
+	mp3Path := filepath.Join(dir, "article-three.mp3")
+	metaPath := filepath.Join(dir, "article-three.meta.yaml")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, []string, error) {
+			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
+			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
+			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+		},
+		feed:    func() error { return nil },
+		publish: func() error { return nil },
+		tag:     func(ids []string) error { return errors.New("tag failed") },
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) == 0 {
+		t.Error("generated files must be preserved when tag fails — notes may already be marked published in Joplin")
+	}
+}

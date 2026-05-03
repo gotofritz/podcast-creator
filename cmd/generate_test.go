@@ -384,10 +384,11 @@ func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	}
 }
 
-// TestGenerateCmd_RollsBackFilesOnAddTagFailure verifies that when AddTag fails
-// after successful synthesis, all generated MP3 and meta files are removed so
-// the next invocation can reprocess the batch without hitting stale output.
-func TestGenerateCmd_RollsBackFilesOnAddTagFailure(t *testing.T) {
+// TestGenerateCmd_PreservesFilesOnAddTagFailure verifies that generated MP3 and
+// meta files are NOT removed when AddTag fails. Deleting them would lose
+// episodes for any note already tagged published in Joplin, because that note
+// will no longer appear in ListQueuedNotes and can never be regenerated.
+func TestGenerateCmd_PreservesFilesOnAddTagFailure(t *testing.T) {
 	dir := t.TempDir()
 	fakeJoplin := &fakeClient{
 		queuedNotes: []joplin.Note{
@@ -402,17 +403,7 @@ func TestGenerateCmd_RollsBackFilesOnAddTagFailure(t *testing.T) {
 	}
 
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 0 {
-		names := make([]string, len(entries))
-		for i, e := range entries {
-			names[i] = e.Name()
-		}
-		t.Errorf("expected files rolled back after AddTag failure, found: %v", names)
-	}
-
-	// Retry with a working tag must succeed — no stale files to block it.
-	fakeJoplin.addTagErr = nil
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
-		t.Errorf("expected successful retry after rollback, got: %v", err)
+	if len(entries) == 0 {
+		t.Error("generated files must be preserved when AddTag fails — removing them would lose episodes already tagged in Joplin")
 	}
 }
