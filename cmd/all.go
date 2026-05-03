@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -146,12 +147,10 @@ func runAll(r allRunner) error {
 			// No local commit was created — restore or remove feed.xml and
 			// remove the note files so the batch can be retried cleanly.
 			if prevFeedPath != "" {
-				// Restore: the backup may be in os.TempDir() (a different
-				// filesystem from outputDir), so os.Rename would fail with EXDEV.
-				// Read+write is filesystem-agnostic; the backup is cleaned up by
-				// the deferred os.Remove above.
-				if data, readErr := os.ReadFile(prevFeedPath); readErr == nil {
-					_ = os.WriteFile(newFeedPath, data, 0644)
+				if restoreErr := restoreFeed(prevFeedPath, newFeedPath); restoreErr != nil {
+					// Surface the restore failure alongside the publish error so
+					// the user knows feed.xml may be in a bad state.
+					err = errors.Join(err, restoreErr)
 				}
 			} else if newFeedPath != "" {
 				_ = os.Remove(newFeedPath) // no previous feed — remove new one
@@ -162,6 +161,37 @@ func runAll(r allRunner) error {
 		return err
 	}
 	return r.tag(ids)
+}
+
+// restoreFeed writes the content of prevPath back to newPath via an atomic
+// temp-file-plus-rename. The temp file is created inside the same directory as
+// newPath so that the rename is always on the same filesystem (no EXDEV).
+// Using rename means newPath is never truncated on a partial write failure,
+// unlike os.WriteFile which opens and truncates the destination immediately.
+func restoreFeed(prevPath, newPath string) error {
+	data, err := os.ReadFile(prevPath)
+	if err != nil {
+		return fmt.Errorf("read feed backup for restore: %w", err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(newPath), ".feed-restore-*.xml")
+	if err != nil {
+		return fmt.Errorf("create restore temp: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("write restore temp: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("close restore temp: %w", err)
+	}
+	if err := os.Rename(tmpPath, newPath); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("rename restore temp: %w", err)
+	}
+	return nil
 }
 
 // backupFeed copies src to a new temp file in dir and returns its path.

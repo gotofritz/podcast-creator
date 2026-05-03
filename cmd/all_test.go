@@ -306,6 +306,44 @@ func TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit(t *testing.T) {
 	}
 }
 
+// TestRunAll_SurfacesRestoreErrorAlongsidePublishError verifies that when the
+// pre-commit rollback cannot restore the previous feed.xml (e.g. the backup
+// file is gone), the restore error is returned alongside the original publish
+// error. Silently discarding it would leave the user with no indication that
+// feed.xml is now in a bad state while all episode files have been deleted.
+func TestRunAll_SurfacesRestoreErrorAlongsidePublishError(t *testing.T) {
+	dir := t.TempDir()
+	feedPath := filepath.Join(dir, "feed.xml")
+	if err := os.WriteFile(feedPath, []byte("<rss>new</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	publishErr := errors.New("simulated publish failure")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, [][]string, error) { return nil, nil, nil },
+		feed: func() (string, string, error) {
+			// Return a nonexistent prevPath to force restoreFeed to fail when
+			// runAll tries to read it during rollback.
+			return feedPath, filepath.Join(dir, "nonexistent-backup.xml"), nil
+		},
+		publish: func() (bool, error) { return false, publishErr },
+		tag:     func(ids []string) error { return nil },
+	})
+
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	// The original publish error must be preserved so callers can diagnose it.
+	if !errors.Is(err, publishErr) {
+		t.Errorf("publish error must be accessible via errors.Is, got: %v", err)
+	}
+	// The restore error (unreadable backup) must also be surfaced.
+	if !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("restore error (ErrNotExist for missing backup) must be in returned error, got: %v", err)
+	}
+}
+
 // TestBackupFeed_SourceUnchanged verifies that backupFeed copies rather than
 // renames: the source file must still exist with its original content after
 // the call so that a crash between backup and the subsequent new-feed write
