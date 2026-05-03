@@ -1,7 +1,9 @@
 package episode_test
 
 import (
+	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -59,5 +61,52 @@ func TestWriteAndReadMeta(t *testing.T) {
 	}
 	if !got.PublishedAt.Equal(m.PublishedAt) {
 		t.Errorf("published at mismatch: got %v, want %v", got.PublishedAt, m.PublishedAt)
+	}
+}
+
+// TestWriteTo_NoTempFileLeftAfterSuccess verifies that WriteTo cleans up
+// any intermediate temp file it creates, leaving only the final meta file.
+func TestWriteTo_NoTempFileLeftAfterSuccess(t *testing.T) {
+	dir := t.TempDir()
+	m := &episode.Meta{Slug: "clean-ep", Title: "Clean", PublishedAt: time.Now().UTC()}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 1 || entries[0].Name() != "clean-ep.meta.yaml" {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected only clean-ep.meta.yaml, found: %v", names)
+	}
+}
+
+// TestWriteTo_ReplacesReadOnlyFile verifies that WriteTo uses a temp-file +
+// rename strategy (atomic write). os.Rename replaces a target file based on
+// parent-directory permission, not target-file permission, so this test is
+// RED with a plain os.WriteFile implementation (EACCES) and GREEN with
+// the temp+rename approach.
+func TestWriteTo_ReplacesReadOnlyFile(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write to any file regardless of mode")
+	}
+	dir := t.TempDir()
+	finalPath := filepath.Join(dir, "rust-wins.meta.yaml")
+	if err := os.WriteFile(finalPath, []byte("stale"), 0400); err != nil {
+		t.Fatal(err)
+	}
+
+	m := &episode.Meta{Slug: "rust-wins", Title: "Rust Wins", PublishedAt: time.Now().UTC()}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatalf("WriteTo failed on read-only target: %v (want success via atomic rename)", err)
+	}
+
+	data, err := os.ReadFile(finalPath)
+	if err != nil {
+		t.Fatalf("can't read written meta: %v", err)
+	}
+	if !strings.Contains(string(data), "rust-wins") {
+		t.Errorf("stale content not replaced; got: %s", data)
 	}
 }

@@ -142,10 +142,14 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			FileSizeBytes:   fileSize,
 			Description:     task.article.Description,
 		}
+		// Track meta path before writing so the deferred rollback removes any
+		// partial file that WriteTo may leave on failure (e.g. ENOSPC after
+		// the file is created/truncated). os.Remove on a non-existent path is
+		// a no-op here because we ignore the error.
+		createdFiles = append(createdFiles, filepath.Join(outputDir, task.slug+".meta.yaml"))
 		if err := meta.WriteTo(outputDir); err != nil {
 			return nil, fmt.Errorf("write meta %s: %w", task.slug, err)
 		}
-		createdFiles = append(createdFiles, filepath.Join(outputDir, task.slug+".meta.yaml"))
 
 		processedIDs = append(processedIDs, task.note.ID)
 	}
