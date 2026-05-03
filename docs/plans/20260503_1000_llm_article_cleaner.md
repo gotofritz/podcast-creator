@@ -1,0 +1,272 @@
+# LLM Article Cleaner
+_Created: 2026-05-03_
+_Issue: [#29](https://github.com/gotofritz/podcast-creator/issues/29)_
+
+---
+
+## Issue #29 — Clean web-clipped Joplin notes with a local LLM before TTS
+
+### Problem
+
+Joplin notes created with the web clipper contain significant noise: navigation menus, social sharing links, comment sections, footers, ads, and other page chrome that the Mozilla Readability library fails to strip cleanly. When these notes are fed to TTS they produce unlistenable episodes.
+
+### Proposed Solution
+
+Add a pre-processing step that sends raw note content to a local LLM before the existing markdown pipeline. The LLM is instructed to return only the article body prose, stripping all non-content elements.
+
+The implementation uses the OpenAI-compatible `/v1/chat/completions` REST API, so it works with any compatible local server. **llama-server** (llama.cpp) is the primary target; Ollama is a drop-in alternative requiring no code changes.
+
+### Requirements
+
+#### Behaviour
+- Cleaning is enabled automatically when `cleaner.endpoint` is set in config; no separate `enabled` flag needed.
+- A `--noclean` flag on `generate` and `all` overrides config and skips cleaning for that run.
+- When no endpoint is configured, the pipeline is unchanged (NoOpCleaner).
+
+#### Config keys (additive, no breaking changes)
+```yaml
+cleaner:
+  endpoint: "http://localhost:8080"  # llama-server default; set to enable
+  model: ""                          # required for Ollama; llama-server ignores it
+  timeout_secs: 60
+```
+
+#### Package design — extractable later
+`internal/cleaner` must be designed so it can be spun out as a standalone CLI tool or Go module with minimal friction:
+- Zero imports from other `internal/` packages in this repo.
+- Config passed in as a plain struct, not via Viper directly.
+- The `Cleaner` interface and all types are self-contained.
+- No references to podcast-creator domain types.
+
+#### Interface
+```go
+type Cleaner interface {
+    Clean(ctx context.Context, markdown string) (string, error)
+}
+```
+
+#### Implementations
+- `NoOpCleaner` — returns input unchanged; used when no endpoint is configured.
+- `LLMCleaner` — POSTs to `/v1/chat/completions`; system prompt instructs model to strip noise and return clean article prose only.
+
+#### Testing
+- Mock HTTP server for `LLMCleaner`; no real model required in CI.
+- Table-driven tests for system prompt construction and response parsing.
+- 85% coverage minimum (project standard).
+
+#### `podcast config doctor`
+- Warn if `cleaner.endpoint` is set but unreachable.
+- Warn if `cleaner.model` is empty (required by Ollama but not llama-server).
+
+#### Out of Scope
+- Streaming responses.
+- Retrying failed LLM calls.
+- Choosing between llama-server and Ollama at runtime — the config endpoint determines which server is used.
+
+---
+
+## Implementation Plan
+
+### Approach
+
+TDD throughout. The `internal/cleaner` package is built first in isolation, then wired into the markdown pipeline, then surfaced via CLI flags and config doctor.
+
+---
+
+### Task A — `internal/cleaner` package skeleton
+
+Create `internal/cleaner/cleaner.go`:
+
+```go
+package cleaner
+
+import "context"
+
+// Cleaner removes noise from a web-clipped markdown article.
+type Cleaner interface {
+    Clean(ctx context.Context, markdown string) (string, error)
+}
+
+// Config holds all parameters needed to construct a Cleaner.
+// Passed as a plain struct so the package has no Viper dependency.
+type Config struct {
+    Endpoint    string // e.g. "http://localhost:8080"
+    Model       string // required for Ollama; ignored by llama-server
+    TimeoutSecs int
+}
+
+// New returns an LLMCleaner when cfg.Endpoint is non-empty,
+// otherwise a NoOpCleaner.
+func New(cfg Config) Cleaner {
+    if cfg.Endpoint == "" {
+        return NoOpCleaner{}
+    }
+    return &LLMCleaner{cfg: cfg}
+}
+```
+
+Create `internal/cleaner/noop.go`:
+
+```go
+package cleaner
+
+import "context"
+
+// NoOpCleaner returns the markdown unchanged.
+type NoOpCleaner struct{}
+
+func (NoOpCleaner) Clean(_ context.Context, markdown string) (string, error) {
+    return markdown, nil
+}
+```
+
+**Tests:** `cleaner_test.go` — verify `New("")` returns `NoOpCleaner`, `New("http://x")` returns `*LLMCleaner`; `NoOpCleaner.Clean` returns input unchanged.
+
+---
+
+### Task B — `LLMCleaner` implementation
+
+Create `internal/cleaner/llm.go`.
+
+#### Request shape
+POST to `{endpoint}/v1/chat/completions` with JSON body:
+```json
+{
+  "model": "<cfg.Model or empty string>",
+  "messages": [
+    {"role": "system", "content": "<system prompt>"},
+    {"role": "user",   "content": "<raw markdown>"}
+  ]
+}
+```
+
+#### System prompt
+```
+You are a text cleaning assistant. The user will give you a markdown document
+that was clipped from a web page. It may contain navigation links, social
+sharing buttons, comment sections, footers, advertisements, and other page
+chrome that is not part of the article body.
+
+Return ONLY the article body as clean markdown prose. Do not add any
+explanation, preamble, or commentary. Do not alter the article's wording.
+Strip all non-content elements.
+```
+
+#### Response parsing
+Read `choices[0].message.content` from the JSON response. Return an error if
+the array is empty or the field is missing.
+
+#### Timeout
+Wrap the HTTP client with `cfg.TimeoutSecs` (default 60 if zero).
+
+**Tests:** `llm_test.go` — use `httptest.NewServer` to mock the endpoint.
+Table-driven cases:
+- Happy path: server returns valid JSON → cleaned content returned.
+- HTTP error (non-200) → error propagated.
+- Malformed JSON response → error propagated.
+- Empty `choices` array → error returned.
+- Context cancellation → request aborted.
+- `TimeoutSecs: 0` → defaults to 60.
+
+---
+
+### Task C — Wire cleaner into `markdown.Parse`
+
+Modify `internal/markdown/parse.go` to accept an optional cleaner:
+
+```go
+// ParseWithCleaner runs the full pipeline, optionally pre-cleaning the raw
+// markdown with the supplied Cleaner before processing.
+func ParseWithCleaner(ctx context.Context, raw string, c cleaner.Cleaner) (*Article, error) {
+    cleaned, err := c.Clean(ctx, raw)
+    if err != nil {
+        return nil, fmt.Errorf("clean: %w", err)
+    }
+    return parse(cleaned)
+}
+
+// Parse is unchanged for callers that do not use cleaning.
+func Parse(raw string) (*Article, error) {
+    return parse(raw)
+}
+
+func parse(s string) (*Article, error) { /* existing logic */ }
+```
+
+`internal/cleaner` must not be imported by `internal/markdown` — pass the
+`Cleaner` interface value in from the call site (`cmd/generate.go`,
+`cmd/all.go`). This keeps `internal/cleaner` dependency-free.
+
+**Tests:** `parse_test.go` — add cases for `ParseWithCleaner` with a
+`NoOpCleaner` (no behaviour change) and a stub cleaner that transforms input.
+
+---
+
+### Task D — Config wiring
+
+In `cmd/root.go` (or wherever Viper config is read), map the new keys:
+
+```go
+viper.SetDefault("cleaner.timeout_secs", 60)
+```
+
+In `cmd/generate.go` and `cmd/all.go`:
+
+1. Read `cleaner.endpoint`, `cleaner.model`, `cleaner.timeout_secs` from Viper.
+2. Construct `cleaner.Config` and call `cleaner.New(cfg)`.
+3. Pass resulting `Cleaner` to `markdown.ParseWithCleaner`.
+4. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config.
+
+Update `config.yaml` with commented-out cleaner block:
+```yaml
+# cleaner:
+#   endpoint: "http://localhost:8080"   # llama-server default port
+#   model: ""                           # leave empty for llama-server; set for Ollama
+#   timeout_secs: 60
+```
+
+**Tests:** update `cmd/generate_test.go` and `cmd/all_test.go` for `--noclean`
+flag and cleaner config path.
+
+---
+
+### Task E — `podcast config doctor` checks
+
+In `cmd/config.go`, add two new checks to the doctor command:
+
+1. If `cleaner.endpoint` is set: attempt `GET {endpoint}/health` (or a HEAD
+   request) with a short timeout (3s). Warn if unreachable.
+2. If `cleaner.endpoint` is set and `cleaner.model` is empty: print an
+   informational note that `model` is required for Ollama but not llama-server.
+
+**Tests:** `cmd/config_test.go` — mock server for reachability check; test
+both warning paths.
+
+---
+
+### Task F — Update `docs/initial-context.md`
+
+Add `cleaner` to the directory layout table and document the new config keys
+and `--noclean` flag in the CLI subcommands section.
+
+---
+
+### Sequence
+
+```
+A (skeleton)  →  B (LLMCleaner)  →  C (wire into parse)  →  D (config + flags)  →  E (doctor)  →  F (docs)
+```
+
+A and B can be done in a single sitting; C–D are the integration step; E and F
+are polish.
+
+---
+
+### Definition of Done
+
+- `make check` passes (fmt + vet + lint + test).
+- Coverage ≥ 85%.
+- `--noclean` flag present on `generate` and `all`.
+- `podcast config doctor` reports cleaner endpoint status.
+- `internal/cleaner` has zero imports from other `internal/` packages.
+- `docs/initial-context.md` reflects the new package and config.
