@@ -440,6 +440,53 @@ func TestAllCmd_BackupNotStagedByPublish(t *testing.T) {
 	}
 }
 
+// TestAllCmd_PreservesEpisodeFilesWhenFeedRestoreFails verifies that when
+// feed.xml cannot be restored during pre-commit rollback, the generated episode
+// files are NOT deleted. Because restore failed, feed.xml still contains the
+// new content that references those episodes; removing the episode files would
+// leave the checkout with a feed pointing at missing MP3/meta pairs.
+func TestAllCmd_PreservesEpisodeFilesWhenFeedRestoreFails(t *testing.T) {
+	dir := t.TempDir()
+	feedPath := filepath.Join(dir, "feed.xml")
+	mp3Path := filepath.Join(dir, "article.mp3")
+	metaPath := filepath.Join(dir, "article.meta.yaml")
+
+	if err := os.WriteFile(feedPath, []byte("<rss>new</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	publishErr := errors.New("simulated publish failure")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, [][]string, error) {
+			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
+			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+		},
+		feed: func() (string, string, error) {
+			// Nonexistent backup forces restoreFeed to fail during rollback.
+			return feedPath, filepath.Join(dir, "nonexistent-backup.xml"), nil
+		},
+		publish: func() (bool, error) { return false, publishErr },
+		tag:     func(ids []string) error { return nil },
+	})
+
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !errors.Is(err, publishErr) {
+		t.Errorf("publish error must be in returned error, got: %v", err)
+	}
+	// feed.xml restore failed — episode files must be preserved because feed.xml
+	// still references them. Removing them would create a broken feed.
+	if _, statErr := os.Stat(mp3Path); statErr != nil {
+		t.Error("mp3 must be preserved when feed restore fails — feed.xml still references it")
+	}
+	if _, statErr := os.Stat(metaPath); statErr != nil {
+		t.Error("meta file must be preserved when feed restore fails — feed.xml still references it")
+	}
+}
+
 // TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
 // removed when the tag step fails. By the time tag runs, some notes may already
 // be marked published in Joplin; rolling back their files would leave those

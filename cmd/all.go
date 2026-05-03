@@ -148,14 +148,21 @@ func runAll(r allRunner) error {
 			// remove the note files so the batch can be retried cleanly.
 			if prevFeedPath != "" {
 				if restoreErr := restoreFeed(prevFeedPath, newFeedPath); restoreErr != nil {
-					// Surface the restore failure alongside the publish error so
-					// the user knows feed.xml may be in a bad state.
+					// Restore failed: feed.xml still contains the new content that
+					// references the just-generated episodes. Removing those episode
+					// files now would leave the checkout with a feed pointing at
+					// missing MP3/meta pairs. Preserve them and surface both errors.
 					err = errors.Join(err, restoreErr)
+				} else {
+					// feed.xml restored to previous state — safe to remove episode files.
+					removeAll()
 				}
 			} else if newFeedPath != "" {
 				_ = os.Remove(newFeedPath) // no previous feed — remove new one
+				removeAll()
+			} else {
+				removeAll()
 			}
-			removeAll()
 		}
 		// commitMade=true: files are already in local git history; must not remove.
 		return err
