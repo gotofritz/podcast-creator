@@ -67,9 +67,10 @@ After receiving the LLM response, `LLMCleaner` runs sanity checks before returni
    the length of their article body; a ratio check against raw input would wrongly reject
    valid cleaned output.
 3. Output is not identical to input (guards against the model silently doing nothing).
-4. Output begins with a known LLM meta-opener prefix — guards against the model
-   ignoring the "no preamble" instruction. Matched against an explicit phrase list;
-   a colon-terminated first line is not a signal (false positive on "Opinion: ...").
+4. Output begins with a preamble — two weak signals combined: an explicit LLM
+   phrase list, and a structural check (first line ends with `:`, fewer than 12
+   words, not a short title/label). Either signal alone can miss cases; together
+   they reduce misses without constant list maintenance.
 
 When any check fails, `Clean` returns the **original markdown** plus a sentinel error:
 ```go
@@ -299,14 +300,23 @@ var ErrSuspiciousOutput = errors.New("suspicious output from cleaner")
 1. `len(strings.TrimSpace(output)) == 0` → empty output.
 2. `len(strings.Fields(output)) < MinOutputWords` → too short.
 3. `output == input` → unchanged (model did nothing).
-4. Output begins with a known LLM meta-opener. Match the first non-empty line
-   (case-insensitive) against an explicit prefix list:
+4. Output begins with a preamble. Two independent weak signals; either triggers:
+
+   **a) Explicit phrase list** (case-insensitive prefix match on first non-empty line):
    `"here is"`, `"here's"`, `"below is"`, `"below you"`, `"sure!"`, `"sure,"`
    `"certainly"`, `"of course"`, `"i've cleaned"`, `"the following is"`,
    `"the cleaned"`.
-   A colon-terminated first line is intentionally **not** a signal — it is a
-   normal article pattern ("Opinion: ...", "Update: ...") and causes false
-   positives.
+   Catches the most common patterns but will miss unlisted variants.
+
+   **b) Structural colon heuristic**: first non-empty line ends with `:` AND
+   has fewer than 12 words AND `!looksLikeTitle(firstLine)`.
+   Catches unlisted variants ("Here's your cleaned version:", non-English
+   equivalents) without an ever-growing phrase list.
+
+   `looksLikeTitle` returns true when the line is 3 words or fewer — short
+   enough to be a label or tag ("Breaking:", "Update:") rather than a
+   conversational sentence. Note: "Opinion: Why this matters" does *not* end
+   with `:` so it is never a candidate for this check.
 
 Returns `ErrSuspiciousOutput` (wrapped with a reason string) on any failure, nil otherwise.
 
@@ -325,10 +335,12 @@ markdown, not the suspicious output.
 - Output with 50 words → no error.
 - Output with 51 words on a 10 000-char noisy input → no error (the case a ratio check would wrongly reject).
 - Output identical to input → error.
-- Output starts with `"Here is the cleaned article:\n\n..."` → error.
-- Output starts with `"Sure! Here's the article:\n\n..."` → error.
-- Output starts with `"Opinion: Why this matters\n\n..."` → no error (colon in first line is not a signal).
-- Output starts with `"Update: Breaking changes\n\n..."` → no error.
+- Output starts with `"Here is the cleaned article:\n\n..."` → error (phrase list).
+- Output starts with `"Sure! Here's the article:\n\n..."` → error (phrase list).
+- Output starts with `"Here's your cleaned version:\n\n..."` → error (structural: ends with `:`, 4 words, not a short label).
+- Output starts with `"Opinion: Why this matters\n\n..."` → no error (does not end with `:`).
+- Output starts with `"Update: Breaking changes\n\n..."` → no error (does not end with `:`).
+- Output starts with `"Breaking:\n\n..."` → no error (structural: 1 word, `looksLikeTitle` true).
 - Output starts with a normal paragraph → no error.
 - Output starts with a markdown heading (`#`) → no error.
 - Clean output passing all checks → no error.
