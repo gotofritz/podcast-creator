@@ -58,6 +58,25 @@ type Cleaner interface {
 - Warn if `cleaner.endpoint` is set but unreachable.
 - Warn if `cleaner.model` is empty (required by Ollama but not llama-server).
 
+#### Output validation
+After receiving the LLM response, `LLMCleaner` runs sanity checks before returning:
+1. Output is not empty.
+2. Output length is ≥ 20% of input length (guards against aggressive truncation).
+3. Output is not identical to input (guards against the model silently doing nothing).
+
+When any check fails, `Clean` returns the **original markdown** plus a sentinel error:
+```go
+return markdown, fmt.Errorf("cleaner: suspicious output: %w", ErrSuspiciousOutput)
+```
+
+`ErrSuspiciousOutput` is exported so callers can `errors.Is`-check it and distinguish
+validation failures from network or parse errors. The caller decides policy:
+- `cmd/generate` / `cmd/all` log a warning and continue with uncleaned text (silent fallback).
+- A stricter caller could treat it as fatal.
+
+`MinOutputRatio = 0.20` is an exported constant so the threshold is adjustable without
+touching call sites.
+
 #### Out of Scope
 - Streaming responses.
 - Retrying failed LLM calls.
@@ -170,6 +189,43 @@ Table-driven cases:
 
 ---
 
+### Task B2 — Output validation
+
+Create `internal/cleaner/validate.go`.
+
+```go
+// MinOutputRatio is the minimum ratio of output to input length considered
+// a valid cleaning result.
+const MinOutputRatio = 0.20
+
+// ErrSuspiciousOutput is returned when the LLM response fails sanity checks.
+// The caller receives the original input alongside this error.
+var ErrSuspiciousOutput = errors.New("suspicious output from cleaner")
+```
+
+`validate(input, output string) error` checks in order:
+1. `len(strings.TrimSpace(output)) == 0` → empty output.
+2. `float64(len(output))/float64(len(input)) < MinOutputRatio` → too short.
+3. `output == input` → unchanged (model did nothing).
+
+Returns `ErrSuspiciousOutput` (wrapped with a reason string) on any failure, nil otherwise.
+
+`LLMCleaner.Clean` calls `validate` after parsing the response. On failure it returns
+`return markdown, fmt.Errorf("cleaner: %w", ErrSuspiciousOutput)` — the **original**
+markdown, not the suspicious output.
+
+**Tests:** `validate_test.go` — table-driven:
+- Empty output → error.
+- Output at exactly 19% of input length → error.
+- Output at exactly 20% of input length → no error.
+- Output identical to input → error.
+- Clean output passing all checks → no error.
+
+`llm_test.go` — add cases verifying that `LLMCleaner.Clean` propagates `ErrSuspiciousOutput`
+and returns the original input (not the bad output) when validation fails.
+
+---
+
 ### Task C — Wire cleaner into `markdown.Parse`
 
 Modify `internal/markdown/parse.go` to accept an optional cleaner:
@@ -216,6 +272,7 @@ In `cmd/generate.go` and `cmd/all.go`:
 2. Construct `cleaner.Config` and call `cleaner.New(cfg)`.
 3. Pass resulting `Cleaner` to `markdown.ParseWithCleaner`.
 4. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config.
+5. On `errors.Is(err, cleaner.ErrSuspiciousOutput)`: log a warning to stderr and continue with the uncleaned text rather than aborting the episode.
 
 Update `config.yaml` with commented-out cleaner block:
 ```yaml
@@ -254,11 +311,11 @@ and `--noclean` flag in the CLI subcommands section.
 ### Sequence
 
 ```
-A (skeleton)  →  B (LLMCleaner)  →  C (wire into parse)  →  D (config + flags)  →  E (doctor)  →  F (docs)
+A (skeleton)  →  B (LLMCleaner)  →  B2 (validation)  →  C (wire into parse)  →  D (config + flags)  →  E (doctor)  →  F (docs)
 ```
 
-A and B can be done in a single sitting; C–D are the integration step; E and F
-are polish.
+A, B, and B2 can be done in a single sitting (all within `internal/cleaner`);
+C–D are the integration step; E and F are polish.
 
 ---
 
@@ -269,4 +326,6 @@ are polish.
 - `--noclean` flag present on `generate` and `all`.
 - `podcast config doctor` reports cleaner endpoint status.
 - `internal/cleaner` has zero imports from other `internal/` packages.
+- `ErrSuspiciousOutput` is exported and reachable via `errors.Is`.
+- `cmd/generate` and `cmd/all` log a warning on `ErrSuspiciousOutput` and fall back to uncleaned text rather than aborting.
 - `docs/initial-context.md` reflects the new package and config.
