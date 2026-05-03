@@ -166,15 +166,25 @@ type LLMCleaner struct {
 }
 ```
 
+At the top of `Clean()`, generate a cheap request ID for log correlation:
+
+```go
+reqID := time.Now().UnixNano()
+```
+
+Include `reqID` in every log line for that call. Without it, concurrent runs
+(multiple episodes in the same `podcast all` invocation) produce interleaved
+log lines with no way to tell which line belongs to which note.
+
 Log these events, never to stdout:
 
 | Event | Fields |
 |---|---|
-| Request sent | attempt number, input size (chars) |
-| Response received | HTTP status, response size (chars), duration |
-| Validation failed | which check, reason string |
-| Retry triggered | attempt number |
-| Fallback triggered | reason (`ErrSuspiciousOutput` or other error) |
+| Request sent | reqID, attempt number, input size (chars) |
+| Response received | reqID, HTTP status, response size (chars), duration |
+| Validation failed | reqID, which check, reason string |
+| Retry triggered | reqID, attempt number |
+| Fallback triggered | reqID, reason (`ErrSuspiciousOutput` or other error) |
 
 Format: single line per event, `→` prefix for requests, `←` for responses
 (matches pocket-tts conventions).
