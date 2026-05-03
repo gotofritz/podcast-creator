@@ -1,11 +1,11 @@
 podcast:
-  title: "My Reading List"
+  title: "Another tech podcast"
   description: "Articles I found interesting"
-  author: "Your Name"
-  email: "you@example.com"
+  author: "gotofritz"
+  email: "gotofritz@users.noreply.github.com"
   language: "en"
-  base_url: "https://yourname.github.io/your-podcast"
-  image_url: "https://yourname.github.io/your-podcast/artwork.png"
+  base_url: "https://happyteque.github.io/podcast-test-1"
+  image_url: "https://happyteque.github.io/podcast-test-1/artwork.png"
 
 tts:
   provider: pocket-tts   # run: uvx pocket-tts serve
