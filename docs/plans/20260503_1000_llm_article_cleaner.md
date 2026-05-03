@@ -79,7 +79,6 @@ touching call sites.
 
 #### Out of Scope
 - Streaming responses.
-- Retrying failed LLM calls.
 - Choosing between llama-server and Ollama at runtime — the config endpoint determines which server is used.
 
 ---
@@ -190,6 +189,27 @@ Parse the JSON response defensively:
 
 Each failure path returns a distinct error string to aid debugging.
 
+#### Retry
+Two attempts total (one retry), no backoff:
+
+```go
+for i := 0; i < 2; i++ {
+    result, err = doRequest(ctx, ...)
+    if err == nil {
+        break
+    }
+    if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+        return "", err // caller cancelled — do not retry
+    }
+}
+```
+
+Retry on: network errors, non-200 responses, malformed JSON, `ErrSuspiciousOutput`
+(a different generation may pass validation where the first did not).
+
+Do not retry on: `context.Canceled` or `context.DeadlineExceeded` — the caller
+has explicitly signalled stop.
+
 #### Timeout
 Use both mechanisms — they cover different failure modes:
 
@@ -216,8 +236,10 @@ Table-driven cases:
 - `choices` is an empty array → error returned.
 - `choices[0].message` is `null` → error returned.
 - Response content has leading/trailing whitespace → stripped before returning.
-- Context cancellation → request aborted.
+- Context cancellation → request aborted, no retry.
 - `TimeoutSecs: 0` → defaults to 60.
+- Server fails first attempt, succeeds second → success returned, two requests observed.
+- Server fails both attempts → error returned.
 - Server that never responds + short `TimeoutSecs` → times out and error returned (verifies `Client.Timeout` is wired independently of `ctx`).
 - `cfg.Model == ""` → request body contains `"model":"default"`.
 - Any `cfg.Model` value → request body always contains `"stream":false`.
