@@ -143,10 +143,12 @@ func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
 	}
 }
 
-// TestAllCmd_RollsBackFilesOnPublishFailure verifies that when publish fails
-// after generation, the generated MP3 and meta files are removed so a rerun
-// can synthesise the batch without tripping the existing-file conflict check.
-func TestAllCmd_RollsBackFilesOnPublishFailure(t *testing.T) {
+// TestAllCmd_PreservesFilesOnPublishFailure verifies that generated files are
+// NOT removed when publish fails. git.Publish creates a local commit before
+// attempting git push; deleting files after a push failure would leave the repo
+// dirty (files committed but absent from the working tree) and make retries
+// dangerous because a subsequent commit would stage those deletions.
+func TestAllCmd_PreservesFilesOnPublishFailure(t *testing.T) {
 	dir := t.TempDir()
 	mp3Path := filepath.Join(dir, "article-two.mp3")
 	metaPath := filepath.Join(dir, "article-two.meta.yaml")
@@ -166,12 +168,8 @@ func TestAllCmd_RollsBackFilesOnPublishFailure(t *testing.T) {
 	}
 
 	entries, _ := os.ReadDir(dir)
-	if len(entries) != 0 {
-		names := make([]string, len(entries))
-		for i, e := range entries {
-			names[i] = e.Name()
-		}
-		t.Errorf("expected files rolled back after publish failure, found: %v", names)
+	if len(entries) == 0 {
+		t.Error("generated files must be preserved when publish fails — git may have already committed them locally")
 	}
 }
 

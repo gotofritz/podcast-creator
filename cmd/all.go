@@ -13,8 +13,9 @@ import (
 // allRunner bundles the four steps executed by "podcast all".
 // generateAssets synthesises MP3s/metas and returns the IDs of processed notes
 // and the paths of every file it created. tag is called only after feed and
-// publish both succeed; on feed/publish failure the created files are rolled
-// back so the batch can be retried without hitting stale-file conflicts.
+// publish both succeed. Generated files are rolled back only on feed failure;
+// once publish starts, git side effects (local commit) may have occurred and
+// removing files would leave the repo in a corrupt state.
 type allRunner struct {
 	generateAssets func() ([]string, []string, error)
 	feed           func() error
@@ -83,29 +84,29 @@ func init() {
 // Tagging is the last step so that Joplin notes are only marked published once
 // the site is live.
 //
-// Feed and publish failures roll back generated files so the batch can be
-// retried cleanly — no note has been tagged yet at those points, so removal is
-// safe. Tag failures do NOT roll back: some notes may already be marked
-// published in Joplin and will no longer appear in ListQueuedNotes, so deleting
-// their files would lose those episodes permanently.
+// Only a feed failure rolls back the generated files. At that point no git
+// operations have occurred, so removal is safe and lets the batch be retried
+// from scratch. Once publish starts, git.Publish may create a local commit
+// before the push; deleting files after that would leave the repo dirty
+// (committed files absent from the working tree) and make retries dangerous.
+// Tag failures also preserve files for the same reason as runGenerate.
 func runAll(r allRunner) error {
 	ids, createdFiles, err := r.generateAssets()
 	if err != nil {
 		return err
 	}
 
-	rollback := func() {
+	if err := r.feed(); err != nil {
+		// No git operations have occurred — safe to remove generated files.
 		for _, f := range createdFiles {
 			_ = os.Remove(f)
 		}
-	}
-
-	if err := r.feed(); err != nil {
-		rollback()
 		return err
 	}
+
+	// Do not remove files after this point: publish may have created a local
+	// git commit, and tag may have already marked some notes as published.
 	if err := r.publish(); err != nil {
-		rollback()
 		return err
 	}
 	return r.tag(ids)
