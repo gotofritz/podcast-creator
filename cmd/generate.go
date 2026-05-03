@@ -43,9 +43,10 @@ func init() {
 // noteTask holds the parsed data for one queued note after the pre-validation
 // pass, ready for synthesis.
 type noteTask struct {
-	note    joplin.Note
-	article *markdown.Article
-	slug    string
+	note               joplin.Note
+	article            *markdown.Article
+	slug               string
+	alreadySynthesised bool // true when files exist from a previous run
 }
 
 // runGenerateAssets synthesises MP3s and writes meta files for every queued
@@ -99,13 +100,31 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 		outPath := filepath.Join(outputDir, slug+".mp3")
 		metaPath := filepath.Join(outputDir, slug+".meta.yaml")
-		for _, existing := range []string{outPath, metaPath} {
-			if _, err := os.Stat(existing); err == nil {
-				return nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", existing)
+		mp3Exists := fileExists(outPath)
+		metaExists := fileExists(metaPath)
+		switch {
+		case mp3Exists && metaExists:
+			// Both files exist. Reuse them only if the meta belongs to this exact
+			// note — the slug alone is not sufficient because two different notes
+			// could share a title. Any mismatch is a hard conflict.
+			existing, readErr := episode.ReadMeta(metaPath)
+			if readErr != nil || existing.JoplinID != note.ID {
+				return nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", outPath)
 			}
+			// Files belong to this note (generated but not yet tagged). Mark the
+			// task so Phase 2 skips synthesis and reuses the existing files.
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, alreadySynthesised: true})
+		case mp3Exists || metaExists:
+			// Exactly one of the two files exists — partial/corrupt state. Treat
+			// as a hard conflict to avoid silently building on broken output.
+			conflicting := outPath
+			if metaExists {
+				conflicting = metaPath
+			}
+			return nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", conflicting)
+		default:
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug})
 		}
-
-		tasks = append(tasks, noteTask{note: note, article: article, slug: slug})
 	}
 
 	// Phase 2: synthesise now that all slugs are confirmed unique and conflict-free.
@@ -126,6 +145,15 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	for _, task := range tasks {
 		outPath := filepath.Join(outputDir, task.slug+".mp3")
 		metaPath := filepath.Join(outputDir, task.slug+".meta.yaml")
+
+		if task.alreadySynthesised {
+			// Files were created by a previous run that published successfully
+			// but failed to tag this note. Skip synthesis and reuse them.
+			// nil entry ensures rollback never removes these preexisting files.
+			noteFiles = append(noteFiles, nil)
+			processedIDs = append(processedIDs, task.note.ID)
+			continue
+		}
 
 		durationSeconds, err := provider.Synthesise(ctx, task.article.SpeakableText(), outPath)
 		if err != nil {
@@ -187,4 +215,9 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 		}
 	}
 	return nil
+}
+
+func fileExists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

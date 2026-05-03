@@ -11,8 +11,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/episode"
 	"github.com/user/podcast-creator/internal/feed"
 	"github.com/user/podcast-creator/internal/joplin"
 )
@@ -449,5 +451,95 @@ func TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure(t *testing.T) {
 		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
 			t.Errorf("n2 file %s must be removed (note never tagged), but it still exists", name)
 		}
+	}
+}
+
+// writeEpisodeFiles creates the MP3 and meta.yaml for a note in dir, mimicking
+// what runGenerateAssets produces. Used by tests that simulate the filesystem
+// state left after a previous run that published but failed to tag.
+func writeEpisodeFiles(t *testing.T, dir, slug, joplinID, title string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, slug+".mp3"), []byte("fake audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := &episode.Meta{
+		Title:       title,
+		Slug:        slug,
+		JoplinID:    joplinID,
+		PublishedAt: time.Now().UTC(),
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote verifies that when
+// both slug.mp3 and slug.meta.yaml already exist and the meta's JoplinID matches
+// the queued note, runGenerateAssets skips synthesis and returns the note in
+// processedIDs. This is the recovery path after 'podcast all' publishes but the
+// tag step fails: the files are committed to git but the note remains in the queue.
+func TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote(t *testing.T) {
+	dir := t.TempDir()
+	writeEpisodeFiles(t, dir, "rust-wins", "n1", "Rust Wins")
+
+	// failAfterTTS fails on the first synthesis call. If synthesis is correctly
+	// skipped, no error is returned.
+	tts := &failAfterTTS{succeedCount: 0}
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
+	}}
+
+	ids, noteFiles, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	if err != nil {
+		t.Fatalf("expected no error for resumed note, got: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "n1" {
+		t.Errorf("expected ids=[n1], got %v", ids)
+	}
+	if tts.calls != 0 {
+		t.Errorf("synthesis must not be called for resumed notes, got %d call(s)", tts.calls)
+	}
+	// noteFiles entry for a resumed note must be nil so rollback never removes it.
+	if len(noteFiles) != 1 || noteFiles[0] != nil {
+		t.Errorf("noteFiles[0] must be nil for resumed note, got %v", noteFiles)
+	}
+}
+
+// TestGenerateAssets_FailsIfMetaHasDifferentNoteID verifies that when both files
+// exist but the meta.yaml records a different JoplinID, the conflict check still
+// errors. Reusing those files for a different note would silently mislabel episodes.
+func TestGenerateAssets_FailsIfMetaHasDifferentNoteID(t *testing.T) {
+	dir := t.TempDir()
+	writeEpisodeFiles(t, dir, "rust-wins", "other-note-id", "Rust Wins")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
+	}}
+
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected conflict error when meta JoplinID does not match queued note, got nil")
+	}
+}
+
+// TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails verifies the full
+// end-to-end retry path: after 'podcast all' commits the episode files but fails
+// to tag note N in Joplin, a subsequent run skips re-synthesis for note N and
+// tags it successfully, clearing the backlog without a conflict error.
+func TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails(t *testing.T) {
+	dir := t.TempDir()
+	// Simulate the state left by 'podcast all' after partial tag failure:
+	// n2 was generated and committed (files on disk) but never tagged in Joplin.
+	writeEpisodeFiles(t, dir, "article-two", "n2", "Article Two")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
+	}}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Fatalf("retry after publish-success/tag-failure must succeed, got: %v", err)
+	}
+	if !fakeJoplin.taggedPublished["n2"] {
+		t.Error("n2 must be tagged published after successful retry")
 	}
 }
