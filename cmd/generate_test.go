@@ -496,9 +496,9 @@ func TestGenerateCmd_RollsBackSubsequentNotesOnAddTagError(t *testing.T) {
 }
 
 // writeEpisodeFiles creates the MP3 and meta.yaml for a note in dir, mimicking
-// what runGenerateAssets produces. Used by tests that simulate the filesystem
-// state left after a previous run that published but failed to tag.
-func writeEpisodeFiles(t *testing.T, dir, slug, joplinID, title string) {
+// what runGenerateAssets produces. body is hashed and stored in the meta so
+// resume detection can verify the note has not been edited.
+func writeEpisodeFiles(t *testing.T, dir, slug, joplinID, title, body string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(dir, slug+".mp3"), []byte("fake audio"), 0644); err != nil {
 		t.Fatal(err)
@@ -508,6 +508,7 @@ func writeEpisodeFiles(t *testing.T, dir, slug, joplinID, title string) {
 		Slug:        slug,
 		JoplinID:    joplinID,
 		PublishedAt: time.Now().UTC(),
+		BodyHash:    bodyHash(body),
 	}
 	if err := m.WriteTo(dir); err != nil {
 		t.Fatal(err)
@@ -521,7 +522,7 @@ func writeEpisodeFiles(t *testing.T, dir, slug, joplinID, title string) {
 // tag step fails: the files are committed to git but the note remains in the queue.
 func TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote(t *testing.T) {
 	dir := t.TempDir()
-	writeEpisodeFiles(t, dir, "rust-wins", "n1", "Rust Wins")
+	writeEpisodeFiles(t, dir, "rust-wins", "n1", "Rust Wins", "# Rust Wins\n\nContent.")
 
 	// failAfterTTS fails on the first synthesis call. If synthesis is correctly
 	// skipped, no error is returned.
@@ -551,7 +552,7 @@ func TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote(t *testing.T) {
 // errors. Reusing those files for a different note would silently mislabel episodes.
 func TestGenerateAssets_FailsIfMetaHasDifferentNoteID(t *testing.T) {
 	dir := t.TempDir()
-	writeEpisodeFiles(t, dir, "rust-wins", "other-note-id", "Rust Wins")
+	writeEpisodeFiles(t, dir, "rust-wins", "other-note-id", "Rust Wins", "# Rust Wins\n\nContent.")
 
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
@@ -563,6 +564,58 @@ func TestGenerateAssets_FailsIfMetaHasDifferentNoteID(t *testing.T) {
 	}
 }
 
+// TestGenerateAssets_FailsIfBodyHashMismatches verifies that when both slug.mp3
+// and slug.meta.yaml exist with a matching JoplinID but the stored body hash
+// differs from the current note body, runGenerateAssets returns an error rather
+// than silently reusing the stale audio for the edited note.
+func TestGenerateAssets_FailsIfBodyHashMismatches(t *testing.T) {
+	dir := t.TempDir()
+	// Files were generated from the old body.
+	writeEpisodeFiles(t, dir, "rust-wins", "n1", "Rust Wins", "# Rust Wins\n\nOld content.")
+
+	// The note has since been edited.
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nNew content."},
+	}}
+
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when note body changed since last synthesis, got nil")
+	}
+	if !strings.Contains(err.Error(), "rust-wins") {
+		t.Errorf("error should mention the slug, got: %v", err)
+	}
+}
+
+// TestGenerateAssets_FailsIfBodyHashMissing verifies that when existing meta has
+// no body_hash (files from before this fix), runGenerateAssets treats them as
+// potentially stale and returns an error rather than reusing files of unknown age.
+func TestGenerateAssets_FailsIfBodyHashMissing(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rust-wins.mp3"), []byte("fake"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Write meta without BodyHash, simulating a file written before this fix.
+	m := &episode.Meta{
+		Slug:        "rust-wins",
+		Title:       "Rust Wins",
+		JoplinID:    "n1",
+		PublishedAt: time.Now().UTC(),
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
+	}}
+
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when body_hash is missing from meta, got nil")
+	}
+}
+
 // TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails verifies the full
 // end-to-end retry path: after 'podcast all' commits the episode files but fails
 // to tag note N in Joplin, a subsequent run skips re-synthesis for note N and
@@ -571,7 +624,7 @@ func TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails(t *testing.T) {
 	dir := t.TempDir()
 	// Simulate the state left by 'podcast all' after partial tag failure:
 	// n2 was generated and committed (files on disk) but never tagged in Joplin.
-	writeEpisodeFiles(t, dir, "article-two", "n2", "Article Two")
+	writeEpisodeFiles(t, dir, "article-two", "n2", "Article Two", "# Article Two\n\nContent.")
 
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},

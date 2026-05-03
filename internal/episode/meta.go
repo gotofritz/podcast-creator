@@ -18,6 +18,7 @@ type Meta struct {
 	DurationSeconds int       `yaml:"duration_seconds"`
 	FileSizeBytes   int64     `yaml:"file_size_bytes"`
 	Description     string    `yaml:"description,omitempty"`
+	BodyHash        string    `yaml:"body_hash,omitempty"`
 }
 
 func (m *Meta) WriteTo(dir string) error {

@@ -82,6 +82,28 @@ func TestMetaWriteTo_OutputMode(t *testing.T) {
 	}
 }
 
+// TestWriteTo_PreservesBodyHash verifies that body_hash round-trips through
+// WriteTo and ReadMeta unchanged.
+func TestWriteTo_PreservesBodyHash(t *testing.T) {
+	dir := t.TempDir()
+	m := &episode.Meta{
+		Slug:        "ep-1",
+		Title:       "Ep 1",
+		PublishedAt: time.Now().UTC(),
+		BodyHash:    "abc123deadbeef",
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	got, err := episode.ReadMeta(filepath.Join(dir, "ep-1.meta.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BodyHash != m.BodyHash {
+		t.Errorf("body_hash round-trip: got %q, want %q", got.BodyHash, m.BodyHash)
+	}
+}
+
 // TestWriteTo_NoTempFileLeftAfterSuccess verifies that WriteTo cleans up
 // any intermediate temp file it creates, leaving only the final meta file.
 func TestWriteTo_NoTempFileLeftAfterSuccess(t *testing.T) {

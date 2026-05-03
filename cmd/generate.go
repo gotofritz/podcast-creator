@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -46,7 +47,14 @@ type noteTask struct {
 	note               joplin.Note
 	article            *markdown.Article
 	slug               string
-	alreadySynthesised bool // true when files exist from a previous run
+	bodyHash           string // SHA-256 hex of the raw note body
+	alreadySynthesised bool   // true when files exist from a previous run
+}
+
+// bodyHash returns the SHA-256 hex digest of s.
+func bodyHash(s string) string {
+	sum := sha256.Sum256([]byte(s))
+	return fmt.Sprintf("%x", sum)
 }
 
 // runGenerateAssets synthesises MP3s and writes meta files for every queued
@@ -111,9 +119,19 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			if readErr != nil || existing.JoplinID != note.ID {
 				return nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", outPath)
 			}
-			// Files belong to this note (generated but not yet tagged). Mark the
+			// Guard against reusing stale audio for an edited note. An empty
+			// hash means the meta predates this check; treat it as potentially
+			// stale rather than silently publishing wrong audio.
+			hash := bodyHash(body)
+			if existing.BodyHash != hash {
+				return nil, nil, fmt.Errorf(
+					"note body changed since last synthesis (slug %q) — delete %s and %s to regenerate",
+					slug, outPath, metaPath,
+				)
+			}
+			// Files belong to this note and the content is unchanged. Mark the
 			// task so Phase 2 skips synthesis and reuses the existing files.
-			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, alreadySynthesised: true})
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, alreadySynthesised: true})
 		case mp3Exists || metaExists:
 			// Exactly one of the two files exists — partial/corrupt state. Treat
 			// as a hard conflict to avoid silently building on broken output.
@@ -123,7 +141,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 			return nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", conflicting)
 		default:
-			tasks = append(tasks, noteTask{note: note, article: article, slug: slug})
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: bodyHash(body)})
 		}
 	}
 
@@ -177,6 +195,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			DurationSeconds: durationSeconds,
 			FileSizeBytes:   fileSize,
 			Description:     task.article.Description,
+			BodyHash:        task.bodyHash,
 		}
 		if err := meta.WriteTo(outputDir); err != nil {
 			return nil, nil, fmt.Errorf("write meta %s: %w", task.slug, err)
