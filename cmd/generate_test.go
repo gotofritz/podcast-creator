@@ -641,6 +641,47 @@ func TestGenerateAssets_FailsIfNoteHasOldSlugFiles(t *testing.T) {
 	}
 }
 
+// TestIndexExistingMetas_FailsOnCorruptMeta verifies that indexExistingMetas
+// returns a fatal error when a .meta.yaml file cannot be parsed. Silently
+// skipping corrupt files leaves the JoplinID→slug index incomplete, allowing a
+// renamed note to bypass old-slug detection, be synthesised under a new slug,
+// get tagged as published, and only then cause feed to fail — after the note is
+// permanently out of the queue.
+func TestIndexExistingMetas_FailsOnCorruptMeta(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "corrupt.meta.yaml"), []byte(": invalid: yaml: ["), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	_, err := indexExistingMetas(dir)
+	if err == nil {
+		t.Fatal("expected error for unreadable .meta.yaml, got nil")
+	}
+	if !strings.Contains(err.Error(), "corrupt.meta.yaml") {
+		t.Errorf("error must mention the corrupt file, got: %v", err)
+	}
+}
+
+// TestGenerateAssets_FailsOnCorruptMeta verifies that runGenerateAssets aborts
+// before synthesis when the output directory contains a corrupt .meta.yaml.
+// This prevents the ordering hazard where a note is published (and tagged) under
+// a new slug before feed fails on the same unreadable file.
+func TestGenerateAssets_FailsOnCorruptMeta(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "corrupt.meta.yaml"), []byte(": invalid: yaml: ["), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Some Article", Body: "# Some Article\n\nContent."},
+	}}
+
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when output dir contains a corrupt .meta.yaml, got nil")
+	}
+}
+
 // TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails verifies the full
 // end-to-end retry path: after 'podcast all' commits the episode files but fails
 // to tag note N in Joplin, a subsequent run skips re-synthesis for note N and

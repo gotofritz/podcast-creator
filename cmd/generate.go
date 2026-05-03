@@ -271,6 +271,11 @@ func fileExists(path string) bool {
 // JoplinID to slug. The index is used to detect notes that were previously
 // synthesised under a different slug (e.g. after the note was renamed in Joplin
 // between a publish-success/tag-failure run and the retry).
+//
+// A corrupt or unreadable meta is treated as a fatal error: silently skipping
+// it would leave the index incomplete and allow a renamed note to bypass
+// old-slug detection, get published under a new slug, and only then cause feed
+// to fail — after the note has already left the queue.
 func indexExistingMetas(dir string) (map[string]string, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
@@ -282,8 +287,11 @@ func indexExistingMetas(dir string) (map[string]string, error) {
 			continue
 		}
 		m, readErr := episode.ReadMeta(filepath.Join(dir, e.Name()))
-		if readErr != nil || m.JoplinID == "" {
-			continue // skip unreadable or incomplete metas
+		if readErr != nil {
+			return nil, fmt.Errorf("read meta %s: %w", e.Name(), readErr)
+		}
+		if m.JoplinID == "" {
+			continue // predates joplin_id field — rename detection unavailable for this episode
 		}
 		index[m.JoplinID] = m.Slug
 	}
