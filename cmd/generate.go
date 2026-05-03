@@ -52,7 +52,11 @@ type noteTask struct {
 // note. It returns the Joplin IDs of all processed notes without tagging them,
 // so callers that run a longer pipeline (e.g. "all") can defer the tag until
 // the full pipeline succeeds.
-func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) ([]string, error) {
+//
+// The function is atomic with respect to the output directory: if any step
+// fails after files have been written, the deferred rollback removes every file
+// created during this call so that the next retry starts from a clean state.
+func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, outErr error) {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return nil, fmt.Errorf("create output dir: %w", err)
 	}
@@ -103,6 +107,16 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	}
 
 	// Phase 2: synthesise now that all slugs are confirmed unique and conflict-free.
+	// Track every file we create so the defer below can roll them back on failure.
+	var createdFiles []string
+	defer func() {
+		if outErr != nil {
+			for _, f := range createdFiles {
+				_ = os.Remove(f)
+			}
+		}
+	}()
+
 	var processedIDs []string
 	for _, task := range tasks {
 		outPath := filepath.Join(outputDir, task.slug+".mp3")
@@ -111,6 +125,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		if err != nil {
 			return nil, fmt.Errorf("synthesise %s: %w", task.slug, err)
 		}
+		createdFiles = append(createdFiles, outPath)
 
 		var fileSize int64
 		if info, err := os.Stat(outPath); err == nil {
@@ -130,6 +145,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		if err := meta.WriteTo(outputDir); err != nil {
 			return nil, fmt.Errorf("write meta %s: %w", task.slug, err)
 		}
+		createdFiles = append(createdFiles, filepath.Join(outputDir, task.slug+".meta.yaml"))
 
 		processedIDs = append(processedIDs, task.note.ID)
 	}

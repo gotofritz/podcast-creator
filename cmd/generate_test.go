@@ -69,6 +69,23 @@ func (f *fakeTTS) Synthesise(_ context.Context, _ string, outPath string) (int, 
 	return 42, nil
 }
 
+// failAfterTTS succeeds for the first succeedCount calls, then returns an error.
+type failAfterTTS struct {
+	succeedCount int
+	calls        int
+}
+
+func (f *failAfterTTS) Synthesise(_ context.Context, _ string, outPath string) (int, error) {
+	f.calls++
+	if f.calls > f.succeedCount {
+		return 0, fmt.Errorf("simulated synthesis failure on call %d", f.calls)
+	}
+	if err := os.WriteFile(outPath, []byte("fake audio"), 0644); err != nil {
+		return 0, err
+	}
+	return 42, nil
+}
+
 func TestGenerateCmd_WritesMeta(t *testing.T) {
 	dir := t.TempDir()
 
@@ -302,6 +319,35 @@ func TestGenerateCmd_LegacyTTSConfigReturnsHelpfulError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "tts.url") {
 		t.Errorf("error should mention tts.url, got: %v", err)
+	}
+}
+
+func TestGenerateCmd_RollsBackOnLaterNoteFailure(t *testing.T) {
+	// n1 synthesis succeeds; n2 synthesis fails. n1's files must be rolled
+	// back so the next run can process the batch without hitting stale files.
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
+		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
+	}}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir); err == nil {
+		t.Fatal("expected error from synthesis failure, got nil")
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected no output files after mid-batch failure (rollback), found: %v", names)
+	}
+
+	// Retry with only n1 must succeed cleanly — no stale files to block it.
+	fakeJoplin.queuedNotes = fakeJoplin.queuedNotes[:1]
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Errorf("expected successful retry after rollback, got: %v", err)
 	}
 }
 
