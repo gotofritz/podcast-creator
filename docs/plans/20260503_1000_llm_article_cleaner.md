@@ -191,7 +191,21 @@ Parse the JSON response defensively:
 Each failure path returns a distinct error string to aid debugging.
 
 #### Timeout
-Wrap the HTTP client with `cfg.TimeoutSecs` (default 60 if zero).
+Use both mechanisms — they cover different failure modes:
+
+```go
+client := &http.Client{Timeout: time.Duration(cfg.TimeoutSecs) * time.Second}
+req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, body)
+```
+
+`http.Client.Timeout` enforces a wall-clock deadline over the entire request
+(DNS, connect, response body). It fires even when the caller context has no
+deadline.
+
+`http.NewRequestWithContext` carries caller cancellation (Ctrl-C, parent
+timeout). It fires even when `Client.Timeout` has not elapsed.
+
+Default `TimeoutSecs` to 60 when zero.
 
 **Tests:** `llm_test.go` — use `httptest.NewServer` to mock the endpoint.
 Table-driven cases:
@@ -204,6 +218,7 @@ Table-driven cases:
 - Response content has leading/trailing whitespace → stripped before returning.
 - Context cancellation → request aborted.
 - `TimeoutSecs: 0` → defaults to 60.
+- Server that never responds + short `TimeoutSecs` → times out and error returned (verifies `Client.Timeout` is wired independently of `ctx`).
 - `cfg.Model == ""` → request body contains `"model":"default"`.
 - Any `cfg.Model` value → request body always contains `"stream":false`.
 
