@@ -12,7 +12,7 @@ tts:
   url: http://localhost:8000
 
 output:
-  dir: .
+  dir: ./output    # standalone GitHub Pages repo; see output/ in .gitignore
 
 publish:
   branch: main
