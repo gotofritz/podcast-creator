@@ -46,6 +46,9 @@ func (m *Meta) WriteTo(dir string) error {
 		return fmt.Errorf("close temp meta: %w", err)
 	}
 
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		return fmt.Errorf("chmod temp meta: %w", err)
+	}
 	finalPath := filepath.Join(dir, m.Slug+".meta.yaml")
 	if err := os.Rename(tmpPath, finalPath); err != nil {
 		return fmt.Errorf("rename meta: %w", err)

@@ -63,6 +63,9 @@ func runFeed(outputDir string, cfg feed.Config) error {
 		return fmt.Errorf("close temp feed: %w", err)
 	}
 
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		return fmt.Errorf("chmod temp feed: %w", err)
+	}
 	dest := filepath.Join(outputDir, "feed.xml")
 	if err := os.Rename(tmpPath, dest); err != nil {
 		return fmt.Errorf("rename feed.xml: %w", err)

@@ -107,6 +107,10 @@ func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (
 		p.logf("← %d bytes MP3", fi.Size())
 	}
 
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		_ = os.Remove(tmpPath)
+		return 0, fmt.Errorf("chmod temp mp3: %w", err)
+	}
 	if err := os.Rename(tmpPath, outPath); err != nil {
 		_ = os.Remove(tmpPath)
 		return 0, fmt.Errorf("rename mp3: %w", err)

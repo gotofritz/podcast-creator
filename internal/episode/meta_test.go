@@ -64,6 +64,24 @@ func TestWriteAndReadMeta(t *testing.T) {
 	}
 }
 
+// TestMetaWriteTo_OutputMode verifies that the written meta.yaml has mode 0644.
+// os.CreateTemp creates files with mode 0600; without an explicit Chmod the
+// final file inherits the restricted mode.
+func TestMetaWriteTo_OutputMode(t *testing.T) {
+	dir := t.TempDir()
+	m := &episode.Meta{Slug: "test-ep", Title: "Test", PublishedAt: time.Now().UTC()}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "test-ep.meta.yaml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0644 {
+		t.Errorf("meta.yaml mode = %04o, want 0644", got)
+	}
+}
+
 // TestWriteTo_NoTempFileLeftAfterSuccess verifies that WriteTo cleans up
 // any intermediate temp file it creates, leaving only the final meta file.
 func TestWriteTo_NoTempFileLeftAfterSuccess(t *testing.T) {

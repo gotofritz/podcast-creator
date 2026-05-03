@@ -158,6 +158,25 @@ func TestRunFeed_NoTempFileLeftAfterSuccess(t *testing.T) {
 	}
 }
 
+// TestRunFeed_OutputMode verifies that feed.xml is written with mode 0644.
+// os.CreateTemp creates files with mode 0600; without an explicit Chmod the
+// final file inherits the restricted mode, breaking workflows where another
+// user or process reads the output directory.
+func TestRunFeed_OutputMode(t *testing.T) {
+	dir := t.TempDir()
+	cfg := feed.Config{Title: "Pod", BaseURL: "https://example.com"}
+	if err := runFeed(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Stat(filepath.Join(dir, "feed.xml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0644 {
+		t.Errorf("feed.xml mode = %04o, want 0644", got)
+	}
+}
+
 // TestRunFeed_AtomicWrite_ReplacesReadOnlyFeed verifies that runFeed uses a
 // temp-file + rename strategy. os.Rename replaces a target based on
 // parent-directory permission, not target-file permission, so this test is

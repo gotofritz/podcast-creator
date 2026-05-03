@@ -316,6 +316,42 @@ func TestPocketProvider_CleanupOnFFprobeFailure(t *testing.T) {
 	}
 }
 
+// TestPocketProvider_OutputMode verifies that the synthesised MP3 has mode 0644.
+// os.CreateTemp creates files with mode 0600; without an explicit Chmod the
+// final file inherits the restricted mode.
+func TestPocketProvider_OutputMode(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, err := w.Write([]byte("audio")); err != nil {
+			t.Errorf("write response: %v", err)
+		}
+	}))
+	defer srv.Close()
+
+	dir := t.TempDir()
+	outPath := filepath.Join(dir, "out.mp3")
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			if name == "ffmpeg" {
+				return osexec.CommandContext(ctx, "cat")
+			}
+			return echoCmd(ctx, "3.0")
+		},
+	}
+
+	if _, err := p.Synthesise(context.Background(), "text", outPath); err != nil {
+		t.Fatal(err)
+	}
+
+	fi, err := os.Stat(outPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fi.Mode().Perm(); got != 0644 {
+		t.Errorf("MP3 mode = %04o, want 0644", got)
+	}
+}
+
 func TestPocketProvider_VerboseLogsRequestLine(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
