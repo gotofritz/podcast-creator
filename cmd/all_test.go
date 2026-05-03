@@ -13,7 +13,7 @@ func TestAllCmd_CallsStepsInOrder(t *testing.T) {
 	var taggedIDs []string
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) {
+		generateAssets: func() ([]string, [][]string, error) {
 			called = append(called, "generate")
 			return []string{"n1", "n2"}, nil, nil
 		},
@@ -46,7 +46,7 @@ func TestAllCmd_TagNotCalledOnFeedFailure(t *testing.T) {
 	tagCalled := false
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) { return []string{"n1"}, nil, nil },
+		generateAssets: func() ([]string, [][]string, error) { return []string{"n1"}, nil, nil },
 		feed:           func() error { return errors.New("feed failed") },
 		publish:        func() (bool, error) { return false, nil },
 		tag: func(ids []string) error {
@@ -66,7 +66,7 @@ func TestAllCmd_TagNotCalledOnPublishFailure(t *testing.T) {
 	tagCalled := false
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) { return []string{"n1"}, nil, nil },
+		generateAssets: func() ([]string, [][]string, error) { return []string{"n1"}, nil, nil },
 		feed:           func() error { return nil },
 		publish:        func() (bool, error) { return false, errors.New("publish failed") },
 		tag: func(ids []string) error {
@@ -86,7 +86,7 @@ func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 	var called []string
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) {
+		generateAssets: func() ([]string, [][]string, error) {
 			called = append(called, "generate")
 			return nil, nil, errors.New("generate failed")
 		},
@@ -120,10 +120,10 @@ func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-one.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) {
+		generateAssets: func() ([]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
 		feed:    func() error { return errors.New("feed failed") },
 		publish: func() (bool, error) { return false, nil },
@@ -153,10 +153,10 @@ func TestAllCmd_RollsBackFilesWhenPublishFailsBeforeCommit(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-two.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) {
+		generateAssets: func() ([]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
 		feed:    func() error { return nil },
 		publish: func() (bool, error) { return false, errors.New("git not a repository") },
@@ -186,10 +186,10 @@ func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-three.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) {
+		generateAssets: func() ([]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
 		feed:    func() error { return nil },
 		publish: func() (bool, error) { return true, errors.New("git push failed") },
@@ -215,10 +215,10 @@ func TestAllCmd_PreservesFilesOnTagFailure(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-four.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, []string, error) {
+		generateAssets: func() ([]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
 		feed:    func() error { return nil },
 		publish: func() (bool, error) { return true, nil },

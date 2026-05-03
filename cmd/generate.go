@@ -49,15 +49,16 @@ type noteTask struct {
 }
 
 // runGenerateAssets synthesises MP3s and writes meta files for every queued
-// note. It returns the Joplin IDs of all processed notes and the paths of every
-// file created, without tagging the notes, so callers that run a longer
-// pipeline (e.g. "all") can defer the tag until the full pipeline succeeds and
-// can roll back the files if a subsequent step fails.
+// note. It returns the Joplin IDs of all processed notes and, grouped by note,
+// the paths of every file created. Callers that run a longer pipeline (e.g.
+// "all") can defer tagging until the full pipeline succeeds and roll back the
+// files if a subsequent step fails; per-note grouping lets them preserve files
+// only for notes already tagged published in Joplin.
 //
 // The function is atomic with respect to the output directory: if any step
 // fails after files have been written, the deferred rollback removes every file
 // created during this call so that the next retry starts from a clean state.
-func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, _ []string, outErr error) {
+func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, _ [][]string, outErr error) {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return nil, nil, fmt.Errorf("create output dir: %w", err)
 	}
@@ -108,12 +109,15 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	}
 
 	// Phase 2: synthesise now that all slugs are confirmed unique and conflict-free.
-	// Track every file we create so the defer below can roll them back on failure.
-	var createdFiles []string
+	// noteFiles[i] holds the paths created for processedIDs[i]; the defer below
+	// rolls back all of them on failure so the next retry starts from a clean state.
+	var noteFiles [][]string
 	defer func() {
 		if outErr != nil {
-			for _, f := range createdFiles {
-				_ = os.Remove(f)
+			for _, files := range noteFiles {
+				for _, f := range files {
+					_ = os.Remove(f)
+				}
 			}
 		}
 	}()
@@ -121,12 +125,15 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	var processedIDs []string
 	for _, task := range tasks {
 		outPath := filepath.Join(outputDir, task.slug+".mp3")
+		metaPath := filepath.Join(outputDir, task.slug+".meta.yaml")
 
 		durationSeconds, err := provider.Synthesise(ctx, task.article.SpeakableText(), outPath)
 		if err != nil {
 			return nil, nil, fmt.Errorf("synthesise %s: %w", task.slug, err)
 		}
-		createdFiles = append(createdFiles, outPath)
+		// Register both paths now so the defer removes any partial meta file
+		// that WriteTo may leave on failure (e.g. ENOSPC after truncation).
+		noteFiles = append(noteFiles, []string{outPath, metaPath})
 
 		var fileSize int64
 		if info, err := os.Stat(outPath); err == nil {
@@ -143,36 +150,39 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			FileSizeBytes:   fileSize,
 			Description:     task.article.Description,
 		}
-		// Track meta path before writing so the deferred rollback removes any
-		// partial file that WriteTo may leave on failure (e.g. ENOSPC after
-		// the file is created/truncated). os.Remove on a non-existent path is
-		// a no-op here because we ignore the error.
-		createdFiles = append(createdFiles, filepath.Join(outputDir, task.slug+".meta.yaml"))
 		if err := meta.WriteTo(outputDir); err != nil {
 			return nil, nil, fmt.Errorf("write meta %s: %w", task.slug, err)
 		}
 
 		processedIDs = append(processedIDs, task.note.ID)
 	}
-	return processedIDs, createdFiles, nil
+	return processedIDs, noteFiles, nil
 }
 
 // runGenerate is the implementation for the standalone 'generate' command.
 // It calls runGenerateAssets and immediately tags every processed note as
 // published.
 //
-// Files are intentionally NOT rolled back on tag failure: by the time AddTag
-// is called, some notes may already be marked published in Joplin and will no
-// longer appear in ListQueuedNotes. Deleting their files would lose those
-// episodes permanently.
+// Files for notes that AddTag has already marked published are preserved: those
+// notes will no longer appear in ListQueuedNotes and deleting their files would
+// lose those episodes permanently. Files for notes not yet tagged are removed on
+// failure so the batch can be retried cleanly once the transient error is fixed.
 func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
 	tagPublished := viper.GetString("joplin.tag_published")
-	ids, _, err := runGenerateAssets(ctx, client, provider, outputDir)
+	ids, noteFiles, err := runGenerateAssets(ctx, client, provider, outputDir)
 	if err != nil {
 		return err
 	}
-	for _, id := range ids {
+	for i, id := range ids {
 		if err := client.AddTag(ctx, id, tagPublished); err != nil {
+			// Notes 0..i-1 are already marked published in Joplin; preserve
+			// their files. Notes i..N-1 were never tagged; remove their files
+			// so the next run isn't blocked by the existing-file conflict check.
+			for j := i; j < len(noteFiles); j++ {
+				for _, f := range noteFiles[j] {
+					_ = os.Remove(f)
+				}
+			}
 			return fmt.Errorf("add tag %s: %w", id, err)
 		}
 	}

@@ -25,7 +25,9 @@ type fakeClient struct {
 	notes           []joplin.Note
 	taggedQueued    map[string]bool
 	taggedPublished map[string]bool
-	addTagErr       error // if non-nil, AddTag returns this error
+	addTagErr       error // if non-nil, AddTag returns this error after addTagFailAfter successes
+	addTagFailAfter int   // succeed this many calls then fail; 0 means fail immediately
+	addTagCallCount int
 }
 
 func (f *fakeClient) ListQueuedNotes(_ context.Context) ([]joplin.Note, error) {
@@ -47,7 +49,10 @@ func (f *fakeClient) GetNoteBody(_ context.Context, noteID string) (string, erro
 
 func (f *fakeClient) AddTag(_ context.Context, noteID, tagName string) error {
 	if f.addTagErr != nil {
-		return f.addTagErr
+		if f.addTagCallCount >= f.addTagFailAfter {
+			return f.addTagErr
+		}
+		f.addTagCallCount++
 	}
 	switch tagName {
 	case "podcast:queued":
@@ -384,17 +389,18 @@ func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	}
 }
 
-// TestGenerateCmd_PreservesFilesOnAddTagFailure verifies that generated MP3 and
-// meta files are NOT removed when AddTag fails. Deleting them would lose
-// episodes for any note already tagged published in Joplin, because that note
-// will no longer appear in ListQueuedNotes and can never be regenerated.
-func TestGenerateCmd_PreservesFilesOnAddTagFailure(t *testing.T) {
+// TestGenerateCmd_RollsBackFilesWhenNoTagsSucceed verifies that generated files
+// are removed when the very first AddTag call fails (zero notes were tagged).
+// No note has been marked published yet, so the files are safe to remove and
+// the batch can be retried cleanly once the transient error is resolved.
+func TestGenerateCmd_RollsBackFilesWhenNoTagsSucceed(t *testing.T) {
 	dir := t.TempDir()
 	fakeJoplin := &fakeClient{
 		queuedNotes: []joplin.Note{
 			{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 		},
-		addTagErr: errors.New("simulated tag failure"),
+		addTagErr:       errors.New("simulated tag failure"),
+		addTagFailAfter: 0, // fail immediately — zero notes tagged
 	}
 
 	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
@@ -403,7 +409,45 @@ func TestGenerateCmd_PreservesFilesOnAddTagFailure(t *testing.T) {
 	}
 
 	entries, _ := os.ReadDir(dir)
-	if len(entries) == 0 {
-		t.Error("generated files must be preserved when AddTag fails — removing them would lose episodes already tagged in Joplin")
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected files rolled back when zero notes tagged, found: %v", names)
+	}
+}
+
+// TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure verifies that when
+// AddTag succeeds for note N but fails for note N+1, only note N's files are
+// preserved. Note N is already marked published in Joplin and cannot be
+// regenerated; note N+1 was never tagged so its files can be safely removed.
+func TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure(t *testing.T) {
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
+			{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
+		},
+		addTagErr:       errors.New("simulated tag failure"),
+		addTagFailAfter: 1, // succeed for n1, fail for n2
+	}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error from partial AddTag failure, got nil")
+	}
+
+	// n1 was tagged — its files must be preserved (deleting would lose the episode).
+	for _, name := range []string{"article-one.mp3", "article-one.meta.yaml"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Errorf("n1 file %s must be preserved (note already tagged in Joplin), got: %v", name, err)
+		}
+	}
+	// n2 was not tagged — its files must be removed so the batch can be retried.
+	for _, name := range []string{"article-two.mp3", "article-two.meta.yaml"} {
+		if _, err := os.Stat(filepath.Join(dir, name)); err == nil {
+			t.Errorf("n2 file %s must be removed (note never tagged), but it still exists", name)
+		}
 	}
 }

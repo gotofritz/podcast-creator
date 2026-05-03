@@ -12,10 +12,11 @@ import (
 
 // allRunner bundles the four steps executed by "podcast all".
 // generateAssets synthesises MP3s/metas and returns the IDs of processed notes
-// and the paths of every file it created. publish returns commitMade=true when
-// a local git commit was created so runAll can decide whether rollback is safe.
+// and, per note, the paths of every file it created. publish returns
+// commitMade=true when a local git commit was created so runAll can decide
+// whether rollback is safe.
 type allRunner struct {
-	generateAssets func() ([]string, []string, error)
+	generateAssets func() ([]string, [][]string, error)
 	feed           func() error
 	publish        func() (commitMade bool, err error)
 	tag            func(ids []string) error
@@ -52,7 +53,7 @@ var allCmd = &cobra.Command{
 		tagPublished := viper.GetString("joplin.tag_published")
 
 		return runAll(allRunner{
-			generateAssets: func() ([]string, []string, error) {
+			generateAssets: func() ([]string, [][]string, error) {
 				return runGenerateAssets(ctx, client, provider, outputDir)
 			},
 			feed: func() error {
@@ -88,16 +89,22 @@ func init() {
 // files are preserved: they are already in the local history and removing them
 // would leave the repo dirty. Tag failures always preserve files.
 func runAll(r allRunner) error {
-	ids, createdFiles, err := r.generateAssets()
+	ids, noteFiles, err := r.generateAssets()
 	if err != nil {
 		return err
 	}
 
+	removeAll := func() {
+		for _, files := range noteFiles {
+			for _, f := range files {
+				_ = os.Remove(f)
+			}
+		}
+	}
+
 	if err := r.feed(); err != nil {
 		// No git operations have occurred — safe to remove generated files.
-		for _, f := range createdFiles {
-			_ = os.Remove(f)
-		}
+		removeAll()
 		return err
 	}
 
@@ -106,9 +113,7 @@ func runAll(r allRunner) error {
 		if !commitMade {
 			// No local commit was created in this invocation — removing the
 			// generated files is safe and lets the batch be retried cleanly.
-			for _, f := range createdFiles {
-				_ = os.Remove(f)
-			}
+			removeAll()
 		}
 		// commitMade=true means git-commit ran before the push failed; files
 		// are already in the local history and must not be removed.
