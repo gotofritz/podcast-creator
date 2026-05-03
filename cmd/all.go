@@ -12,14 +12,12 @@ import (
 
 // allRunner bundles the four steps executed by "podcast all".
 // generateAssets synthesises MP3s/metas and returns the IDs of processed notes
-// and the paths of every file it created. tag is called only after feed and
-// publish both succeed. Generated files are rolled back only on feed failure;
-// once publish starts, git side effects (local commit) may have occurred and
-// removing files would leave the repo in a corrupt state.
+// and the paths of every file it created. publish returns commitMade=true when
+// a local git commit was created so runAll can decide whether rollback is safe.
 type allRunner struct {
 	generateAssets func() ([]string, []string, error)
 	feed           func() error
-	publish        func() error
+	publish        func() (commitMade bool, err error)
 	tag            func(ids []string) error
 }
 
@@ -60,7 +58,7 @@ var allCmd = &cobra.Command{
 			feed: func() error {
 				return runFeed(outputDir, feedCfg)
 			},
-			publish: func() error {
+			publish: func() (bool, error) {
 				return runPublish(ctx, outputDir, git.DefaultRun)
 			},
 			tag: func(ids []string) error {
@@ -84,12 +82,11 @@ func init() {
 // Tagging is the last step so that Joplin notes are only marked published once
 // the site is live.
 //
-// Only a feed failure rolls back the generated files. At that point no git
-// operations have occurred, so removal is safe and lets the batch be retried
-// from scratch. Once publish starts, git.Publish may create a local commit
-// before the push; deleting files after that would leave the repo dirty
-// (committed files absent from the working tree) and make retries dangerous.
-// Tag failures also preserve files for the same reason as runGenerate.
+// Generated files are rolled back on feed failure and on publish failures that
+// occur before a local commit is created (e.g. missing .git, git-add error).
+// If publish succeeds in committing but then fails on push (commitMade=true),
+// files are preserved: they are already in the local history and removing them
+// would leave the repo dirty. Tag failures always preserve files.
 func runAll(r allRunner) error {
 	ids, createdFiles, err := r.generateAssets()
 	if err != nil {
@@ -104,9 +101,17 @@ func runAll(r allRunner) error {
 		return err
 	}
 
-	// Do not remove files after this point: publish may have created a local
-	// git commit, and tag may have already marked some notes as published.
-	if err := r.publish(); err != nil {
+	commitMade, err := r.publish()
+	if err != nil {
+		if !commitMade {
+			// No local commit was created in this invocation — removing the
+			// generated files is safe and lets the batch be retried cleanly.
+			for _, f := range createdFiles {
+				_ = os.Remove(f)
+			}
+		}
+		// commitMade=true means git-commit ran before the push failed; files
+		// are already in the local history and must not be removed.
 		return err
 	}
 	return r.tag(ids)

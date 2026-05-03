@@ -2,6 +2,7 @@ package git
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -31,7 +32,7 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 		return nil
 	}
 
-	err := Publish(context.Background(), dir, "podcast: publish 2026-04-19", "origin", "main", fakeRun)
+	_, err := Publish(context.Background(), dir, "podcast: publish 2026-04-19", "origin", "main", fakeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -69,7 +70,7 @@ func TestPublish_SkipsCommitWhenClean(t *testing.T) {
 		return nil // diff exits 0 = nothing staged
 	}
 
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatalf("expected nil for clean tree, got %v", err)
 	}
 
@@ -113,7 +114,7 @@ func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
 		return nil // diff exits 0 = clean index
 	}
 
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatalf("expected nil for empty repo with clean index, got %v", err)
 	}
 	if pushCalled {
@@ -151,7 +152,7 @@ func TestPublish_PushesWhenLooseRefStatFails(t *testing.T) {
 		}
 		return nil
 	}
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatal(err)
 	}
 	if !pushCalled {
@@ -186,7 +187,7 @@ func TestPublish_PushesWhenPackedRefsUnreadable(t *testing.T) {
 		}
 		return nil
 	}
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatal(err)
 	}
 	if !pushCalled {
@@ -227,7 +228,7 @@ func TestPublish_PushesWhenLooseRefIsDanglingSymlink(t *testing.T) {
 		}
 		return nil
 	}
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatal(err)
 	}
 	if !pushCalled {
@@ -266,7 +267,7 @@ func TestPublish_PushesWhenPackedRefsIsDanglingSymlink(t *testing.T) {
 		}
 		return nil
 	}
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatal(err)
 	}
 	if !pushCalled {
@@ -324,7 +325,7 @@ func TestPublish_PushesWhenIntermediateRefDirIsDanglingSymlink(t *testing.T) {
 				}
 				return nil
 			}
-			if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+			if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 				t.Fatal(err)
 			}
 			if !pushCalled {
@@ -369,7 +370,7 @@ func TestPublish_PushesWhenHeadAmbiguous(t *testing.T) {
 				return nil
 			}
 
-			if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+			if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 				t.Fatal(err)
 			}
 			if !pushCalled {
@@ -412,7 +413,7 @@ func TestPublish_PushesWhenCommitOutstanding(t *testing.T) {
 		return nil // diff exits 0 = clean index, push is still needed
 	}
 
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatal(err)
 	}
 	if !pushCalled {
@@ -423,7 +424,7 @@ func TestPublish_PushesWhenCommitOutstanding(t *testing.T) {
 func TestPublish_RejectsNonRepoDir(t *testing.T) {
 	dir := t.TempDir() // no .git inside
 
-	err := Publish(context.Background(), dir, "msg", "origin", "main",
+	_, err := Publish(context.Background(), dir, "msg", "origin", "main",
 		func(ctx context.Context, dir, name string, args ...string) error { return nil })
 	if err == nil {
 		t.Fatal("expected error for non-repo dir, got nil")
@@ -450,7 +451,7 @@ func TestPublish_PushUsesHEADRefspec(t *testing.T) {
 		return nil
 	}
 
-	if err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
+	if _, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun); err != nil {
 		t.Fatal(err)
 	}
 
@@ -480,6 +481,85 @@ func TestDefaultRun_ErrorIncludesStderr(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "sentinel") {
 		t.Errorf("error should include stderr output, got: %v", err)
+	}
+}
+
+// TestPublish_CommitMadeFalseOnPreCommitError verifies that commitMade=false is
+// returned whenever Publish fails before git-commit runs — the caller can then
+// safely remove any generated files and retry from scratch.
+func TestPublish_CommitMadeFalseOnPreCommitError(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "add" {
+			return errors.New("simulated git-add failure")
+		}
+		return nil
+	}
+
+	commitMade, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if commitMade {
+		t.Error("commitMade must be false when Publish fails before git-commit")
+	}
+}
+
+// TestPublish_CommitMadeTrueAfterCommitBeforePushFailure verifies that
+// commitMade=true is returned when git-commit succeeds but git-push fails.
+// Generated files must NOT be removed in this case — they are already in the
+// local commit and removing them would leave the repo dirty.
+func TestPublish_CommitMadeTrueAfterCommitBeforePushFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			return simulateStagedChanges() // pretend there are staged changes
+		}
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			return errors.New("simulated push failure")
+		}
+		return nil
+	}
+
+	commitMade, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
+	if err == nil {
+		t.Fatal("expected push error, got nil")
+	}
+	if !commitMade {
+		t.Error("commitMade must be true when git-commit succeeded before push failed")
+	}
+}
+
+// TestPublish_CommitMadeFalseOnCleanTree verifies that commitMade=false is
+// returned on a clean working tree (nothing to commit). The caller should still
+// treat push failure as "no new local state" for the purpose of rollback.
+func TestPublish_CommitMadeFalseOnCleanTree(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "push" {
+			return errors.New("simulated push failure")
+		}
+		return nil // diff exits 0 → nothing staged, no commit
+	}
+
+	commitMade, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
+	if err == nil {
+		t.Fatal("expected push error, got nil")
+	}
+	if commitMade {
+		t.Error("commitMade must be false when nothing was staged (no git-commit ran)")
 	}
 }
 

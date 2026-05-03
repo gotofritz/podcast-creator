@@ -18,7 +18,7 @@ func simulateStagedChanges() error {
 }
 
 func TestPublishCmd_RejectsEmptyOutputDir(t *testing.T) {
-	err := runPublish(context.Background(), "", func(ctx context.Context, dir, name string, args ...string) error {
+	_, err := runPublish(context.Background(), "", func(ctx context.Context, dir, name string, args ...string) error {
 		t.Fatal("run should not be called with empty outputDir")
 		return nil
 	})
@@ -48,7 +48,7 @@ func TestPublishCmd_UsesConfigKeys(t *testing.T) {
 		}
 		return nil
 	}
-	if err := runPublish(context.Background(), dir, fakeRun); err != nil {
+	if _, err := runPublish(context.Background(), dir, fakeRun); err != nil {
 		t.Fatal(err)
 	}
 	if len(pushArgs) < 3 || pushArgs[1] != "upstream" || pushArgs[2] != "HEAD:gh-pages" {
@@ -70,7 +70,7 @@ func TestPublishCmd_RunsGit(t *testing.T) {
 		}
 		return nil
 	}
-	err := runPublish(context.Background(), dir, fakeRun)
+	_, err := runPublish(context.Background(), dir, fakeRun)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -90,7 +90,7 @@ func TestPublishCmd_SkipsCommitWhenClean(t *testing.T) {
 		ran = append(ran, strings.Join(append([]string{name}, args...), " "))
 		return nil // diff exits 0 = nothing staged
 	}
-	if err := runPublish(context.Background(), dir, fakeRun); err != nil {
+	if _, err := runPublish(context.Background(), dir, fakeRun); err != nil {
 		t.Fatalf("expected nil for clean tree, got %v", err)
 	}
 	// commit must be absent; push must still be present.

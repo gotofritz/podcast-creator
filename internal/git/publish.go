@@ -51,12 +51,16 @@ func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 // git push if HEAD exists — so a failed push from a previous run is retried.
 // On a brand-new repo with no commits and nothing staged it returns nil
 // without pushing (HEAD is unborn, so the refspec would be invalid).
-func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) error {
+// Publish returns commitMade=true when it successfully ran git-commit in this
+// invocation. Callers that track generated files use this to decide whether
+// rollback is safe: once a local commit exists, deleting those files would
+// leave the repo dirty.
+func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) (commitMade bool, outErr error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
+		return false, fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
 	}
 	if err := run(ctx, dir, "git", "add", "-A"); err != nil {
-		return err
+		return false, err
 	}
 	// git diff --cached --quiet exits 0 when the index is clean (nothing to
 	// commit), exits 1 when staged changes are present.
@@ -64,21 +68,22 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 	if diffErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(diffErr, &exitErr) || exitErr.ExitCode() != 1 {
-			return diffErr
+			return false, diffErr
 		}
 		// Staged changes are present — commit them before pushing.
 		if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
-			return err
+			return false, err
 		}
+		commitMade = true
 	}
 	// Skip push on a brand-new repo with no commits. isUnbornHead inspects the
 	// git internals directly; unlike `git rev-parse --verify HEAD`, it is not
 	// fooled by exit-code 128, which git also uses for broken refs and other
 	// fatal errors that should not be silently suppressed.
 	if isUnbornHead(dir) {
-		return nil
+		return commitMade, nil
 	}
-	return run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
+	return commitMade, run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
 }
 
 // isUnbornHead reports whether dir's repository has no commits yet (HEAD is a

@@ -21,9 +21,9 @@ func TestAllCmd_CallsStepsInOrder(t *testing.T) {
 			called = append(called, "feed")
 			return nil
 		},
-		publish: func() error {
+		publish: func() (bool, error) {
 			called = append(called, "publish")
-			return nil
+			return false, nil
 		},
 		tag: func(ids []string) error {
 			called = append(called, "tag")
@@ -48,7 +48,7 @@ func TestAllCmd_TagNotCalledOnFeedFailure(t *testing.T) {
 	err := runAll(allRunner{
 		generateAssets: func() ([]string, []string, error) { return []string{"n1"}, nil, nil },
 		feed:           func() error { return errors.New("feed failed") },
-		publish:        func() error { return nil },
+		publish:        func() (bool, error) { return false, nil },
 		tag: func(ids []string) error {
 			tagCalled = true
 			return nil
@@ -68,7 +68,7 @@ func TestAllCmd_TagNotCalledOnPublishFailure(t *testing.T) {
 	err := runAll(allRunner{
 		generateAssets: func() ([]string, []string, error) { return []string{"n1"}, nil, nil },
 		feed:           func() error { return nil },
-		publish:        func() error { return errors.New("publish failed") },
+		publish:        func() (bool, error) { return false, errors.New("publish failed") },
 		tag: func(ids []string) error {
 			tagCalled = true
 			return nil
@@ -94,9 +94,9 @@ func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 			called = append(called, "feed")
 			return nil
 		},
-		publish: func() error {
+		publish: func() (bool, error) {
 			called = append(called, "publish")
-			return nil
+			return false, nil
 		},
 		tag: func(ids []string) error {
 			called = append(called, "tag")
@@ -126,7 +126,7 @@ func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
 			return []string{"n1"}, []string{mp3Path, metaPath}, nil
 		},
 		feed:    func() error { return errors.New("feed failed") },
-		publish: func() error { return nil },
+		publish: func() (bool, error) { return false, nil },
 		tag:     func(ids []string) error { return nil },
 	})
 	if err == nil {
@@ -143,12 +143,11 @@ func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
 	}
 }
 
-// TestAllCmd_PreservesFilesOnPublishFailure verifies that generated files are
-// NOT removed when publish fails. git.Publish creates a local commit before
-// attempting git push; deleting files after a push failure would leave the repo
-// dirty (files committed but absent from the working tree) and make retries
-// dangerous because a subsequent commit would stage those deletions.
-func TestAllCmd_PreservesFilesOnPublishFailure(t *testing.T) {
+// TestAllCmd_RollsBackFilesWhenPublishFailsBeforeCommit verifies that generated
+// files are removed when publish fails before creating a local git commit (e.g.
+// .git missing, git-add error). No local state has been created, so removal is
+// safe and lets the batch be retried cleanly once the problem is fixed.
+func TestAllCmd_RollsBackFilesWhenPublishFailsBeforeCommit(t *testing.T) {
 	dir := t.TempDir()
 	mp3Path := filepath.Join(dir, "article-two.mp3")
 	metaPath := filepath.Join(dir, "article-two.meta.yaml")
@@ -160,7 +159,7 @@ func TestAllCmd_PreservesFilesOnPublishFailure(t *testing.T) {
 			return []string{"n1"}, []string{mp3Path, metaPath}, nil
 		},
 		feed:    func() error { return nil },
-		publish: func() error { return errors.New("publish failed") },
+		publish: func() (bool, error) { return false, errors.New("git not a repository") },
 		tag:     func(ids []string) error { return nil },
 	})
 	if err == nil {
@@ -168,16 +167,20 @@ func TestAllCmd_PreservesFilesOnPublishFailure(t *testing.T) {
 	}
 
 	entries, _ := os.ReadDir(dir)
-	if len(entries) == 0 {
-		t.Error("generated files must be preserved when publish fails — git may have already committed them locally")
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected files rolled back when publish fails before commit, found: %v", names)
 	}
 }
 
-// TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
-// removed when the tag step fails. By the time tag runs, some notes may already
-// be marked published in Joplin; rolling back their files would leave those
-// episodes permanently lost because the notes will never reappear in the queue.
-func TestAllCmd_PreservesFilesOnTagFailure(t *testing.T) {
+// TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit verifies that generated
+// files are NOT removed when publish fails after a local commit was created
+// (e.g. git push fails). The files are already in the local history; deleting
+// them would leave the repo dirty and make retries dangerous.
+func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 	dir := t.TempDir()
 	mp3Path := filepath.Join(dir, "article-three.mp3")
 	metaPath := filepath.Join(dir, "article-three.meta.yaml")
@@ -189,7 +192,36 @@ func TestAllCmd_PreservesFilesOnTagFailure(t *testing.T) {
 			return []string{"n1"}, []string{mp3Path, metaPath}, nil
 		},
 		feed:    func() error { return nil },
-		publish: func() error { return nil },
+		publish: func() (bool, error) { return true, errors.New("git push failed") },
+		tag:     func(ids []string) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) == 0 {
+		t.Error("generated files must be preserved when publish fails after commit — files are already in local git history")
+	}
+}
+
+// TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
+// removed when the tag step fails. By the time tag runs, some notes may already
+// be marked published in Joplin; rolling back their files would leave those
+// episodes permanently lost because the notes will never reappear in the queue.
+func TestAllCmd_PreservesFilesOnTagFailure(t *testing.T) {
+	dir := t.TempDir()
+	mp3Path := filepath.Join(dir, "article-four.mp3")
+	metaPath := filepath.Join(dir, "article-four.meta.yaml")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, []string, error) {
+			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
+			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
+			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+		},
+		feed:    func() error { return nil },
+		publish: func() (bool, error) { return true, nil },
 		tag:     func(ids []string) error { return errors.New("tag failed") },
 	})
 	if err == nil {
