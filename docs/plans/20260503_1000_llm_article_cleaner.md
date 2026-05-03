@@ -151,13 +151,21 @@ Create `internal/cleaner/llm.go`.
 POST to `{endpoint}/v1/chat/completions` with JSON body:
 ```json
 {
-  "model": "<cfg.Model or empty string>",
+  "model": "<cfg.Model, or \"default\" if empty>",
+  "stream": false,
   "messages": [
     {"role": "system", "content": "<system prompt>"},
     {"role": "user",   "content": "<raw markdown>"}
   ]
 }
 ```
+
+`model` always has a non-empty value — some servers reject an empty string.
+`"default"` is used as the fallback so llama-server (which ignores the field)
+and Ollama (which requires it) both behave predictably.
+
+`stream: false` is sent explicitly; some servers stream by default and the
+response parser cannot handle chunked transfer.
 
 #### System prompt
 ```
@@ -172,8 +180,13 @@ Strip all non-content elements.
 ```
 
 #### Response parsing
-Read `choices[0].message.content` from the JSON response. Return an error if
-the array is empty or the field is missing.
+Parse the JSON response defensively:
+1. Check `choices != nil` — return error if nil.
+2. Check `len(choices) > 0` — return error if empty.
+3. Check `choices[0].message != nil` — return error if nil.
+4. Read `.content` and `strings.TrimSpace` it before returning.
+
+Each failure path returns a distinct error string to aid debugging.
 
 #### Timeout
 Wrap the HTTP client with `cfg.TimeoutSecs` (default 60 if zero).
@@ -183,9 +196,14 @@ Table-driven cases:
 - Happy path: server returns valid JSON → cleaned content returned.
 - HTTP error (non-200) → error propagated.
 - Malformed JSON response → error propagated.
-- Empty `choices` array → error returned.
+- `choices` is JSON `null` → error returned.
+- `choices` is an empty array → error returned.
+- `choices[0].message` is `null` → error returned.
+- Response content has leading/trailing whitespace → stripped before returning.
 - Context cancellation → request aborted.
 - `TimeoutSecs: 0` → defaults to 60.
+- `cfg.Model == ""` → request body contains `"model":"default"`.
+- Any `cfg.Model` value → request body always contains `"stream":false`.
 
 ---
 
