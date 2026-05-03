@@ -140,3 +140,49 @@ func TestFeedCmd_IsRegisteredWithRoot(t *testing.T) {
 	}
 	t.Error("feedCmd is not registered with rootCmd")
 }
+
+// TestRunFeed_NoTempFileLeftAfterSuccess verifies that runFeed leaves only
+// feed.xml in the output directory — no intermediate temp files.
+func TestRunFeed_NoTempFileLeftAfterSuccess(t *testing.T) {
+	dir := t.TempDir()
+	cfg := feed.Config{Title: "Pod", BaseURL: "https://example.com"}
+	if err := runFeed(dir, cfg); err != nil {
+		t.Fatal(err)
+	}
+
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if e.Name() != "feed.xml" {
+			t.Errorf("unexpected file left behind: %s", e.Name())
+		}
+	}
+}
+
+// TestRunFeed_AtomicWrite_ReplacesReadOnlyFeed verifies that runFeed uses a
+// temp-file + rename strategy. os.Rename replaces a target based on
+// parent-directory permission, not target-file permission, so this test is
+// RED with a plain os.WriteFile implementation (EACCES on the 0400 target)
+// and GREEN with the temp+rename approach.
+func TestRunFeed_AtomicWrite_ReplacesReadOnlyFeed(t *testing.T) {
+	if os.Getuid() == 0 {
+		t.Skip("root can write to any file regardless of mode")
+	}
+	dir := t.TempDir()
+	feedPath := filepath.Join(dir, "feed.xml")
+	if err := os.WriteFile(feedPath, []byte("<rss>old</rss>"), 0400); err != nil {
+		t.Fatal(err)
+	}
+
+	cfg := feed.Config{Title: "Pod", BaseURL: "https://example.com"}
+	if err := runFeed(dir, cfg); err != nil {
+		t.Fatalf("runFeed failed on read-only feed.xml: %v (want success via atomic rename)", err)
+	}
+
+	data, err := os.ReadFile(feedPath)
+	if err != nil {
+		t.Fatalf("can't read feed.xml after write: %v", err)
+	}
+	if strings.Contains(string(data), "<rss>old</rss>") {
+		t.Error("stale feed content not replaced")
+	}
+}
