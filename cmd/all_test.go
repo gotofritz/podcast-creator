@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 )
 
@@ -251,7 +252,7 @@ func TestAllCmd_RollsBackFeedXMLWhenPublishFailsBeforeCommit(t *testing.T) {
 
 // TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit verifies that when
 // a pre-existing feed.xml is replaced by feed() and then publish fails before
-// committing, runAll renames the backup back to feed.xml rather than deleting it.
+// committing, runAll copies the backup back to feed.xml rather than deleting it.
 // Deleting it would leave no feed; a subsequent 'podcast publish' could push an
 // empty state to the live site.
 func TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit(t *testing.T) {
@@ -293,7 +294,7 @@ func TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit(t *testing.T) {
 	if string(content) != "<rss>old</rss>" {
 		t.Errorf("feed.xml content = %q, want restored content %q", string(content), "<rss>old</rss>")
 	}
-	// The backup temp file must be gone (renamed back, then deferred Remove is a no-op).
+	// The backup temp file must be gone (copied back, then removed by deferred cleanup).
 	if _, err := os.Stat(prevBackup); err == nil {
 		t.Error("backup file must be cleaned up after rollback")
 	}
@@ -353,6 +354,51 @@ func TestBackupFeed_CopyMatchesSource(t *testing.T) {
 	}
 	if string(data) != want {
 		t.Errorf("backup content = %q, want %q", string(data), want)
+	}
+}
+
+// TestAllCmd_BackupNotStagedByPublish verifies that the feed backup file is
+// never present inside outputDir when publish runs. git add -A stages every
+// file in the output directory; a backup left there would be committed to git
+// and then deleted by the deferred cleanup, dirtying the repo on every run.
+func TestAllCmd_BackupNotStagedByPublish(t *testing.T) {
+	dir := t.TempDir()
+	feedPath := filepath.Join(dir, "feed.xml")
+	if err := os.WriteFile(feedPath, []byte("<rss>old</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	var dirContentsAtPublish []string
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, [][]string, error) { return nil, nil, nil },
+		feed: func() (string, string, error) {
+			// Backup must go outside outputDir (dir) so git add -A never sees it.
+			backupPath, backupErr := backupFeed(feedPath, os.TempDir())
+			if backupErr != nil {
+				return "", "", backupErr
+			}
+			if writeErr := os.WriteFile(feedPath, []byte("<rss>new</rss>"), 0644); writeErr != nil {
+				_ = os.Remove(backupPath)
+				return "", "", writeErr
+			}
+			return feedPath, backupPath, nil
+		},
+		publish: func() (bool, error) {
+			entries, _ := os.ReadDir(dir)
+			for _, e := range entries {
+				dirContentsAtPublish = append(dirContentsAtPublish, e.Name())
+			}
+			return true, nil
+		},
+		tag: func(ids []string) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range dirContentsAtPublish {
+		if strings.HasPrefix(name, ".") {
+			t.Errorf("temp file %q was present in outputDir when publish ran — git add -A would have staged and committed it", name)
+		}
 	}
 }
 

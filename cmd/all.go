@@ -61,13 +61,14 @@ var allCmd = &cobra.Command{
 			},
 			feed: func() (string, string, error) {
 				feedXML := filepath.Join(outputDir, "feed.xml")
-				// Copy existing feed.xml to a backup so it can be restored on
-				// rollback. Copying (not renaming) keeps feed.xml in place, so a
+				// Copy existing feed.xml to a backup outside outputDir so that
+				// git add -A (run by publish) never stages the rollback-only temp
+				// file. Copying instead of renaming keeps feed.xml in place, so a
 				// crash between backup and the new write never leaves the output
 				// directory without a valid feed.
 				var prevPath string
 				if _, err := os.Stat(feedXML); err == nil {
-					backupPath, err := backupFeed(feedXML, outputDir)
+					backupPath, err := backupFeed(feedXML, os.TempDir())
 					if err != nil {
 						return "", "", err
 					}
@@ -145,7 +146,13 @@ func runAll(r allRunner) error {
 			// No local commit was created — restore or remove feed.xml and
 			// remove the note files so the batch can be retried cleanly.
 			if prevFeedPath != "" {
-				_ = os.Rename(prevFeedPath, newFeedPath) // restore previous feed
+				// Restore: the backup may be in os.TempDir() (a different
+				// filesystem from outputDir), so os.Rename would fail with EXDEV.
+				// Read+write is filesystem-agnostic; the backup is cleaned up by
+				// the deferred os.Remove above.
+				if data, readErr := os.ReadFile(prevFeedPath); readErr == nil {
+					_ = os.WriteFile(newFeedPath, data, 0644)
+				}
 			} else if newFeedPath != "" {
 				_ = os.Remove(newFeedPath) // no previous feed — remove new one
 			}
