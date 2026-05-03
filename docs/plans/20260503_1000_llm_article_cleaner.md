@@ -206,6 +206,11 @@ POST to `{endpoint}/v1/chat/completions` with JSON body:
 `"default"` is used as the fallback so llama-server (which ignores the field)
 and Ollama (which requires it) both behave predictably.
 
+Note: `"default"` is not part of any spec. A server could theoretically try to
+resolve it as a real model name. If that causes issues in practice, the fix is
+to omit the field entirely when `cfg.Model` is empty rather than substituting a
+string. For the current target servers this has not been a problem.
+
 `stream: false` is sent explicitly; some servers stream by default and the
 response parser cannot handle chunked transfer.
 
