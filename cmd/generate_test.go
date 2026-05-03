@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -24,6 +25,7 @@ type fakeClient struct {
 	notes           []joplin.Note
 	taggedQueued    map[string]bool
 	taggedPublished map[string]bool
+	addTagErr       error // if non-nil, AddTag returns this error
 }
 
 func (f *fakeClient) ListQueuedNotes(_ context.Context) ([]joplin.Note, error) {
@@ -44,6 +46,9 @@ func (f *fakeClient) GetNoteBody(_ context.Context, noteID string) (string, erro
 }
 
 func (f *fakeClient) AddTag(_ context.Context, noteID, tagName string) error {
+	if f.addTagErr != nil {
+		return f.addTagErr
+	}
 	switch tagName {
 	case "podcast:queued":
 		if f.taggedQueued == nil {
@@ -376,5 +381,38 @@ func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "JOPLIN_API_TOKEN") {
 		t.Errorf("error should mention JOPLIN_API_TOKEN, got: %v", err)
+	}
+}
+
+// TestGenerateCmd_RollsBackFilesOnAddTagFailure verifies that when AddTag fails
+// after successful synthesis, all generated MP3 and meta files are removed so
+// the next invocation can reprocess the batch without hitting stale output.
+func TestGenerateCmd_RollsBackFilesOnAddTagFailure(t *testing.T) {
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
+		},
+		addTagErr: errors.New("simulated tag failure"),
+	}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error from AddTag failure, got nil")
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected files rolled back after AddTag failure, found: %v", names)
+	}
+
+	// Retry with a working tag must succeed — no stale files to block it.
+	fakeJoplin.addTagErr = nil
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Errorf("expected successful retry after rollback, got: %v", err)
 	}
 }

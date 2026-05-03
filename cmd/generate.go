@@ -49,21 +49,22 @@ type noteTask struct {
 }
 
 // runGenerateAssets synthesises MP3s and writes meta files for every queued
-// note. It returns the Joplin IDs of all processed notes without tagging them,
-// so callers that run a longer pipeline (e.g. "all") can defer the tag until
-// the full pipeline succeeds.
+// note. It returns the Joplin IDs of all processed notes and the paths of every
+// file created, without tagging the notes, so callers that run a longer
+// pipeline (e.g. "all") can defer the tag until the full pipeline succeeds and
+// can roll back the files if a subsequent step fails.
 //
 // The function is atomic with respect to the output directory: if any step
 // fails after files have been written, the deferred rollback removes every file
 // created during this call so that the next retry starts from a clean state.
-func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, outErr error) {
+func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, _ []string, outErr error) {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		return nil, fmt.Errorf("create output dir: %w", err)
+		return nil, nil, fmt.Errorf("create output dir: %w", err)
 	}
 
 	notes, err := client.ListQueuedNotes(ctx)
 	if err != nil {
-		return nil, fmt.Errorf("list queued notes: %w", err)
+		return nil, nil, fmt.Errorf("list queued notes: %w", err)
 	}
 
 	// Phase 1: parse every note and validate all slugs before writing anything.
@@ -74,12 +75,12 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	for _, note := range notes {
 		body, err := client.GetNoteBody(ctx, note.ID)
 		if err != nil {
-			return nil, fmt.Errorf("get note body %s: %w", note.ID, err)
+			return nil, nil, fmt.Errorf("get note body %s: %w", note.ID, err)
 		}
 
 		article, err := markdown.Parse(body)
 		if err != nil {
-			return nil, fmt.Errorf("parse markdown %s: %w", note.ID, err)
+			return nil, nil, fmt.Errorf("parse markdown %s: %w", note.ID, err)
 		}
 		if article.Title == "" {
 			article.Title = note.Title
@@ -87,11 +88,11 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 		slug, err := episode.Slugify(article.Title)
 		if err != nil {
-			return nil, fmt.Errorf("slugify %q: %w", article.Title, err)
+			return nil, nil, fmt.Errorf("slugify %q: %w", article.Title, err)
 		}
 
 		if seen[slug] {
-			return nil, fmt.Errorf("duplicate slug %q — two queued notes share the same title", slug)
+			return nil, nil, fmt.Errorf("duplicate slug %q — two queued notes share the same title", slug)
 		}
 		seen[slug] = true
 
@@ -99,7 +100,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		metaPath := filepath.Join(outputDir, slug+".meta.yaml")
 		for _, existing := range []string{outPath, metaPath} {
 			if _, err := os.Stat(existing); err == nil {
-				return nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", existing)
+				return nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", existing)
 			}
 		}
 
@@ -123,7 +124,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 		durationSeconds, err := provider.Synthesise(ctx, task.article.SpeakableText(), outPath)
 		if err != nil {
-			return nil, fmt.Errorf("synthesise %s: %w", task.slug, err)
+			return nil, nil, fmt.Errorf("synthesise %s: %w", task.slug, err)
 		}
 		createdFiles = append(createdFiles, outPath)
 
@@ -148,23 +149,31 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		// a no-op here because we ignore the error.
 		createdFiles = append(createdFiles, filepath.Join(outputDir, task.slug+".meta.yaml"))
 		if err := meta.WriteTo(outputDir); err != nil {
-			return nil, fmt.Errorf("write meta %s: %w", task.slug, err)
+			return nil, nil, fmt.Errorf("write meta %s: %w", task.slug, err)
 		}
 
 		processedIDs = append(processedIDs, task.note.ID)
 	}
-	return processedIDs, nil
+	return processedIDs, createdFiles, nil
 }
 
 // runGenerate is the implementation for the standalone 'generate' command.
 // It calls runGenerateAssets and immediately tags every processed note as
-// published, which is safe because generate is the final step on its own.
-func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
+// published. If tagging fails, created files are rolled back so the batch
+// can be retried cleanly.
+func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (outErr error) {
 	tagPublished := viper.GetString("joplin.tag_published")
-	ids, err := runGenerateAssets(ctx, client, provider, outputDir)
+	ids, createdFiles, err := runGenerateAssets(ctx, client, provider, outputDir)
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if outErr != nil {
+			for _, f := range createdFiles {
+				_ = os.Remove(f)
+			}
+		}
+	}()
 	for _, id := range ids {
 		if err := client.AddTag(ctx, id, tagPublished); err != nil {
 			return fmt.Errorf("add tag %s: %w", id, err)

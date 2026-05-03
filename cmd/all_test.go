@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 )
@@ -11,9 +13,9 @@ func TestAllCmd_CallsStepsInOrder(t *testing.T) {
 	var taggedIDs []string
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, error) {
+		generateAssets: func() ([]string, []string, error) {
 			called = append(called, "generate")
-			return []string{"n1", "n2"}, nil
+			return []string{"n1", "n2"}, nil, nil
 		},
 		feed: func() error {
 			called = append(called, "feed")
@@ -44,7 +46,7 @@ func TestAllCmd_TagNotCalledOnFeedFailure(t *testing.T) {
 	tagCalled := false
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, error) { return []string{"n1"}, nil },
+		generateAssets: func() ([]string, []string, error) { return []string{"n1"}, nil, nil },
 		feed:           func() error { return errors.New("feed failed") },
 		publish:        func() error { return nil },
 		tag: func(ids []string) error {
@@ -64,7 +66,7 @@ func TestAllCmd_TagNotCalledOnPublishFailure(t *testing.T) {
 	tagCalled := false
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, error) { return []string{"n1"}, nil },
+		generateAssets: func() ([]string, []string, error) { return []string{"n1"}, nil, nil },
 		feed:           func() error { return nil },
 		publish:        func() error { return errors.New("publish failed") },
 		tag: func(ids []string) error {
@@ -84,9 +86,9 @@ func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 	var called []string
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, error) {
+		generateAssets: func() ([]string, []string, error) {
 			called = append(called, "generate")
-			return nil, errors.New("generate failed")
+			return nil, nil, errors.New("generate failed")
 		},
 		feed: func() error {
 			called = append(called, "feed")
@@ -106,5 +108,69 @@ func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 	}
 	if len(called) != 1 || called[0] != "generate" {
 		t.Errorf("expected only generate to run, got %v", called)
+	}
+}
+
+// TestAllCmd_RollsBackFilesOnFeedFailure verifies that when feed fails after
+// generation, the generated MP3 and meta files are removed so a rerun can
+// synthesise the batch without tripping the existing-file conflict check.
+func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
+	dir := t.TempDir()
+	mp3Path := filepath.Join(dir, "article-one.mp3")
+	metaPath := filepath.Join(dir, "article-one.meta.yaml")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, []string, error) {
+			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
+			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
+			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+		},
+		feed:    func() error { return errors.New("feed failed") },
+		publish: func() error { return nil },
+		tag:     func(ids []string) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected files rolled back after feed failure, found: %v", names)
+	}
+}
+
+// TestAllCmd_RollsBackFilesOnPublishFailure verifies that when publish fails
+// after generation, the generated MP3 and meta files are removed so a rerun
+// can synthesise the batch without tripping the existing-file conflict check.
+func TestAllCmd_RollsBackFilesOnPublishFailure(t *testing.T) {
+	dir := t.TempDir()
+	mp3Path := filepath.Join(dir, "article-two.mp3")
+	metaPath := filepath.Join(dir, "article-two.meta.yaml")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, []string, error) {
+			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
+			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
+			return []string{"n1"}, []string{mp3Path, metaPath}, nil
+		},
+		feed:    func() error { return nil },
+		publish: func() error { return errors.New("publish failed") },
+		tag:     func(ids []string) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected files rolled back after publish failure, found: %v", names)
 	}
 }

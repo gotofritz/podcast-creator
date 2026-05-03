@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -10,11 +11,12 @@ import (
 )
 
 // allRunner bundles the four steps executed by "podcast all".
-// generateAssets synthesises MP3s/metas and returns the IDs of processed notes.
-// tag is called only after feed and publish both succeed, so Joplin notes are
-// never marked published when the downstream pipeline has not yet landed.
+// generateAssets synthesises MP3s/metas and returns the IDs of processed notes
+// and the paths of every file it created. tag is called only after feed and
+// publish both succeed; on feed/publish failure the created files are rolled
+// back so the batch can be retried without hitting stale-file conflicts.
 type allRunner struct {
-	generateAssets func() ([]string, error)
+	generateAssets func() ([]string, []string, error)
 	feed           func() error
 	publish        func() error
 	tag            func(ids []string) error
@@ -51,7 +53,7 @@ var allCmd = &cobra.Command{
 		tagPublished := viper.GetString("joplin.tag_published")
 
 		return runAll(allRunner{
-			generateAssets: func() ([]string, error) {
+			generateAssets: func() ([]string, []string, error) {
 				return runGenerateAssets(ctx, client, provider, outputDir)
 			},
 			feed: func() error {
@@ -79,13 +81,20 @@ func init() {
 
 // runAll executes the pipeline: generate assets → build feed → publish → tag.
 // Tagging is the last step so that Joplin notes are only marked published once
-// the site is live; a failure in feed or publish leaves notes in the queue for
-// the next run.
-func runAll(r allRunner) error {
-	ids, err := r.generateAssets()
+// the site is live. On feed or publish failure the generated files are rolled
+// back so the batch can be retried without hitting stale-file conflicts.
+func runAll(r allRunner) (outErr error) {
+	ids, createdFiles, err := r.generateAssets()
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if outErr != nil {
+			for _, f := range createdFiles {
+				_ = os.Remove(f)
+			}
+		}
+	}()
 	if err := r.feed(); err != nil {
 		return err
 	}
