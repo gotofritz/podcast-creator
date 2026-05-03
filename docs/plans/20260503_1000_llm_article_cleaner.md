@@ -248,12 +248,19 @@ and returns the original input (not the bad output) when validation fails.
 
 ### Task C — Wire cleaner into `markdown.Parse`
 
-Modify `internal/markdown/parse.go` to accept an optional cleaner:
+Modify `internal/markdown/parse.go` to define a local `Cleaner` interface
+and accept it in a new `ParseWithCleaner` entry point:
 
 ```go
+// Cleaner is satisfied by any type that can pre-process raw markdown
+// before parsing. internal/cleaner implements it implicitly.
+type Cleaner interface {
+    Clean(ctx context.Context, markdown string) (string, error)
+}
+
 // ParseWithCleaner runs the full pipeline, optionally pre-cleaning the raw
 // markdown with the supplied Cleaner before processing.
-func ParseWithCleaner(ctx context.Context, raw string, c cleaner.Cleaner) (*Article, error) {
+func ParseWithCleaner(ctx context.Context, raw string, c Cleaner) (*Article, error) {
     cleaned, err := c.Clean(ctx, raw)
     if err != nil {
         return nil, fmt.Errorf("clean: %w", err)
@@ -269,9 +276,10 @@ func Parse(raw string) (*Article, error) {
 func parse(s string) (*Article, error) { /* existing logic */ }
 ```
 
-`internal/cleaner` must not be imported by `internal/markdown` — pass the
-`Cleaner` interface value in from the call site (`cmd/generate.go`,
-`cmd/all.go`). This keeps `internal/cleaner` dependency-free.
+The interface is defined where it is consumed (`internal/markdown`), not where
+it is implemented (`internal/cleaner`). Go structural typing means no import is
+needed in either direction. The cmd layer is the only place that imports both
+packages and wires them together.
 
 **Tests:** `parse_test.go` — add cases for `ParseWithCleaner` with a
 `NoOpCleaner` (no behaviour change) and a stub cleaner that transforms input.
