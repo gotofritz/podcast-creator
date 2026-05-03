@@ -12,14 +12,21 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type execFunc func(ctx context.Context, name string, args ...string) *osexec.Cmd
 
+// defaultTTSTimeout is applied to the http.Client when no explicit Timeout is
+// set. It is long enough for any reasonable article but prevents a stalled
+// server from hanging the process indefinitely.
+const defaultTTSTimeout = 10 * time.Minute
+
 // PocketProvider synthesises speech via a running pocket-tts HTTP server.
 type PocketProvider struct {
 	BaseURL    string
-	Log        io.Writer // nil = silent; set to os.Stderr for verbose progress
+	Log        io.Writer     // nil = silent; set to os.Stderr for verbose progress
+	Timeout    time.Duration // HTTP timeout; 0 uses defaultTTSTimeout
 	httpClient *http.Client
 	execCmd    execFunc
 }
@@ -36,7 +43,11 @@ func (p *PocketProvider) logf(format string, args ...any) {
 func (p *PocketProvider) Synthesise(ctx context.Context, text, outPath string) (dur int, outErr error) {
 	client := p.httpClient
 	if client == nil {
-		client = http.DefaultClient
+		timeout := p.Timeout
+		if timeout <= 0 {
+			timeout = defaultTTSTimeout
+		}
+		client = &http.Client{Timeout: timeout}
 	}
 	exec := p.execCmd
 	if exec == nil {

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 // errTransport is an http.RoundTripper that always returns an error.
@@ -160,6 +161,47 @@ func TestPocketProvider_ReturnsDuration(t *testing.T) {
 	}
 	if dur != 126 { // math.Round(125.7)
 		t.Errorf("expected 126, got %d", dur)
+	}
+}
+
+// TestPocketProvider_DefaultClientAppliesTimeout verifies that when httpClient
+// is nil (production path), Synthesise uses an http.Client with a configured
+// timeout rather than http.DefaultClient (which has none). A stalled server
+// would otherwise hang podcast generate/all indefinitely.
+// The test sets Timeout to 50 ms and uses a server that never responds; it
+// expects a return well under 2 s. A context with a 5 s deadline acts as a
+// safety net so the test never hangs regardless of the fix's state.
+func TestPocketProvider_DefaultClientAppliesTimeout(t *testing.T) {
+	blocked := make(chan struct{})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-blocked // never responds until test cleanup
+	}))
+	t.Cleanup(func() {
+		close(blocked)
+		srv.Close()
+	})
+
+	p := &PocketProvider{
+		BaseURL: srv.URL,
+		Timeout: 50 * time.Millisecond,
+		// httpClient intentionally nil — exercises the default-client path
+		execCmd: func(ctx context.Context, name string, args ...string) *osexec.Cmd {
+			return osexec.CommandContext(ctx, "cat")
+		},
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	start := time.Now()
+	_, err := p.Synthesise(ctx, "text", filepath.Join(t.TempDir(), "out.mp3"))
+	elapsed := time.Since(start)
+
+	if err == nil {
+		t.Fatal("expected error from blocking server, got nil")
+	}
+	if elapsed > 500*time.Millisecond {
+		t.Errorf("Synthesise blocked for %v — provider timeout not applied (expected < 500ms)", elapsed)
 	}
 }
 
