@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -77,6 +78,14 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		return nil, nil, fmt.Errorf("list queued notes: %w", err)
 	}
 
+	// Build a JoplinID → slug index from pre-existing meta files so we can
+	// detect a note that was synthesised under a different slug (e.g. renamed
+	// after a publish-success/tag-failure run) before generating a duplicate.
+	existingByID, err := indexExistingMetas(outputDir)
+	if err != nil {
+		return nil, nil, err
+	}
+
 	// Phase 1: parse every note and validate all slugs before writing anything.
 	// This ensures duplicate slugs and pre-existing files are caught atomically,
 	// leaving no partial output behind on failure.
@@ -141,6 +150,20 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 			return nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", conflicting)
 		default:
+			// Guard against publishing a renamed note as a second episode. If
+			// this note's JoplinID already appears in a meta file under a
+			// different slug, the old files are still in the output directory.
+			// Generating new files here would cause ScanMetas to advertise both
+			// slugs in the feed, duplicating the episode.
+			if oldSlug, ok := existingByID[note.ID]; ok {
+				return nil, nil, fmt.Errorf(
+					"note %q has existing files under old slug %q (title may have changed) — "+
+						"delete %s and %s before retrying",
+					note.ID, oldSlug,
+					filepath.Join(outputDir, oldSlug+".meta.yaml"),
+					filepath.Join(outputDir, oldSlug+".mp3"),
+				)
+			}
 			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: bodyHash(body)})
 		}
 	}
@@ -242,4 +265,27 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 func fileExists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// indexExistingMetas scans dir for *.meta.yaml files and returns a map from
+// JoplinID to slug. The index is used to detect notes that were previously
+// synthesised under a different slug (e.g. after the note was renamed in Joplin
+// between a publish-success/tag-failure run and the retry).
+func indexExistingMetas(dir string) (map[string]string, error) {
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil, fmt.Errorf("read output dir: %w", err)
+	}
+	index := make(map[string]string, len(entries))
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".meta.yaml") {
+			continue
+		}
+		m, readErr := episode.ReadMeta(filepath.Join(dir, e.Name()))
+		if readErr != nil || m.JoplinID == "" {
+			continue // skip unreadable or incomplete metas
+		}
+		index[m.JoplinID] = m.Slug
+	}
+	return index, nil
 }

@@ -616,6 +616,31 @@ func TestGenerateAssets_FailsIfBodyHashMissing(t *testing.T) {
 	}
 }
 
+// TestGenerateAssets_FailsIfNoteHasOldSlugFiles verifies the "publish
+// succeeded, tag failed, note renamed before retry" scenario. The old *.mp3
+// and *.meta.yaml are committed to git under slug A; the note is then renamed
+// so the current slug is B. Without this check, runGenerateAssets would
+// generate a second episode under slug B, and ScanMetas would advertise both
+// A and B in the feed, publishing the same Joplin note twice.
+func TestGenerateAssets_FailsIfNoteHasOldSlugFiles(t *testing.T) {
+	dir := t.TempDir()
+	// Simulate the state after 'podcast all' committed old files but tag failed.
+	writeEpisodeFiles(t, dir, "old-title", "n1", "Old Title", "# Old Title\n\nContent.")
+
+	// The note has since been renamed; new slug would be "new-title".
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
+	}}
+
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when queued note has existing files under a different slug, got nil")
+	}
+	if !strings.Contains(err.Error(), "old-title") {
+		t.Errorf("error should mention the old slug so the user knows what to delete, got: %v", err)
+	}
+}
+
 // TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails verifies the full
 // end-to-end retry path: after 'podcast all' commits the episode files but fails
 // to tag note N in Joplin, a subsequent run skips re-synthesis for note N and
