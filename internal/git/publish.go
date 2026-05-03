@@ -62,6 +62,19 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 	if err := run(ctx, dir, "git", "add", "-A"); err != nil {
 		return false, err
 	}
+	// Any failure after git-add and before a successful commit must reset the
+	// index so it matches the working tree again. Without this, runAll removes
+	// the generated files from disk while they remain staged; a subsequent
+	// manual git commit would publish the rolled-back batch.
+	defer func() {
+		if outErr != nil && !commitMade {
+			if isUnbornHead(dir) {
+				_ = run(ctx, dir, "git", "rm", "--cached", "-r", ".")
+			} else {
+				_ = run(ctx, dir, "git", "reset", "HEAD")
+			}
+		}
+	}()
 	// git diff --cached --quiet exits 0 when the index is clean (nothing to
 	// commit), exits 1 when staged changes are present.
 	diffErr := run(ctx, dir, "git", "diff", "--cached", "--quiet")
@@ -72,14 +85,6 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 		}
 		// Staged changes are present — commit them before pushing.
 		if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
-			// git add -A already staged the generated files. Unstage them so the
-			// index matches HEAD again (or is empty on an unborn repo); without
-			// this a subsequent manual commit would publish the rolled-back batch.
-			if isUnbornHead(dir) {
-				_ = run(ctx, dir, "git", "rm", "--cached", "-r", ".")
-			} else {
-				_ = run(ctx, dir, "git", "reset", "HEAD")
-			}
 			return false, err
 		}
 		commitMade = true

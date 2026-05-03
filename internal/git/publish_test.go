@@ -563,6 +563,39 @@ func TestPublish_CommitMadeFalseOnCleanTree(t *testing.T) {
 	}
 }
 
+// TestPublish_ResetsIndexOnDiffError verifies that when git diff --cached
+// --quiet fails with an unexpected error (not exit-code 1), Publish resets the
+// index before returning. Without this, git add -A leaves files staged while
+// runAll removes them from disk — a subsequent manual commit publishes the
+// rolled-back batch.
+func TestPublish_ResetsIndexOnDiffError(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	var resetCalled bool
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			// A plain error (not *exec.ExitError) triggers the unexpected-failure
+			// branch, which previously returned without resetting the index.
+			return errors.New("simulated: git diff internal error")
+		}
+		if name == "git" && len(args) > 0 && args[0] == "reset" {
+			resetCalled = true
+		}
+		return nil
+	}
+
+	_, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
+	if err == nil {
+		t.Fatal("expected diff error, got nil")
+	}
+	if !resetCalled {
+		t.Error("Publish must reset the index when git diff fails — otherwise staged files survive the working-tree rollback")
+	}
+}
+
 // TestPublish_ResetsIndexWhenCommitFails verifies that Publish runs git reset to
 // unstage files after a git commit failure. Without this, the generated files
 // remain staged in the index even after the working-tree rollback performed by
