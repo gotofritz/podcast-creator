@@ -293,6 +293,15 @@ func indexExistingMetas(dir string) (map[string]string, error) {
 		if m.JoplinID == "" {
 			continue // predates joplin_id field — rename detection unavailable for this episode
 		}
+		if existingSlug, ok := index[m.JoplinID]; ok {
+			return nil, fmt.Errorf(
+				"joplin note %q appears in both %s and %s — "+
+					"delete the stale episode pair (.meta.yaml and .mp3) before retrying",
+				m.JoplinID,
+				filepath.Join(dir, existingSlug+".meta.yaml"),
+				filepath.Join(dir, m.Slug+".meta.yaml"),
+			)
+		}
 		index[m.JoplinID] = m.Slug
 	}
 	return index, nil

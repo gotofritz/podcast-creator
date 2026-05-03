@@ -682,6 +682,49 @@ func TestGenerateAssets_FailsOnCorruptMeta(t *testing.T) {
 	}
 }
 
+// TestIndexExistingMetas_FailsOnDuplicateJoplinID verifies that indexExistingMetas
+// returns a fatal error when two .meta.yaml files in the output directory share
+// the same JoplinID. Silently overwriting the first slug with the second leaves
+// the index incomplete; the stale episode pair stays on disk and ScanMetas later
+// advertises the same note twice in the feed.
+func TestIndexExistingMetas_FailsOnDuplicateJoplinID(t *testing.T) {
+	dir := t.TempDir()
+	// Two episode pairs for the same JoplinID, simulating the state left by a
+	// rename/publish failure followed by an incomplete retry that generated a
+	// second episode before the stale files were cleaned up.
+	writeEpisodeFiles(t, dir, "old-title", "n1", "Old Title", "# Old Title\n\nContent.")
+	writeEpisodeFiles(t, dir, "new-title", "n1", "New Title", "# New Title\n\nContent.")
+
+	_, err := indexExistingMetas(dir)
+	if err == nil {
+		t.Fatal("expected error for two metas with the same JoplinID, got nil")
+	}
+	// The error must name both slugs so the user knows which files to delete.
+	if !strings.Contains(err.Error(), "old-title") || !strings.Contains(err.Error(), "new-title") {
+		t.Errorf("error must mention both slugs so the user knows what to clean up, got: %v", err)
+	}
+}
+
+// TestGenerateAssets_FailsOnDuplicateMetasForSameNote verifies that
+// runGenerateAssets aborts before synthesis when the output directory already
+// contains two episode pairs for the same JoplinID. Without this check a new
+// run can reuse the current-slug pair and leave the stale pair in place, causing
+// ScanMetas to advertise the same episode twice in the feed.
+func TestGenerateAssets_FailsOnDuplicateMetasForSameNote(t *testing.T) {
+	dir := t.TempDir()
+	writeEpisodeFiles(t, dir, "old-title", "n1", "Old Title", "# Old Title\n\nContent.")
+	writeEpisodeFiles(t, dir, "new-title", "n1", "New Title", "# New Title\n\nContent.")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
+	}}
+
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when output dir contains duplicate metas for the same JoplinID, got nil")
+	}
+}
+
 // TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails verifies the full
 // end-to-end retry path: after 'podcast all' commits the episode files but fails
 // to tag note N in Joplin, a subsequent run skips re-synthesis for note N and
