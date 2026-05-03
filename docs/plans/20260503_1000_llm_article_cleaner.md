@@ -344,12 +344,22 @@ type Cleaner interface {
 
 // ParseWithCleaner runs the full pipeline, optionally pre-cleaning the raw
 // markdown with the supplied Cleaner before processing.
+//
+// Contract: a valid *Article is returned whenever parse succeeds, regardless
+// of whether cleaning succeeded. A non-nil error alongside a non-nil *Article
+// means cleaning failed and the article was parsed from uncleaned text — the
+// caller should log a warning but can continue. A nil *Article means parse
+// itself failed and the error is always fatal.
 func ParseWithCleaner(ctx context.Context, raw string, c Cleaner) (*Article, error) {
-    cleaned, err := c.Clean(ctx, raw)
-    if err != nil {
-        return nil, fmt.Errorf("clean: %w", err)
+    cleaned, cleanErr := c.Clean(ctx, raw)
+    if cleanErr != nil {
+        cleaned = raw // fall back to uncleaned; cleanErr returned for caller visibility
     }
-    return parse(cleaned)
+    article, err := parse(cleaned)
+    if err != nil {
+        return nil, err // parse failure is always fatal
+    }
+    return article, cleanErr
 }
 
 // Parse is unchanged for callers that do not use cleaning.
@@ -365,8 +375,26 @@ it is implemented (`internal/cleaner`). Go structural typing means no import is
 needed in either direction. The cmd layer is the only place that imports both
 packages and wires them together.
 
-**Tests:** `parse_test.go` — add cases for `ParseWithCleaner` with a
-`NoOpCleaner` (no behaviour change) and a stub cleaner that transforms input.
+The cmd layer distinguishes fatal from non-fatal errors using `errors.Is`,
+which works because `LLMCleaner.Clean` wraps `ErrSuspiciousOutput`:
+
+```go
+article, err := markdown.ParseWithCleaner(ctx, raw, c)
+if errors.Is(err, cleaner.ErrSuspiciousOutput) {
+    log.Warn("cleaning failed, using uncleaned text")
+} else if err != nil {
+    return err // fatal: parse failed
+}
+```
+
+`internal/markdown` never imports `internal/cleaner` — the `errors.Is` check
+lives only in the cmd layer.
+
+**Tests:** `parse_test.go` — table-driven cases for `ParseWithCleaner`:
+- Cleaner succeeds → non-nil article, nil error.
+- Cleaner returns `ErrSuspiciousOutput` → non-nil article (from raw), non-nil error.
+- Cleaner returns a network error → non-nil article (from raw), non-nil error.
+- Parse fails on cleaned text → nil article, non-nil error (fatal path).
 
 ---
 
@@ -385,7 +413,7 @@ In `cmd/generate.go` and `cmd/all.go`:
 3. Pass resulting `Cleaner` to `markdown.ParseWithCleaner`.
 4. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config.
 5. Set `LLMCleaner.Log = os.Stderr` when `--verbose` is active (same flag already used for pocket-tts verbosity).
-6. On `errors.Is(err, cleaner.ErrSuspiciousOutput)`: log a warning to stderr and continue with the uncleaned text rather than aborting the episode.
+6. Check the returned error from `ParseWithCleaner`: `errors.Is(err, cleaner.ErrSuspiciousOutput)` → log a warning and continue (article is already parsed from uncleaned text); any other non-nil error with a nil article → fatal.
 
 Update `config.yaml` with commented-out cleaner block:
 ```yaml
