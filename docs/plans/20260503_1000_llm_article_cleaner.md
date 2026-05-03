@@ -74,7 +74,7 @@ After receiving the LLM response, `LLMCleaner` runs sanity checks before returni
 
 When any check fails, `Clean` returns the **original markdown** plus a sentinel error:
 ```go
-return markdown, fmt.Errorf("cleaner: suspicious output: %w", ErrSuspiciousOutput)
+return markdown, fmt.Errorf("cleaner: %w (%s)", ErrSuspiciousOutput, reason)
 ```
 
 `ErrSuspiciousOutput` is exported so callers can `errors.Is`-check it and distinguish
@@ -339,8 +339,11 @@ retrying is simpler and reuses the mechanism already in place; a second generati
 usually complies.
 
 `LLMCleaner.Clean` calls `validate` after parsing the response. On failure it returns
-`return markdown, fmt.Errorf("cleaner: %w", ErrSuspiciousOutput)` — the **original**
-markdown, not the suspicious output.
+`return markdown, fmt.Errorf("cleaner: %w (%s)", ErrSuspiciousOutput, reason)` — the
+**original** markdown, not the suspicious output. `reason` is a short string identifying
+which check failed (e.g. `"empty output"`, `"too short"`, `"identical to input"`,
+`"preamble detected"`). `errors.Is` still works via `%w`; the reason appears in logs
+and `err.Error()` without a second lookup.
 
 **Tests:** `validate_test.go` — table-driven:
 - Empty output → error.
