@@ -67,8 +67,9 @@ After receiving the LLM response, `LLMCleaner` runs sanity checks before returni
    the length of their article body; a ratio check against raw input would wrongly reject
    valid cleaned output.
 3. Output is not identical to input (guards against the model silently doing nothing).
-4. Output begins with a preamble line (first non-empty line ends with `:` or matches a
-   known meta-opener) — guards against the model ignoring the "no preamble" instruction.
+4. Output begins with a known LLM meta-opener prefix — guards against the model
+   ignoring the "no preamble" instruction. Matched against an explicit phrase list;
+   a colon-terminated first line is not a signal (false positive on "Opinion: ...").
 
 When any check fails, `Clean` returns the **original markdown** plus a sentinel error:
 ```go
@@ -298,9 +299,14 @@ var ErrSuspiciousOutput = errors.New("suspicious output from cleaner")
 1. `len(strings.TrimSpace(output)) == 0` → empty output.
 2. `len(strings.Fields(output)) < MinOutputWords` → too short.
 3. `output == input` → unchanged (model did nothing).
-4. Output begins with a preamble line — first non-empty line ends with `:` or
-   matches a known meta-opener pattern (e.g. "Here is", "Sure!", "Certainly").
-   These pass checks 1–3 but would cause TTS to read a meta-sentence aloud.
+4. Output begins with a known LLM meta-opener. Match the first non-empty line
+   (case-insensitive) against an explicit prefix list:
+   `"here is"`, `"here's"`, `"below is"`, `"below you"`, `"sure!"`, `"sure,"`
+   `"certainly"`, `"of course"`, `"i've cleaned"`, `"the following is"`,
+   `"the cleaned"`.
+   A colon-terminated first line is intentionally **not** a signal — it is a
+   normal article pattern ("Opinion: ...", "Update: ...") and causes false
+   positives.
 
 Returns `ErrSuspiciousOutput` (wrapped with a reason string) on any failure, nil otherwise.
 
@@ -321,6 +327,8 @@ markdown, not the suspicious output.
 - Output identical to input → error.
 - Output starts with `"Here is the cleaned article:\n\n..."` → error.
 - Output starts with `"Sure! Here's the article:\n\n..."` → error.
+- Output starts with `"Opinion: Why this matters\n\n..."` → no error (colon in first line is not a signal).
+- Output starts with `"Update: Breaking changes\n\n..."` → no error.
 - Output starts with a normal paragraph → no error.
 - Output starts with a markdown heading (`#`) → no error.
 - Clean output passing all checks → no error.
