@@ -3,6 +3,7 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -12,12 +13,13 @@ import (
 
 // allRunner bundles the four steps executed by "podcast all".
 // generateAssets synthesises MP3s/metas and returns the IDs of processed notes
-// and, per note, the paths of every file it created. publish returns
+// and, per note, the paths of every file it created. feed returns the path of
+// the feed.xml it wrote so runAll can roll it back if needed. publish returns
 // commitMade=true when a local git commit was created so runAll can decide
 // whether rollback is safe.
 type allRunner struct {
 	generateAssets func() ([]string, [][]string, error)
-	feed           func() error
+	feed           func() (feedPath string, err error)
 	publish        func() (commitMade bool, err error)
 	tag            func(ids []string) error
 }
@@ -56,8 +58,11 @@ var allCmd = &cobra.Command{
 			generateAssets: func() ([]string, [][]string, error) {
 				return runGenerateAssets(ctx, client, provider, outputDir)
 			},
-			feed: func() error {
-				return runFeed(outputDir, feedCfg)
+			feed: func() (string, error) {
+				if err := runFeed(outputDir, feedCfg); err != nil {
+					return "", err
+				}
+				return filepath.Join(outputDir, "feed.xml"), nil
 			},
 			publish: func() (bool, error) {
 				return runPublish(ctx, outputDir, git.DefaultRun)
@@ -102,7 +107,8 @@ func runAll(r allRunner) error {
 		}
 	}
 
-	if err := r.feed(); err != nil {
+	feedPath, err := r.feed()
+	if err != nil {
 		// No git operations have occurred — safe to remove generated files.
 		removeAll()
 		return err
@@ -112,7 +118,12 @@ func runAll(r allRunner) error {
 	if err != nil {
 		if !commitMade {
 			// No local commit was created in this invocation — removing the
-			// generated files is safe and lets the batch be retried cleanly.
+			// generated files and feed.xml is safe and lets the batch be retried
+			// cleanly. feed.xml must also be removed: a stale feed that references
+			// rolled-back episodes would be pushed by a subsequent 'podcast publish'.
+			if feedPath != "" {
+				_ = os.Remove(feedPath)
+			}
 			removeAll()
 		}
 		// commitMade=true means git-commit ran before the push failed; files
