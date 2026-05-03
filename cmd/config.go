@@ -187,7 +187,8 @@ func runConfigDoctor(out io.Writer) error {
 			fmt.Fprintf(out, "  dir: %s  [OK]\n", dir) //nolint:errcheck
 		}
 	} else {
-		fmt.Fprintf(out, "  dir: %s  [WARN: not found — will be created on first run]\n", dir) //nolint:errcheck
+		fmt.Fprintf(out, "  dir: %s  [ERROR: not found]\n", dir) //nolint:errcheck
+		addErr(fmt.Sprintf("output.dir %q does not exist — initialise a git repository there first (git init && git remote add origin <url>)", dir))
 	}
 
 	// Summary

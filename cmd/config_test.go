@@ -601,20 +601,18 @@ func TestRunConfigDoctor_OutputDirExistsShowsOK(t *testing.T) {
 	}
 }
 
-func TestRunConfigDoctor_OutputDirMissingShowsWarning(t *testing.T) {
+func TestRunConfigDoctor_OutputDirMissingReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("output.dir", "/nonexistent/path/for/testing")
 
 	var out strings.Builder
 	err := runConfigDoctor(&out)
-	// missing output.dir is a warning, not a fatal error
-	if err != nil {
-		t.Errorf("missing output.dir should not cause an error, got: %v", err)
+	if err == nil {
+		t.Fatalf("missing output.dir must be a fatal error (publish needs a pre-existing git repo), got nil")
 	}
-	if !strings.Contains(strings.ToLower(out.String()), "warn") &&
-		!strings.Contains(out.String(), "not found") &&
-		!strings.Contains(out.String(), "does not exist") {
-		t.Errorf("output should warn about missing output.dir, got:\n%s", out.String())
+	combined := out.String() + err.Error()
+	if !strings.Contains(combined, "/nonexistent/path/for/testing") {
+		t.Errorf("error should mention the missing path, got:\n%s\n%v", out.String(), err)
 	}
 }
 
