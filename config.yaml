@@ -8,18 +8,17 @@ podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: say       # future: elevenlabs, azure
-  voice: Ava          # run `say -v ?` to list available voices
-  rate: 175           # words per minute
+  provider: pocket-tts # run: uvx pocket-tts serve
+  url: http://localhost:8000
 
 output:
-  dir: ./output
+  dir: ./output # standalone GitHub Pages repo; see output/ in .gitignore
 
 publish:
   branch: main
 
 joplin:
   api_url: "http://localhost:41184"
-  api_token: ""       # set via JOPLIN_API_TOKEN env var instead of hardcoding
+  api_token: "" # set via JOPLIN_API_TOKEN env var instead of hardcoding
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"

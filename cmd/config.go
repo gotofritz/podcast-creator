@@ -4,12 +4,14 @@ import (
 	"bufio"
 	"bytes"
 	"fmt"
+	"io"
+	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 )
 
@@ -28,9 +30,8 @@ const configTemplate = `podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: say       # future: elevenlabs, azure
-  voice: Ava          # run ` + "`say -v ?`" + ` to list available voices
-  rate: 175           # words per minute
+  provider: pocket-tts   # run: uvx pocket-tts serve
+  url: http://localhost:8000
 
 output:
   dir: .
@@ -75,9 +76,9 @@ Use --global to write to ~/.podcast/config.yaml instead (useful as a fallback
 for settings shared across multiple podcasts).
 
 Use --interactive to be prompted for the most-used settings (podcast
-metadata, TTS voice/rate, output directory, publish branch). Advanced
-fields such as tts.provider and joplin.* are written with their defaults
-and can be edited in the generated file afterwards.`,
+metadata, pocket-tts server URL, output directory, publish branch). Advanced
+fields such as joplin.* are written with their defaults and can be edited
+in the generated file afterwards.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		global, _ := cmd.Flags().GetBool("global")
 		interactive, _ := cmd.Flags().GetBool("interactive")
@@ -90,12 +91,147 @@ and can be edited in the generated file afterwards.`,
 	},
 }
 
+var configDoctorCmd = &cobra.Command{
+	Use:   "doctor",
+	Short: "Validate the loaded configuration and report problems",
+	Long: `Check that all required configuration values are present and that the
+output directory exists. Exits with a non-zero status if any critical
+issue is found so it can be used in scripts.`,
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return runConfigDoctor(cmd.OutOrStdout())
+	},
+}
+
 func init() {
 	configInitCmd.Flags().Bool("global", false, "Write to ~/.podcast/config.yaml instead of ./config.yaml")
 	configInitCmd.Flags().BoolP("interactive", "i", false, "Prompt for common config values; advanced fields use defaults")
 	configInitCmd.Flags().Bool("force", false, "Overwrite an existing config file")
 	configCmd.AddCommand(configInitCmd)
+	configCmd.AddCommand(configDoctorCmd)
 	rootCmd.AddCommand(configCmd)
+}
+
+// runConfigDoctor writes a human-readable summary of the resolved config and
+// returns an error if any required value is missing or invalid.
+func runConfigDoctor(out io.Writer) error {
+	var errs []string
+
+	addErr := func(msg string) { errs = append(errs, msg) }
+
+	// Config file
+	if cf := viper.ConfigFileUsed(); cf != "" {
+		fmt.Fprintf(out, "Config file: %s\n", cf) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "Config file: (none loaded — using defaults and env vars)") //nolint:errcheck
+	}
+	fmt.Fprintln(out) //nolint:errcheck
+
+	// Joplin section
+	fmt.Fprintln(out, "Joplin:") //nolint:errcheck
+	joplinURL := viper.GetString("joplin.api_url")
+	if err := validateHTTPURL(joplinURL); err != nil {
+		fmt.Fprintf(out, "  api_url:      %s  [ERROR]\n", joplinURL) //nolint:errcheck
+		addErr("joplin.api_url " + err.Error())
+	} else {
+		fmt.Fprintf(out, "  api_url:      %s  [OK]\n", joplinURL) //nolint:errcheck
+	}
+	if tq := viper.GetString("joplin.tag_queued"); tq != "" {
+		fmt.Fprintf(out, "  tag_queued:   %s  [OK]\n", tq) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "  tag_queued:   (not set)  [ERROR]") //nolint:errcheck
+		addErr("joplin.tag_queued is not set")
+	}
+	if tp := viper.GetString("joplin.tag_published"); tp != "" {
+		fmt.Fprintf(out, "  tag_published:%s  [OK]\n", tp) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "  tag_published:(not set)  [ERROR]") //nolint:errcheck
+		addErr("joplin.tag_published is not set")
+	}
+	if token := viper.GetString("joplin.api_token"); token != "" {
+		fmt.Fprintf(out, "  api_token:    set ([redacted], %d chars)\n", len(token)) //nolint:errcheck
+	} else {
+		fmt.Fprintln(out, "  api_token:    not set  [ERROR]") //nolint:errcheck
+		addErr("joplin.api_token is not set — export JOPLIN_API_TOKEN=<token> in your shell and run: source ~/.zshrc (or ~/.bash_profile)")
+	}
+
+	// TTS section
+	fmt.Fprintln(out)         //nolint:errcheck
+	fmt.Fprintln(out, "TTS:") //nolint:errcheck
+	ttsURL := viper.GetString("tts.url")
+	if err := validateTTSBaseURL(ttsURL); err != nil {
+		fmt.Fprintf(out, "  url: %s  [ERROR]\n", ttsURL) //nolint:errcheck
+		msg := "tts.url " + err.Error()
+		if viper.GetString("tts.voice") != "" || viper.GetInt("tts.rate") != 0 {
+			msg += " — legacy tts.voice/tts.rate config detected; replace with tts.url: http://localhost:8000"
+		}
+		addErr(msg)
+	} else {
+		fmt.Fprintf(out, "  url: %s  [OK]\n", ttsURL) //nolint:errcheck
+	}
+
+	// Output section
+	fmt.Fprintln(out)            //nolint:errcheck
+	fmt.Fprintln(out, "Output:") //nolint:errcheck
+	dir := viper.GetString("output.dir")
+	if dir == "" {
+		fmt.Fprintln(out, "  dir: (not set)  [ERROR]") //nolint:errcheck
+		addErr("output.dir is not set")
+	} else if fi, err := os.Stat(dir); err == nil && !fi.IsDir() {
+		fmt.Fprintf(out, "  dir: %s  [ERROR: not a directory]\n", dir) //nolint:errcheck
+		addErr(fmt.Sprintf("output.dir %q exists but is not a directory", dir))
+	} else if err == nil {
+		if _, gitErr := os.Stat(filepath.Join(dir, ".git")); gitErr != nil {
+			fmt.Fprintf(out, "  dir: %s  [ERROR: not a git repository]\n", dir) //nolint:errcheck
+			addErr(fmt.Sprintf("output.dir %q exists but contains no .git — publish requires a git repository root", dir))
+		} else {
+			fmt.Fprintf(out, "  dir: %s  [OK]\n", dir) //nolint:errcheck
+		}
+	} else {
+		fmt.Fprintf(out, "  dir: %s  [ERROR: not found]\n", dir) //nolint:errcheck
+		addErr(fmt.Sprintf("output.dir %q does not exist — initialise a git repository there first (git init && git remote add origin <url>)", dir))
+	}
+
+	// Summary
+	if len(errs) > 0 {
+		fmt.Fprintln(out) //nolint:errcheck
+		for _, e := range errs {
+			fmt.Fprintf(out, "ERROR: %s\n", e) //nolint:errcheck
+		}
+		return fmt.Errorf("%d issue(s) found", len(errs))
+	}
+	return nil
+}
+
+// validateHTTPURL returns an error if rawURL is empty or not a valid http/https URL.
+func validateHTTPURL(rawURL string) error {
+	if rawURL == "" {
+		return fmt.Errorf("is not set")
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
+		return fmt.Errorf("%q is not a valid http/https URL", rawURL)
+	}
+	return nil
+}
+
+// validateTTSBaseURL extends validateHTTPURL with a check that the URL has no
+// path, query string, or fragment. PocketProvider always appends /tts itself,
+// so a URL like http://localhost:8000/tts would become /tts/tts at runtime.
+func validateTTSBaseURL(rawURL string) error {
+	if err := validateHTTPURL(rawURL); err != nil {
+		return err
+	}
+	u, _ := url.Parse(rawURL)
+	if u.Path != "" && u.Path != "/" {
+		return fmt.Errorf("%q must not include a path — set tts.url to the server root, e.g. http://localhost:8000", rawURL)
+	}
+	if u.RawQuery != "" {
+		return fmt.Errorf("%q must not include a query string", rawURL)
+	}
+	if u.Fragment != "" {
+		return fmt.Errorf("%q must not include a fragment", rawURL)
+	}
+	return nil
 }
 
 func runConfigInitTo(stdin *os.File, dest string, global, interactive, force bool) error {
@@ -178,8 +314,7 @@ type podcastFields struct {
 
 type ttsFields struct {
 	Provider string `yaml:"provider"`
-	Voice    string `yaml:"voice"`
-	Rate     int    `yaml:"rate"`
+	URL      string `yaml:"url"`
 }
 
 type outputFields struct {
@@ -244,26 +379,11 @@ var configPrompts = []configPrompt{
 		set:   func(c *podcastConfig, v string) { c.Podcast.ImageURL = v },
 	},
 	{
-		label: "TTS voice (run `say -v ?` for a list)",
-		get:   func(c *podcastConfig) string { return c.TTS.Voice },
-		set:   func(c *podcastConfig, v string) { c.TTS.Voice = v },
-	},
-	{
-		label: "TTS rate (words per minute)",
-		get:   func(c *podcastConfig) string { return strconv.Itoa(c.TTS.Rate) },
-		set: func(c *podcastConfig, v string) {
-			n, _ := strconv.Atoi(v) // validate guarantees v is a valid integer
-			c.TTS.Rate = n
-		},
+		label: "Pocket TTS server URL",
+		get:   func(c *podcastConfig) string { return c.TTS.URL },
+		set:   func(c *podcastConfig, v string) { c.TTS.URL = v },
 		validate: func(v string) error {
-			n, err := strconv.Atoi(v)
-			if err != nil {
-				return fmt.Errorf("%q is not a valid integer", v)
-			}
-			if n <= 0 {
-				return fmt.Errorf("rate must be a positive integer, got %d", n)
-			}
-			return nil
+			return validateTTSBaseURL(v)
 		},
 	},
 	{
@@ -297,7 +417,7 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 			BaseURL:     "https://yourname.github.io/your-podcast",
 			ImageURL:    "https://yourname.github.io/your-podcast/artwork.png",
 		},
-		TTS:     ttsFields{Provider: "say", Voice: "Ava", Rate: 175},
+		TTS:     ttsFields{Provider: "pocket-tts", URL: "http://localhost:8000"},
 		Output:  outputFields{Dir: outputDir},
 		Publish: publishFields{Branch: "main"},
 		Joplin: joplinFields{

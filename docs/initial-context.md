@@ -2,12 +2,12 @@
 
 ## Purpose
 
-CLI tool (Go) that converts Joplin notes into a self-hosted podcast: pulls articles from the Joplin API, converts text to speech via macOS `say` + `ffmpeg`, builds an RSS feed, and publishes to GitHub Pages.
+CLI tool (Go) that converts Joplin notes into a self-hosted podcast: pulls articles from the Joplin API, converts text to speech via pocket-tts + `ffmpeg`, builds an RSS feed, and publishes to GitHub Pages.
 
 ## Tech Stack
 
 - Go 1.22, Cobra (CLI), Viper (config)
-- macOS-only runtime (uses `say` for TTS)
+- macOS build target; requires pocket-tts (separate install) and ffmpeg
 - golangci-lint for linting
 
 ## Directory Layout
@@ -20,7 +20,7 @@ internal/
   git/          GitHub Pages publishing
   joplin/       Joplin REST API client
   markdown/     article parsing & text cleanup
-  tts/          text-to-speech provider interface + say impl
+  tts/          text-to-speech provider interface + pocket-tts HTTP client
 docs/           user and developer guides
 scripts/        helper shell scripts
 main.go         entry point
@@ -50,6 +50,22 @@ make build       # produces bin/podcast
 ## Linting Rules
 
 golangci-lint with: `govet`, `errcheck`, `staticcheck`, `unused`, `ineffassign`, `godot` (comments end with `.`), `noctx`
+
+## CLI Subcommands
+
+```
+podcast select              # browse Joplin notes and tag chosen ones as queued
+podcast generate [-v]       # synthesise MP3s + write metadata for queued notes, mark published
+podcast feed                # rebuild feed.xml from episode metadata in output.dir
+podcast publish             # git add/commit/push the output directory to GitHub Pages
+podcast all [-v]            # generate → feed → publish in one step (tags only on full success)
+podcast list                # list published episodes
+podcast archive             # remove old episodes from the output directory
+podcast config init         # scaffold config.yaml (--global, --interactive, --force)
+podcast config doctor       # validate loaded config; reports missing token, bad paths, etc.
+```
+
+`-v` / `--verbose` on `generate` and `all` prints TTS request/response details to stderr.
 
 ## Config System
 

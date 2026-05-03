@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
 )
 
@@ -170,7 +171,7 @@ func TestRunConfigInit_Interactive(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	inputs := "My Tech Show\nTech stuff I like\nJane Doe\njane@example.com\nen\nhttps://jane.github.io/pod\nhttps://jane.github.io/pod/art.png\nSamantha\n150\n./audio\nmain\n"
+	inputs := "My Tech Show\nTech stuff I like\nJane Doe\njane@example.com\nen\nhttps://jane.github.io/pod\nhttps://jane.github.io/pod/art.png\nhttp://localhost:9090\n./audio\nmain\n"
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -197,8 +198,8 @@ func TestRunConfigInit_Interactive(t *testing.T) {
 	if !strings.Contains(content, "jane@example.com") {
 		t.Error("interactive email not written")
 	}
-	if !strings.Contains(content, "Samantha") {
-		t.Error("interactive TTS voice not written")
+	if !strings.Contains(content, "http://localhost:9090") {
+		t.Error("interactive TTS URL not written")
 	}
 }
 
@@ -233,16 +234,16 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	}
 }
 
-// TestRunConfigInit_InteractiveInvalidRateReprompts verifies that entering a
-// non-numeric TTS rate triggers a re-prompt rather than silently keeping the
-// default, and that the second (valid) answer is recorded correctly.
-func TestRunConfigInit_InteractiveInvalidRateReprompts(t *testing.T) {
+// TestRunConfigInit_InteractiveInvalidURLReprompts verifies that entering a
+// TTS URL without an http(s) scheme triggers a re-prompt, and that the second
+// (valid) answer is recorded correctly.
+func TestRunConfigInit_InteractiveInvalidURLReprompts(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	// Rate prompt is at index 8 (0-based). Supply blanks for prompts 0-7,
-	// then an invalid value followed by a valid one, then blanks for 9-10.
-	inputs := strings.Repeat("\n", 8) + "fast\n200\n" + strings.Repeat("\n", 2)
+	// TTS URL prompt is at index 7 (0-based). Supply blanks for prompts 0-6,
+	// then an invalid value followed by a valid one, then blanks for 8-9.
+	inputs := strings.Repeat("\n", 7) + "not-a-url\nhttp://localhost:9090\n" + strings.Repeat("\n", 2)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -266,21 +267,21 @@ func TestRunConfigInit_InteractiveInvalidRateReprompts(t *testing.T) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("generated YAML invalid: %v", err)
 	}
-	if cfg.TTS.Rate != 200 {
-		t.Errorf("tts.rate = %d after invalid+valid input, want 200", cfg.TTS.Rate)
+	if cfg.TTS.URL != "http://localhost:9090" {
+		t.Errorf("tts.url = %q after invalid+valid input, want %q", cfg.TTS.URL, "http://localhost:9090")
 	}
 }
 
-// TestRunConfigInit_InteractiveNonPositiveRateReprompts verifies that zero and
-// negative TTS rates are rejected with re-prompts, and that the first positive
-// value is accepted.
-func TestRunConfigInit_InteractiveNonPositiveRateReprompts(t *testing.T) {
+// TestRunConfigInit_InteractiveURLMultipleInvalidReprompts verifies that multiple
+// invalid TTS URL entries (no http(s) scheme, then ftp scheme) are each rejected
+// with a re-prompt, and that the first valid entry is accepted.
+func TestRunConfigInit_InteractiveURLMultipleInvalidReprompts(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	// Rate is at index 8. Blanks for 0-7, then "-1" and "0" (both invalid),
-	// then "150" (valid), then blanks for 9-10.
-	inputs := strings.Repeat("\n", 8) + "-1\n0\n150\n" + strings.Repeat("\n", 2)
+	// TTS URL is at index 7. Blanks for 0-6, then two invalid values, then a
+	// valid one, then blanks for 8-9.
+	inputs := strings.Repeat("\n", 7) + "not-a-url\nftp://bad\nhttps://tts.example.com\n" + strings.Repeat("\n", 2)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -304,8 +305,45 @@ func TestRunConfigInit_InteractiveNonPositiveRateReprompts(t *testing.T) {
 	if err := yaml.Unmarshal(data, &cfg); err != nil {
 		t.Fatalf("generated YAML invalid: %v", err)
 	}
-	if cfg.TTS.Rate != 150 {
-		t.Errorf("tts.rate = %d, want 150 (zero and negative must be rejected)", cfg.TTS.Rate)
+	if cfg.TTS.URL != "https://tts.example.com" {
+		t.Errorf("tts.url = %q, want %q (invalid entries must be rejected)", cfg.TTS.URL, "https://tts.example.com")
+	}
+}
+
+// TestRunConfigInit_InteractiveSchemeOnlyURLIsRejected verifies that a URL with
+// a valid scheme but no host (e.g. "http://") is re-prompted rather than accepted.
+func TestRunConfigInit_InteractiveSchemeOnlyURLIsRejected(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// TTS URL is at index 7. Supply "http://" (passes old prefix check, fails
+	// validateHTTPURL), then a valid URL.
+	inputs := strings.Repeat("\n", 7) + "http://\nhttp://localhost:8000\n" + strings.Repeat("\n", 2)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.TTS.URL != "http://localhost:8000" {
+		t.Errorf("tts.url = %q; scheme-only URL must be rejected and re-prompted", cfg.TTS.URL)
 	}
 }
 
@@ -362,14 +400,13 @@ func TestRunConfigInit_InteractiveSpecialCharacters(t *testing.T) {
 }
 
 func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
-	// Entering "Ava" as the podcast title (same string as the TTS voice default)
-	// must not corrupt the TTS voice field. With struct-based collection each
-	// prompt writes to an isolated field, so there is no collision risk.
+	// Setting title to the same string as the TTS URL default must not corrupt
+	// either field — each prompt writes to an isolated struct field.
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
-	// title="Ava", all other fields blank (keep defaults).
-	inputs := "Ava\n" + strings.Repeat("\n", len(configPrompts)-1)
+	// title="http://localhost:8000" (same as TTS URL default), all other fields blank.
+	inputs := "http://localhost:8000\n" + strings.Repeat("\n", len(configPrompts)-1)
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
@@ -386,12 +423,15 @@ func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
 	}
 
 	data, _ := os.ReadFile(dest)
-	content := string(data)
-	if !strings.Contains(content, "voice: Ava") {
-		t.Error("tts.voice should remain Ava even when title is also set to Ava")
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
 	}
-	if !strings.Contains(content, "title: Ava") {
-		t.Error("podcast.title should be Ava")
+	if cfg.TTS.URL != "http://localhost:8000" {
+		t.Errorf("tts.url = %q; default must be preserved when title matches it", cfg.TTS.URL)
+	}
+	if cfg.Podcast.Title != "http://localhost:8000" {
+		t.Errorf("podcast.title = %q, want %q", cfg.Podcast.Title, "http://localhost:8000")
 	}
 }
 
@@ -447,5 +487,315 @@ func TestDefaultPodcastConfig_LocalUsesDot(t *testing.T) {
 	}
 	if cfg.Output.Dir != "." {
 		t.Errorf("output.dir = %q, want %q", cfg.Output.Dir, ".")
+	}
+}
+
+// ── config doctor ──────────────────────────────────────────────────────────
+
+func TestConfigDoctorCmd_IsRegisteredWithConfig(t *testing.T) {
+	var found bool
+	for _, c := range rootCmd.Commands() {
+		if c.Use == "config" {
+			for _, sub := range c.Commands() {
+				if sub.Use == "doctor" {
+					found = true
+					break
+				}
+			}
+			break
+		}
+	}
+	if !found {
+		t.Error("configDoctorCmd is not registered under configCmd")
+	}
+}
+
+func TestRunConfigDoctor_TokenMissingReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	// joplin.api_token intentionally absent
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	if err == nil {
+		t.Fatal("expected error when token is missing, got nil")
+	}
+	if !strings.Contains(out.String(), "JOPLIN_API_TOKEN") {
+		t.Errorf("output should mention JOPLIN_API_TOKEN, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_TokenSetReturnsNil(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "test-secret-token")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err != nil {
+		t.Errorf("expected no error when token is set, got: %v", err)
+	}
+}
+
+func TestRunConfigDoctor_MasksToken(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "super-secret-token-value")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "super-secret-token-value") {
+		t.Error("output must not print the literal token value")
+	}
+}
+
+func TestRunConfigDoctor_TokenPrefixNotPrinted(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "super-secret-token-value")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	// The first 8 bytes are "super-se" — none of them should appear.
+	if strings.Contains(out.String(), "super-se") {
+		t.Errorf("output must not expose any prefix bytes of the token, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_TokenShowsRedacted(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "any-token")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "[redacted]") {
+		t.Errorf("output should show [redacted] for the token, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_ShowsSetWhenTokenPresent(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "any-token")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "set") {
+		t.Errorf("output should say 'set' for the token, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_ShowsNotSetWhenTokenAbsent(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_token", "")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "not set") {
+		t.Errorf("output should say 'not set' for missing token, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_OutputDirExistsShowsOK(t *testing.T) {
+	validDoctorConfig(t)
+	dir := viper.GetString("output.dir")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), dir) {
+		t.Errorf("output should include output.dir path, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_OutputDirMissingReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("output.dir", "/nonexistent/path/for/testing")
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	if err == nil {
+		t.Fatalf("missing output.dir must be a fatal error (publish needs a pre-existing git repo), got nil")
+	}
+	combined := out.String() + err.Error()
+	if !strings.Contains(combined, "/nonexistent/path/for/testing") {
+		t.Errorf("error should mention the missing path, got:\n%s\n%v", out.String(), err)
+	}
+}
+
+func TestRunConfigDoctor_ShowsJoplinURL(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_url", "http://localhost:41184")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "http://localhost:41184") {
+		t.Errorf("output should include joplin.api_url, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_ShowsTTSURL(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("tts.url", "http://localhost:8000")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "http://localhost:8000") {
+		t.Errorf("output should include tts.url, got:\n%s", out.String())
+	}
+}
+
+// validDoctorConfig sets all required fields so individual tests can override
+// exactly the one field they are exercising. The output.dir is a temp directory
+// with a .git subdirectory so the git-repo check passes.
+func validDoctorConfig(t *testing.T) {
+	t.Helper()
+	t.Cleanup(viper.Reset)
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, ".git"), 0755); err != nil {
+		t.Fatalf("create .git in temp dir: %v", err)
+	}
+	viper.Set("joplin.api_token", "tok")
+	viper.Set("joplin.api_url", "http://localhost:41184")
+	viper.Set("joplin.tag_queued", "podcast:queued")
+	viper.Set("joplin.tag_published", "podcast:published")
+	viper.Set("tts.url", "http://localhost:8000")
+	viper.Set("output.dir", dir)
+}
+
+func TestRunConfigDoctor_EmptyJoplinURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_url", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty joplin.api_url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_MalformedJoplinURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.api_url", "not-a-url")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for malformed joplin.api_url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_EmptyTTSURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("tts.url", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty tts.url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_TTSURLWithPathReturnsError(t *testing.T) {
+	// http://localhost:8000/tts would become /tts/tts at runtime because
+	// PocketProvider always appends /tts itself.
+	validDoctorConfig(t)
+	viper.Set("tts.url", "http://localhost:8000/tts")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for tts.url with a non-root path, got nil")
+	}
+}
+
+func TestRunConfigDoctor_MalformedTTSURLReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("tts.url", "localhost:8000") // missing scheme
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for malformed tts.url, got nil")
+	}
+}
+
+func TestRunConfigDoctor_EmptyOutputDirReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("output.dir", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty output.dir, got nil")
+	}
+}
+
+func TestRunConfigDoctor_OutputDirIsFileReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	f, err := os.CreateTemp(t.TempDir(), "*.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = f.Close()
+	viper.Set("output.dir", f.Name())
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatalf("expected error when output.dir is a regular file, got nil")
+	}
+}
+
+func TestRunConfigDoctor_LegacyTTSVoiceFieldSuggestsMigration(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("tts.url", "")      // no url — legacy config
+	viper.Set("tts.voice", "Ava") // old shape
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	if err == nil {
+		t.Fatal("expected error for legacy tts config, got nil")
+	}
+	combined := out.String() + err.Error()
+	// Must detect the old key and tell the user what to change.
+	if !strings.Contains(combined, "tts.voice") {
+		t.Errorf("output should mention the legacy tts.voice key to guide migration, got:\n%s\n%v", out.String(), err)
+	}
+}
+
+func TestRunConfigDoctor_EmptyTagQueuedReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.tag_queued", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty joplin.tag_queued, got nil")
+	}
+}
+
+func TestRunConfigDoctor_EmptyTagPublishedReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	viper.Set("joplin.tag_published", "")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for empty joplin.tag_published, got nil")
+	}
+}
+
+func TestRunConfigDoctor_OutputDirNotGitRepoReturnsError(t *testing.T) {
+	validDoctorConfig(t)
+	// Replace output.dir with a plain directory that has no .git inside.
+	plainDir := t.TempDir()
+	viper.Set("output.dir", plainDir)
+
+	var out strings.Builder
+	err := runConfigDoctor(&out)
+	if err == nil {
+		t.Fatal("expected error when output.dir exists but contains no .git, got nil")
+	}
+	combined := out.String() + err.Error()
+	if !strings.Contains(combined, ".git") {
+		t.Errorf("error should mention .git, got:\n%s\n%v", out.String(), err)
+	}
+}
+
+func TestRunConfigDoctor_OutputDirIsGitRepoShowsOK(t *testing.T) {
+	validDoctorConfig(t)
+	// validDoctorConfig creates a temp dir with .git, so this should pass cleanly.
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err != nil {
+		t.Errorf("expected no error for valid git repo output.dir, got: %v\noutput:\n%s", err, out.String())
+	}
+	if !strings.Contains(out.String(), "[OK]") {
+		t.Errorf("expected [OK] for output.dir, got:\n%s", out.String())
 	}
 }

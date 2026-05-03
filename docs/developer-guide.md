@@ -5,8 +5,20 @@ For end-user install instructions see [user-guide.md](user-guide.md).
 ## Prerequisites
 
 - Go 1.22+
-- macOS (the TTS engine uses the built-in `say` command)
+- macOS (Apple Silicon or Intel)
 - `ffmpeg` — `brew install ffmpeg`
+- `pocket-tts` ([kyutai-labs/pocket-tts](https://github.com/kyutai-labs/pocket-tts)) — the
+  recommended way is via `uv` (no permanent install required):
+  ```bash
+  uvx pocket-tts serve        # starts the TTS server at http://localhost:8000
+  ```
+  Or install it permanently first:
+  ```bash
+  uv tool install pocket-tts
+  pocket-tts serve
+  ```
+  The server must be running whenever you call `podcast generate`.
+  Python 3.10+ and PyTorch 2.5+ are required.
 - `golangci-lint` — `brew install golangci-lint`
 - `goreleaser` — `brew install goreleaser` (only needed to cut releases)
 - Joplin desktop app with Web Clipper service enabled (Settings → Web Clipper)
@@ -46,9 +58,8 @@ podcast:
   image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: say       # only supported provider; future: elevenlabs, azure
-  voice: Ava          # run `say -v ?` to list available voices
-  rate: 175           # words per minute
+  provider: pocket-tts        # run: uvx pocket-tts serve
+  url: http://localhost:8000  # pocket-tts default address
 
 output:
   dir: ./output       # path to the GitHub Pages git repo (any location on disk)
@@ -88,6 +99,22 @@ export JOPLIN_API_TOKEN=your_token_here
 | `make release` | Build and publish a GitHub Release via GoReleaser |
 
 ## Local testing
+
+### Starting the TTS server
+
+pocket-tts must be running in a separate terminal before you call `podcast generate`.
+The first invocation downloads model weights from Hugging Face automatically.
+
+```bash
+uvx pocket-tts serve --voice alba
+```
+
+The server starts at `http://localhost:8000`, matching the default `tts.url` in
+`config.yaml`. To use a different port, pass `--port` and update `tts.url` accordingly.
+
+Available voices: `alba`, `anna`, `jane`, `mary`, `eve`, `vera`, `marius`, `jean`,
+`paul`, `george`, `charles`, `michael`, and others — see the
+[pocket-tts README](https://github.com/kyutai-labs/pocket-tts) for the full list.
 
 **Check audio** — open any `.mp3` in `output/` directly in Finder or QuickLook.
 
@@ -129,7 +156,7 @@ podcast-creator/
 ├── internal/
 │   ├── joplin/               # Joplin Data API client (search, body, tag)
 │   ├── markdown/             # text extraction and cleaning pipeline
-│   ├── tts/                  # Provider interface + macOS say implementation
+│   ├── tts/                  # Provider interface + pocket-tts HTTP client
 │   ├── feed/                 # RSS 2.0 feed builder and meta.yaml scanner
 │   ├── episode/              # meta.yaml read/write, slug generation
 │   └── git/                  # shell-out to git for publish

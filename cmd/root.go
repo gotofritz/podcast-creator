@@ -8,15 +8,57 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/joplin"
+	"github.com/user/podcast-creator/internal/tts"
 )
 
 var cfgFile string
+
+// newJoplinClient reads Joplin config from Viper and returns a ready-to-use client.
+// Returns an error immediately when joplin.api_token is empty so callers get a
+// clear diagnosis instead of a cryptic 403 from the Joplin server.
+func newJoplinClient() (*joplin.HTTPClient, error) {
+	token := viper.GetString("joplin.api_token")
+	if token == "" {
+		return nil, fmt.Errorf("joplin API token is not set — export JOPLIN_API_TOKEN=<token> in your shell profile and run: source ~/.zshrc (or ~/.bash_profile)")
+	}
+	return joplin.NewHTTPClient(
+		viper.GetString("joplin.api_url"),
+		token,
+		viper.GetString("joplin.tag_queued"),
+		viper.GetString("joplin.tag_published"),
+	), nil
+}
+
+// newTTSProvider reads TTS config from Viper and returns a ready-to-use provider.
+// Returns a descriptive error when tts.url is missing or invalid, including a
+// migration hint when legacy tts.voice/tts.rate keys are detected.
+func newTTSProvider() (*tts.PocketProvider, error) {
+	rawURL := viper.GetString("tts.url")
+	if rawURL == "" {
+		if viper.GetString("tts.voice") != "" || viper.GetInt("tts.rate") != 0 {
+			return nil, fmt.Errorf(
+				"tts.url is not set — your config uses the old tts.voice/tts.rate shape\n" +
+					"  Add to your config.yaml:\n" +
+					"    tts:\n" +
+					"      provider: pocket-tts\n" +
+					"      url: http://localhost:8000\n" +
+					"  then remove tts.voice and tts.rate",
+			)
+		}
+		return nil, fmt.Errorf("tts.url is not set — add 'tts.url: http://localhost:8000' to your config.yaml")
+	}
+	if err := validateTTSBaseURL(rawURL); err != nil {
+		return nil, fmt.Errorf("tts.url %w", err)
+	}
+	return &tts.PocketProvider{BaseURL: strings.TrimRight(rawURL, "/")}, nil
+}
 
 var rootCmd = &cobra.Command{
 	Use:   "podcast",
 	Short: "Turn Joplin articles into podcast episodes",
 	Long: `podcast is a CLI tool that pulls articles from Joplin, converts them to
-audio using macOS say + ffmpeg, builds an RSS feed, and publishes to GitHub Pages.`,
+audio using pocket-tts + ffmpeg, builds an RSS feed, and publishes to GitHub Pages.`,
 }
 
 func Execute() {

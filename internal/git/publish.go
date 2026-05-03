@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -15,10 +16,27 @@ import (
 type RunFunc func(ctx context.Context, dir, name string, args ...string) error
 
 // DefaultRun is the production RunFunc: exec.CommandContext with Dir set.
+// On failure the error message includes the command's stderr so callers see
+// the actual git error rather than a bare exit status.
 func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 	cmd := exec.CommandContext(ctx, name, args...)
 	cmd.Dir = dir
-	return cmd.Run()
+	stderr, err := cmd.StderrPipe()
+	if err != nil {
+		return err
+	}
+	if err := cmd.Start(); err != nil {
+		return err
+	}
+	stderrBytes, _ := io.ReadAll(stderr)
+	if err := cmd.Wait(); err != nil {
+		msg := strings.TrimSpace(string(stderrBytes))
+		if msg != "" {
+			return fmt.Errorf("%w: %s", err, msg)
+		}
+		return err
+	}
+	return nil
 }
 
 // Publish stages all changes, commits, and pushes in the git repository rooted
@@ -33,34 +51,93 @@ func DefaultRun(ctx context.Context, dir, name string, args ...string) error {
 // git push if HEAD exists — so a failed push from a previous run is retried.
 // On a brand-new repo with no commits and nothing staged it returns nil
 // without pushing (HEAD is unborn, so the refspec would be invalid).
-func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) error {
+// Publish returns commitMade=true when it successfully ran git-commit in this
+// invocation. Callers that track generated files use this to decide whether
+// rollback is safe: once a local commit exists, deleting those files would
+// leave the repo dirty.
+func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) (commitMade bool, outErr error) {
 	if _, err := os.Stat(filepath.Join(dir, ".git")); err != nil {
-		return fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
+		return false, fmt.Errorf("git.Publish: %s is not a git repository root: %w", dir, err)
 	}
+	// Snapshot the index before staging so that a failed rollback restores only
+	// the pre-existing staged state, not a blank slate. Without this, git reset
+	// HEAD after git add -A would clear any changes the user had already staged
+	// before running Publish, silently discarding unrelated in-progress work.
+	priorTree := captureIndexTree(ctx, dir)
 	if err := run(ctx, dir, "git", "add", "-A"); err != nil {
-		return err
+		return false, err
 	}
+	// Any failure after git-add and before a successful commit must restore the
+	// index so it matches the pre-Publish state again. Without this, runAll
+	// removes the generated files from disk while they remain staged; a
+	// subsequent manual git commit would publish the rolled-back batch.
+	defer func() {
+		if outErr != nil && !commitMade {
+			if restoreErr := restoreIndex(ctx, dir, priorTree, run); restoreErr != nil {
+				outErr = errors.Join(outErr, restoreErr)
+			}
+		}
+	}()
 	// git diff --cached --quiet exits 0 when the index is clean (nothing to
 	// commit), exits 1 when staged changes are present.
 	diffErr := run(ctx, dir, "git", "diff", "--cached", "--quiet")
 	if diffErr != nil {
 		var exitErr *exec.ExitError
 		if !errors.As(diffErr, &exitErr) || exitErr.ExitCode() != 1 {
-			return diffErr
+			return false, diffErr
 		}
 		// Staged changes are present — commit them before pushing.
 		if err := run(ctx, dir, "git", "commit", "-m", msg); err != nil {
-			return err
+			return false, err
 		}
+		commitMade = true
 	}
 	// Skip push on a brand-new repo with no commits. isUnbornHead inspects the
 	// git internals directly; unlike `git rev-parse --verify HEAD`, it is not
 	// fooled by exit-code 128, which git also uses for broken refs and other
 	// fatal errors that should not be silently suppressed.
 	if isUnbornHead(dir) {
+		return commitMade, nil
+	}
+	return commitMade, run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
+}
+
+// captureIndexTree runs git write-tree and returns the SHA of the tree object
+// that represents the current index. It uses exec directly (not the injectable
+// RunFunc) so the snapshot is taken even in test environments where RunFunc is
+// mocked. Returns "" when git is unavailable or the directory is not a real
+// repository; callers must fall back to a full index reset in that case.
+func captureIndexTree(ctx context.Context, dir string) string {
+	cmd := exec.CommandContext(ctx, "git", "write-tree")
+	cmd.Dir = dir
+	out, err := cmd.Output()
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// restoreIndex restores the git index to the tree captured by captureIndexTree.
+// When priorTree is empty (captureIndexTree failed), it falls back to resetting
+// the entire index, which is the behaviour that existed before the snapshot
+// approach was introduced.
+func restoreIndex(ctx context.Context, dir, priorTree string, run RunFunc) error {
+	if priorTree != "" {
+		if err := run(ctx, dir, "git", "read-tree", priorTree); err != nil {
+			return fmt.Errorf("restore index (read-tree): %w", err)
+		}
 		return nil
 	}
-	return run(ctx, dir, "git", "push", remote, "HEAD:"+branch)
+	if isUnbornHead(dir) {
+		if err := run(ctx, dir, "git", "rm", "--cached", "-r", "."); err != nil {
+			return fmt.Errorf("restore index (rm --cached): %w", err)
+		}
+	} else {
+		if err := run(ctx, dir, "git", "reset", "HEAD"); err != nil {
+			return fmt.Errorf("restore index (reset): %w", err)
+		}
+	}
+	return nil
 }
 
 // isUnbornHead reports whether dir's repository has no commits yet (HEAD is a
