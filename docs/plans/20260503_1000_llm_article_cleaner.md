@@ -61,8 +61,14 @@ type Cleaner interface {
 #### Output validation
 After receiving the LLM response, `LLMCleaner` runs sanity checks before returning:
 1. Output is not empty.
-2. Output length is ≥ 20% of input length (guards against aggressive truncation).
+2. Output word count is ≥ `MinOutputWords` (default 50) — guards against the model
+   returning just a title or a single sentence. Word count (`len(strings.Fields(output))`)
+   is input-independent, which matters because heavily noisy clipped pages can be 10×
+   the length of their article body; a ratio check against raw input would wrongly reject
+   valid cleaned output.
 3. Output is not identical to input (guards against the model silently doing nothing).
+4. Output begins with a preamble line (first non-empty line ends with `:` or matches a
+   known meta-opener) — guards against the model ignoring the "no preamble" instruction.
 
 When any check fails, `Clean` returns the **original markdown** plus a sentinel error:
 ```go
@@ -74,7 +80,7 @@ validation failures from network or parse errors. The caller decides policy:
 - `cmd/generate` / `cmd/all` log a warning and continue with uncleaned text (silent fallback).
 - A stricter caller could treat it as fatal.
 
-`MinOutputRatio = 0.20` is an exported constant so the threshold is adjustable without
+`MinOutputWords = 50` is an exported constant so the threshold is adjustable without
 touching call sites.
 
 #### Out of Scope
@@ -277,9 +283,11 @@ Table-driven cases:
 Create `internal/cleaner/validate.go`.
 
 ```go
-// MinOutputRatio is the minimum ratio of output to input length considered
-// a valid cleaning result.
-const MinOutputRatio = 0.20
+// MinOutputWords is the minimum word count considered a valid cleaning result.
+// Word count is input-independent: a ratio against the raw clipped note would
+// wrongly reject valid output on heavily noisy pages where the article body
+// is a small fraction of the total content.
+const MinOutputWords = 50
 
 // ErrSuspiciousOutput is returned when the LLM response fails sanity checks.
 // The caller receives the original input alongside this error.
@@ -288,7 +296,7 @@ var ErrSuspiciousOutput = errors.New("suspicious output from cleaner")
 
 `validate(input, output string) error` checks in order:
 1. `len(strings.TrimSpace(output)) == 0` → empty output.
-2. `float64(len(output))/float64(len(input)) < MinOutputRatio` → too short.
+2. `len(strings.Fields(output)) < MinOutputWords` → too short.
 3. `output == input` → unchanged (model did nothing).
 4. Output begins with a preamble line — first non-empty line ends with `:` or
    matches a known meta-opener pattern (e.g. "Here is", "Sure!", "Certainly").
@@ -307,8 +315,9 @@ markdown, not the suspicious output.
 
 **Tests:** `validate_test.go` — table-driven:
 - Empty output → error.
-- Output at exactly 19% of input length → error.
-- Output at exactly 20% of input length → no error.
+- Output with 49 words → error.
+- Output with 50 words → no error.
+- Output with 51 words on a 10 000-char noisy input → no error (the case a ratio check would wrongly reject).
 - Output identical to input → error.
 - Output starts with `"Here is the cleaned article:\n\n..."` → error.
 - Output starts with `"Sure! Here's the article:\n\n..."` → error.
