@@ -305,6 +305,57 @@ func TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit(t *testing.T) {
 	}
 }
 
+// TestBackupFeed_SourceUnchanged verifies that backupFeed copies rather than
+// renames: the source file must still exist with its original content after
+// the call so that a crash between backup and the subsequent new-feed write
+// never leaves the output directory without a valid feed.xml.
+func TestBackupFeed_SourceUnchanged(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "feed.xml")
+	if err := os.WriteFile(src, []byte("<rss>original</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	backupPath, err := backupFeed(src, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(backupPath) //nolint:errcheck
+
+	data, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatalf("source file missing after backup: %v", err)
+	}
+	if string(data) != "<rss>original</rss>" {
+		t.Errorf("source content changed: got %q, want %q", string(data), "<rss>original</rss>")
+	}
+}
+
+// TestBackupFeed_CopyMatchesSource verifies that the backup contains the same
+// content as the source.
+func TestBackupFeed_CopyMatchesSource(t *testing.T) {
+	dir := t.TempDir()
+	src := filepath.Join(dir, "feed.xml")
+	const want = "<rss>original</rss>"
+	if err := os.WriteFile(src, []byte(want), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	backupPath, err := backupFeed(src, dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.Remove(backupPath) //nolint:errcheck
+
+	data, err := os.ReadFile(backupPath)
+	if err != nil {
+		t.Fatalf("backup file missing: %v", err)
+	}
+	if string(data) != want {
+		t.Errorf("backup content = %q, want %q", string(data), want)
+	}
+}
+
 // TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
 // removed when the tag step fails. By the time tag runs, some notes may already
 // be marked published in Joplin; rolling back their files would leave those

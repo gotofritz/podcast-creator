@@ -61,24 +61,22 @@ var allCmd = &cobra.Command{
 			},
 			feed: func() (string, string, error) {
 				feedXML := filepath.Join(outputDir, "feed.xml")
-				// Back up existing feed.xml so it can be restored on rollback.
+				// Copy existing feed.xml to a backup so it can be restored on
+				// rollback. Copying (not renaming) keeps feed.xml in place, so a
+				// crash between backup and the new write never leaves the output
+				// directory without a valid feed.
 				var prevPath string
 				if _, err := os.Stat(feedXML); err == nil {
-					tmp, err := os.CreateTemp(outputDir, ".feed-prev-*.xml")
+					backupPath, err := backupFeed(feedXML, outputDir)
 					if err != nil {
-						return "", "", fmt.Errorf("backup feed.xml: %w", err)
+						return "", "", err
 					}
-					_ = tmp.Close()
-					if err := os.Rename(feedXML, tmp.Name()); err != nil {
-						_ = os.Remove(tmp.Name())
-						return "", "", fmt.Errorf("backup feed.xml: %w", err)
-					}
-					prevPath = tmp.Name()
+					prevPath = backupPath
 				}
 				if err := runFeed(outputDir, feedCfg); err != nil {
-					// Restore the backed-up feed before surfacing the error.
+					// feedXML was never renamed away; remove the unused backup.
 					if prevPath != "" {
-						_ = os.Rename(prevPath, feedXML)
+						_ = os.Remove(prevPath)
 					}
 					return "", "", err
 				}
@@ -157,4 +155,33 @@ func runAll(r allRunner) error {
 		return err
 	}
 	return r.tag(ids)
+}
+
+// backupFeed copies src to a new temp file in dir and returns its path.
+// The original src is left untouched, so a crash between backup and the
+// subsequent write never leaves the directory without a valid feed.xml.
+func backupFeed(src, dir string) (string, error) {
+	data, err := os.ReadFile(src)
+	if err != nil {
+		return "", fmt.Errorf("read feed for backup: %w", err)
+	}
+	tmp, err := os.CreateTemp(dir, ".feed-prev-*.xml")
+	if err != nil {
+		return "", fmt.Errorf("create backup temp: %w", err)
+	}
+	tmpPath := tmp.Name()
+	if _, err := tmp.Write(data); err != nil {
+		_ = tmp.Close()
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("write backup: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("close backup: %w", err)
+	}
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		_ = os.Remove(tmpPath)
+		return "", fmt.Errorf("chmod backup: %w", err)
+	}
+	return tmpPath, nil
 }
