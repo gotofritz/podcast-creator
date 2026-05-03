@@ -17,9 +17,9 @@ func TestAllCmd_CallsStepsInOrder(t *testing.T) {
 			called = append(called, "generate")
 			return []string{"n1", "n2"}, nil, nil
 		},
-		feed: func() (string, error) {
+		feed: func() (string, string, error) {
 			called = append(called, "feed")
-			return "", nil
+			return "", "", nil
 		},
 		publish: func() (bool, error) {
 			called = append(called, "publish")
@@ -47,7 +47,7 @@ func TestAllCmd_TagNotCalledOnFeedFailure(t *testing.T) {
 
 	err := runAll(allRunner{
 		generateAssets: func() ([]string, [][]string, error) { return []string{"n1"}, nil, nil },
-		feed:           func() (string, error) { return "", errors.New("feed failed") },
+		feed:           func() (string, string, error) { return "", "", errors.New("feed failed") },
 		publish:        func() (bool, error) { return false, nil },
 		tag: func(ids []string) error {
 			tagCalled = true
@@ -67,7 +67,7 @@ func TestAllCmd_TagNotCalledOnPublishFailure(t *testing.T) {
 
 	err := runAll(allRunner{
 		generateAssets: func() ([]string, [][]string, error) { return []string{"n1"}, nil, nil },
-		feed:           func() (string, error) { return "", nil },
+		feed:           func() (string, string, error) { return "", "", nil },
 		publish:        func() (bool, error) { return false, errors.New("publish failed") },
 		tag: func(ids []string) error {
 			tagCalled = true
@@ -90,9 +90,9 @@ func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 			called = append(called, "generate")
 			return nil, nil, errors.New("generate failed")
 		},
-		feed: func() (string, error) {
+		feed: func() (string, string, error) {
 			called = append(called, "feed")
-			return "", nil
+			return "", "", nil
 		},
 		publish: func() (bool, error) {
 			called = append(called, "publish")
@@ -125,7 +125,7 @@ func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
 			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
-		feed:    func() (string, error) { return "", errors.New("feed failed") },
+		feed:    func() (string, string, error) { return "", "", errors.New("feed failed") },
 		publish: func() (bool, error) { return false, nil },
 		tag:     func(ids []string) error { return nil },
 	})
@@ -158,7 +158,7 @@ func TestAllCmd_RollsBackFilesWhenPublishFailsBeforeCommit(t *testing.T) {
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
 			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
-		feed:    func() (string, error) { return "", nil },
+		feed:    func() (string, string, error) { return "", "", nil },
 		publish: func() (bool, error) { return false, errors.New("git not a repository") },
 		tag:     func(ids []string) error { return nil },
 	})
@@ -191,7 +191,7 @@ func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
 			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
-		feed:    func() (string, error) { return "", nil },
+		feed:    func() (string, string, error) { return "", "", nil },
 		publish: func() (bool, error) { return true, errors.New("git push failed") },
 		tag:     func(ids []string) error { return nil },
 	})
@@ -222,9 +222,9 @@ func TestAllCmd_RollsBackFeedXMLWhenPublishFailsBeforeCommit(t *testing.T) {
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
 			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
-		feed: func() (string, error) {
+		feed: func() (string, string, error) {
 			_ = os.WriteFile(feedPath, []byte("<rss/>"), 0644)
-			return feedPath, nil
+			return feedPath, "", nil // no previous feed
 		},
 		publish: func() (bool, error) { return false, errors.New("git not a repository") },
 		tag:     func(ids []string) error { return nil },
@@ -249,6 +249,62 @@ func TestAllCmd_RollsBackFeedXMLWhenPublishFailsBeforeCommit(t *testing.T) {
 	}
 }
 
+// TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit verifies that when
+// a pre-existing feed.xml is replaced by feed() and then publish fails before
+// committing, runAll renames the backup back to feed.xml rather than deleting it.
+// Deleting it would leave no feed; a subsequent 'podcast publish' could push an
+// empty state to the live site.
+func TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit(t *testing.T) {
+	dir := t.TempDir()
+	feedXML := filepath.Join(dir, "feed.xml")
+	prevBackup := filepath.Join(dir, ".feed-prev.xml")
+
+	if err := os.WriteFile(feedXML, []byte("<rss>old</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	mp3Path := filepath.Join(dir, "article.mp3")
+	metaPath := filepath.Join(dir, "article.meta.yaml")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, [][]string, error) {
+			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
+			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+		},
+		feed: func() (string, string, error) {
+			// Simulate backup-then-replace that the real closure performs.
+			_ = os.Rename(feedXML, prevBackup)
+			_ = os.WriteFile(feedXML, []byte("<rss>new</rss>"), 0644)
+			return feedXML, prevBackup, nil
+		},
+		publish: func() (bool, error) { return false, errors.New("git not a repository") },
+		tag:     func(ids []string) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	// feed.xml must be restored to the pre-run content so a subsequent
+	// 'podcast publish' pushes the last good feed, not an empty state.
+	content, readErr := os.ReadFile(feedXML)
+	if readErr != nil {
+		t.Fatalf("feed.xml must be present after rollback (restored from backup): %v", readErr)
+	}
+	if string(content) != "<rss>old</rss>" {
+		t.Errorf("feed.xml content = %q, want restored content %q", string(content), "<rss>old</rss>")
+	}
+	// The backup temp file must be gone (renamed back, then deferred Remove is a no-op).
+	if _, err := os.Stat(prevBackup); err == nil {
+		t.Error("backup file must be cleaned up after rollback")
+	}
+	// Generated note files must be gone.
+	for _, p := range []string{mp3Path, metaPath} {
+		if _, err := os.Stat(p); err == nil {
+			t.Errorf("note file %s must be removed after rollback", filepath.Base(p))
+		}
+	}
+}
+
 // TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
 // removed when the tag step fails. By the time tag runs, some notes may already
 // be marked published in Joplin; rolling back their files would leave those
@@ -264,7 +320,7 @@ func TestAllCmd_PreservesFilesOnTagFailure(t *testing.T) {
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
 			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
 		},
-		feed:    func() (string, error) { return "", nil },
+		feed:    func() (string, string, error) { return "", "", nil },
 		publish: func() (bool, error) { return true, nil },
 		tag:     func(ids []string) error { return errors.New("tag failed") },
 	})

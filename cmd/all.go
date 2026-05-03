@@ -13,13 +13,14 @@ import (
 
 // allRunner bundles the four steps executed by "podcast all".
 // generateAssets synthesises MP3s/metas and returns the IDs of processed notes
-// and, per note, the paths of every file it created. feed returns the path of
-// the feed.xml it wrote so runAll can roll it back if needed. publish returns
-// commitMade=true when a local git commit was created so runAll can decide
-// whether rollback is safe.
+// and, per note, the paths of every file it created. feed returns newPath (the
+// written feed.xml) and prevPath (a backup of the pre-run feed.xml, empty if
+// none existed) so runAll can restore the previous feed on rollback. publish
+// returns commitMade=true when a local git commit was created so runAll can
+// decide whether rollback is safe.
 type allRunner struct {
 	generateAssets func() ([]string, [][]string, error)
-	feed           func() (feedPath string, err error)
+	feed           func() (newPath, prevPath string, err error)
 	publish        func() (commitMade bool, err error)
 	tag            func(ids []string) error
 }
@@ -58,11 +59,30 @@ var allCmd = &cobra.Command{
 			generateAssets: func() ([]string, [][]string, error) {
 				return runGenerateAssets(ctx, client, provider, outputDir)
 			},
-			feed: func() (string, error) {
-				if err := runFeed(outputDir, feedCfg); err != nil {
-					return "", err
+			feed: func() (string, string, error) {
+				feedXML := filepath.Join(outputDir, "feed.xml")
+				// Back up existing feed.xml so it can be restored on rollback.
+				var prevPath string
+				if _, err := os.Stat(feedXML); err == nil {
+					tmp, err := os.CreateTemp(outputDir, ".feed-prev-*.xml")
+					if err != nil {
+						return "", "", fmt.Errorf("backup feed.xml: %w", err)
+					}
+					_ = tmp.Close()
+					if err := os.Rename(feedXML, tmp.Name()); err != nil {
+						_ = os.Remove(tmp.Name())
+						return "", "", fmt.Errorf("backup feed.xml: %w", err)
+					}
+					prevPath = tmp.Name()
 				}
-				return filepath.Join(outputDir, "feed.xml"), nil
+				if err := runFeed(outputDir, feedCfg); err != nil {
+					// Restore the backed-up feed before surfacing the error.
+					if prevPath != "" {
+						_ = os.Rename(prevPath, feedXML)
+					}
+					return "", "", err
+				}
+				return feedXML, prevPath, nil
 			},
 			publish: func() (bool, error) {
 				return runPublish(ctx, outputDir, git.DefaultRun)
@@ -107,27 +127,33 @@ func runAll(r allRunner) error {
 		}
 	}
 
-	feedPath, err := r.feed()
+	newFeedPath, prevFeedPath, err := r.feed()
 	if err != nil {
 		// No git operations have occurred — safe to remove generated files.
 		removeAll()
 		return err
 	}
+	defer func() {
+		// prevFeedPath is a temp backup; clean it up when no longer needed
+		// (success path or after rename-back on rollback).
+		if prevFeedPath != "" {
+			_ = os.Remove(prevFeedPath)
+		}
+	}()
 
 	commitMade, err := r.publish()
 	if err != nil {
 		if !commitMade {
-			// No local commit was created in this invocation — removing the
-			// generated files and feed.xml is safe and lets the batch be retried
-			// cleanly. feed.xml must also be removed: a stale feed that references
-			// rolled-back episodes would be pushed by a subsequent 'podcast publish'.
-			if feedPath != "" {
-				_ = os.Remove(feedPath)
+			// No local commit was created — restore or remove feed.xml and
+			// remove the note files so the batch can be retried cleanly.
+			if prevFeedPath != "" {
+				_ = os.Rename(prevFeedPath, newFeedPath) // restore previous feed
+			} else if newFeedPath != "" {
+				_ = os.Remove(newFeedPath) // no previous feed — remove new one
 			}
 			removeAll()
 		}
-		// commitMade=true means git-commit ran before the push failed; files
-		// are already in the local history and must not be removed.
+		// commitMade=true: files are already in local git history; must not remove.
 		return err
 	}
 	return r.tag(ids)
