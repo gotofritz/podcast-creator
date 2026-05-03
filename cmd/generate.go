@@ -40,6 +40,14 @@ func init() {
 	rootCmd.AddCommand(generateCmd)
 }
 
+// noteTask holds the parsed data for one queued note after the pre-validation
+// pass, ready for synthesis.
+type noteTask struct {
+	note    joplin.Note
+	article *markdown.Article
+	slug    string
+}
+
 // runGenerateAssets synthesises MP3s and writes meta files for every queued
 // note. It returns the Joplin IDs of all processed notes without tagging them,
 // so callers that run a longer pipeline (e.g. "all") can defer the tag until
@@ -54,7 +62,11 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		return nil, fmt.Errorf("list queued notes: %w", err)
 	}
 
-	var processedIDs []string
+	// Phase 1: parse every note and validate all slugs before writing anything.
+	// This ensures duplicate slugs and pre-existing files are caught atomically,
+	// leaving no partial output behind on failure.
+	tasks := make([]noteTask, 0, len(notes))
+	seen := make(map[string]bool, len(notes))
 	for _, note := range notes {
 		body, err := client.GetNoteBody(ctx, note.ID)
 		if err != nil {
@@ -74,17 +86,30 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			return nil, fmt.Errorf("slugify %q: %w", article.Title, err)
 		}
 
+		if seen[slug] {
+			return nil, fmt.Errorf("duplicate slug %q — two queued notes share the same title", slug)
+		}
+		seen[slug] = true
+
 		outPath := filepath.Join(outputDir, slug+".mp3")
 		metaPath := filepath.Join(outputDir, slug+".meta.yaml")
 		for _, existing := range []string{outPath, metaPath} {
 			if _, err := os.Stat(existing); err == nil {
-				return nil, fmt.Errorf("output file already exists: %s — two queued notes may share the same title, or a previous episode used this slug", existing)
+				return nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", existing)
 			}
 		}
 
-		durationSeconds, err := provider.Synthesise(ctx, article.SpeakableText(), outPath)
+		tasks = append(tasks, noteTask{note: note, article: article, slug: slug})
+	}
+
+	// Phase 2: synthesise now that all slugs are confirmed unique and conflict-free.
+	var processedIDs []string
+	for _, task := range tasks {
+		outPath := filepath.Join(outputDir, task.slug+".mp3")
+
+		durationSeconds, err := provider.Synthesise(ctx, task.article.SpeakableText(), outPath)
 		if err != nil {
-			return nil, fmt.Errorf("synthesise %s: %w", slug, err)
+			return nil, fmt.Errorf("synthesise %s: %w", task.slug, err)
 		}
 
 		var fileSize int64
@@ -93,20 +118,20 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		}
 
 		meta := &episode.Meta{
-			Title:           article.Title,
-			Slug:            slug,
-			JoplinID:        note.ID,
-			SourceURL:       note.SourceURL,
+			Title:           task.article.Title,
+			Slug:            task.slug,
+			JoplinID:        task.note.ID,
+			SourceURL:       task.note.SourceURL,
 			PublishedAt:     time.Now().UTC(),
 			DurationSeconds: durationSeconds,
 			FileSizeBytes:   fileSize,
-			Description:     article.Description,
+			Description:     task.article.Description,
 		}
 		if err := meta.WriteTo(outputDir); err != nil {
-			return nil, fmt.Errorf("write meta %s: %w", slug, err)
+			return nil, fmt.Errorf("write meta %s: %w", task.slug, err)
 		}
 
-		processedIDs = append(processedIDs, note.ID)
+		processedIDs = append(processedIDs, task.note.ID)
 	}
 	return processedIDs, nil
 }

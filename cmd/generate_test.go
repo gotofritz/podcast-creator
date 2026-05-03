@@ -219,6 +219,30 @@ func TestGenerateCmd_DuplicateSlugFails(t *testing.T) {
 	}
 }
 
+func TestGenerateCmd_DuplicateSlugLeavesNoFiles(t *testing.T) {
+	// Duplicate slugs must be caught before any synthesis starts so that no
+	// partial output files are left behind. A stale file would block every
+	// subsequent retry.
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nFirst."},
+		{ID: "n2", Title: "Rust Wins", Body: "# Rust Wins\n\nSecond."},
+	}}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err == nil {
+		t.Fatal("expected error for duplicate slug, got nil")
+	}
+
+	entries, _ := os.ReadDir(dir)
+	if len(entries) != 0 {
+		names := make([]string, len(entries))
+		for i, e := range entries {
+			names[i] = e.Name()
+		}
+		t.Errorf("expected no output files after duplicate-slug failure, found: %v", names)
+	}
+}
+
 func TestGenerateCmd_ViperKeyNames(t *testing.T) {
 	// Verifies the cobra command reads joplin.api_url and joplin.api_token
 	// (matching config.yaml), not joplin.url / joplin.token.
