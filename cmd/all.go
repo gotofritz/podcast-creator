@@ -134,8 +134,12 @@ func runAll(r allRunner) error {
 		return err
 	}
 	defer func() {
-		// prevFeedPath is a temp backup; clean it up when no longer needed
-		// (success path or after rename-back on rollback).
+		// prevFeedPath is a temp backup. Clean it up only when the backup is no
+		// longer the sole intact copy of the previous feed: on the success path
+		// (new feed is live) or after a successful restore (backup content is
+		// back in feed.xml). A failed restore zeros prevFeedPath before returning
+		// so the defer is a no-op — keeping the backup available for manual
+		// recovery.
 		if prevFeedPath != "" {
 			_ = os.Remove(prevFeedPath)
 		}
@@ -148,14 +152,19 @@ func runAll(r allRunner) error {
 			// remove the note files so the batch can be retried cleanly.
 			if prevFeedPath != "" {
 				if restoreErr := restoreFeed(prevFeedPath, newFeedPath); restoreErr != nil {
-					// Restore failed: feed.xml still contains the new content that
-					// references the just-generated episodes. Removing those episode
-					// files now would leave the checkout with a feed pointing at
-					// missing MP3/meta pairs. Preserve them and surface both errors.
+					// Restore failed: feed.xml still references the episodes, so
+					// deleting them would break the feed. Preserve episode files and
+					// keep the backup — it is the only intact copy of the previous
+					// feed and must remain available for manual recovery.
+					prevFeedPath = "" // prevent defer from deleting the intact backup
 					err = errors.Join(err, restoreErr)
 				} else {
-					// feed.xml restored to previous state — safe to remove episode files.
+					// feed.xml restored to previous state — safe to remove episode
+					// files. Explicitly remove the backup now and zero prevFeedPath
+					// so the defer does not attempt a redundant second removal.
 					removeAll()
+					_ = os.Remove(prevFeedPath)
+					prevFeedPath = ""
 				}
 			} else if newFeedPath != "" {
 				_ = os.Remove(newFeedPath) // no previous feed — remove new one
@@ -193,6 +202,12 @@ func restoreFeed(prevPath, newPath string) error {
 	if err := tmp.Close(); err != nil {
 		_ = os.Remove(tmpPath)
 		return fmt.Errorf("close restore temp: %w", err)
+	}
+	// os.CreateTemp creates files with mode 0600. Set 0644 before rename so
+	// the restored feed.xml has the same permissions as a freshly written one.
+	if err := os.Chmod(tmpPath, 0644); err != nil {
+		_ = os.Remove(tmpPath)
+		return fmt.Errorf("chmod restore temp: %w", err)
 	}
 	if err := os.Rename(tmpPath, newPath); err != nil {
 		_ = os.Remove(tmpPath)

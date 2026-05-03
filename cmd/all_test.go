@@ -487,6 +487,64 @@ func TestAllCmd_PreservesEpisodeFilesWhenFeedRestoreFails(t *testing.T) {
 	}
 }
 
+// TestAllCmd_KeepsBackupWhenRestoreFails verifies that when restoreFeed fails
+// during pre-commit rollback, the backup file is NOT deleted by the deferred
+// cleanup. The backup is the only intact copy of the previous feed; discarding
+// it makes manual recovery impossible.
+func TestAllCmd_KeepsBackupWhenRestoreFails(t *testing.T) {
+	dir := t.TempDir()
+	backupPath := filepath.Join(dir, "backup.xml")
+	if err := os.WriteFile(backupPath, []byte("<rss>old</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Point newFeedPath into a nonexistent subdirectory so restoreFeed's
+	// CreateTemp call fails — the backup itself remains intact and readable.
+	newFeedPath := filepath.Join(dir, "missing-subdir", "feed.xml")
+
+	publishErr := errors.New("simulated publish failure")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, [][]string, error) { return nil, nil, nil },
+		feed:           func() (string, string, error) { return newFeedPath, backupPath, nil },
+		publish:        func() (bool, error) { return false, publishErr },
+		tag:            func(ids []string) error { return nil },
+	})
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	// Backup must still exist — it is the only intact copy of the previous feed.
+	if _, statErr := os.Stat(backupPath); statErr != nil {
+		t.Errorf("backup must be preserved when restore fails, got stat error: %v", statErr)
+	}
+}
+
+// TestRestoreFeed_RestoredFileHas0644Mode verifies that restoreFeed sets the
+// restored feed.xml to 0644 regardless of the umask-controlled mode of the
+// temporary file created by os.CreateTemp (typically 0600). An unexpected 0600
+// mode would break web-server reads and regress the guarantee made by runFeed.
+func TestRestoreFeed_RestoredFileHas0644Mode(t *testing.T) {
+	dir := t.TempDir()
+	backup := filepath.Join(dir, "backup.xml")
+	feedXML := filepath.Join(dir, "feed.xml")
+	if err := os.WriteFile(backup, []byte("<rss/>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Create feed.xml first so restoreFeed has a target to overwrite.
+	if err := os.WriteFile(feedXML, []byte("<rss>old</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := restoreFeed(backup, feedXML); err != nil {
+		t.Fatal(err)
+	}
+	info, err := os.Stat(feedXML)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := info.Mode().Perm(); got != 0644 {
+		t.Errorf("restored feed.xml mode = %04o, want 0644", got)
+	}
+}
+
 // TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
 // removed when the tag step fails. By the time tag runs, some notes may already
 // be marked published in Joplin; rolling back their files would leave those
