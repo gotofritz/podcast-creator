@@ -1,24 +1,24 @@
 podcast:
-  title: "Another tech podcast"
+  title: "My Reading List"
   description: "Articles I found interesting"
-  author: "gotofritz"
-  email: "gotofritz@users.noreply.github.com"
+  author: "Your Name"
+  email: "you@example.com"
   language: "en"
-  base_url: "https://happyteque.github.io/podcast-test-1"
-  image_url: "https://happyteque.github.io/podcast-test-1/artwork.png"
+  base_url: "https://yourname.github.io/your-podcast"
+  image_url: "https://yourname.github.io/your-podcast/artwork.png"
 
 tts:
-  provider: pocket-tts   # run: uvx pocket-tts serve
+  provider: pocket-tts # run: uvx pocket-tts serve
   url: http://localhost:8000
 
 output:
-  dir: ./output    # standalone GitHub Pages repo; see output/ in .gitignore
+  dir: ./output # standalone GitHub Pages repo; see output/ in .gitignore
 
 publish:
   branch: main
 
 joplin:
   api_url: "http://localhost:41184"
-  api_token: ""       # set via JOPLIN_API_TOKEN env var instead of hardcoding
+  api_token: "" # set via JOPLIN_API_TOKEN env var instead of hardcoding
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
