@@ -279,6 +279,9 @@ Table-driven cases:
 - `choices` is JSON `null` → error returned.
 - `choices` is an empty array → error returned.
 - `choices[0].message` is `null` → error returned.
+- `choices[0].message.content` is `""` (valid JSON, field present, empty string) →
+  passes response parsing, reaches validation, fails check 1 (empty output) →
+  `ErrSuspiciousOutput` returned. Distinct from the null/missing cases above.
 - Response content has leading/trailing whitespace → stripped before returning.
 - Context cancellation → request aborted, no retry.
 - `TimeoutSecs: 0` → defaults to 60.
