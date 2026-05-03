@@ -692,6 +692,45 @@ func TestPublish_PreservesPreExistingStagedChangesOnRollback(t *testing.T) {
 	}
 }
 
+// TestPublish_SurfacesIndexRestoreFailure verifies that when the index restore
+// command fails (git read-tree / git reset / git rm --cached), its error is
+// joined with the original publish failure so callers know the index was not
+// cleaned. Without this, callers like runAll proceed as if the index is clean
+// and rolled-back episode files remain staged for the next manual commit.
+func TestPublish_SurfacesIndexRestoreFailure(t *testing.T) {
+	dir := t.TempDir()
+	if err := makeGitDir(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	origErr := errors.New("simulated diff failure")
+	restoreErr := errors.New("simulated reset failure")
+
+	fakeRun := func(ctx context.Context, dir, name string, args ...string) error {
+		if name == "git" && len(args) > 0 && args[0] == "diff" {
+			// Non-exit-1 error triggers the unexpected-diff-failure branch,
+			// which sets outErr and causes the deferred restoreIndex to run.
+			return origErr
+		}
+		if name == "git" && len(args) > 0 &&
+			(args[0] == "reset" || args[0] == "read-tree" || args[0] == "rm") {
+			return restoreErr
+		}
+		return nil
+	}
+
+	_, err := Publish(context.Background(), dir, "msg", "origin", "main", fakeRun)
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+	if !errors.Is(err, origErr) {
+		t.Errorf("original error must be accessible via errors.Is, got: %v", err)
+	}
+	if !errors.Is(err, restoreErr) {
+		t.Errorf("index restore failure must be joined into returned error, got: %v", err)
+	}
+}
+
 // makeGitDir creates a minimal .git directory so Publish's repo check passes.
 func makeGitDir(dir string) error {
 	return os.Mkdir(dir+"/.git", 0755)

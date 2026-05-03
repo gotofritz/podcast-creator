@@ -73,7 +73,9 @@ func Publish(ctx context.Context, dir, msg, remote, branch string, run RunFunc) 
 	// subsequent manual git commit would publish the rolled-back batch.
 	defer func() {
 		if outErr != nil && !commitMade {
-			restoreIndex(ctx, dir, priorTree, run)
+			if restoreErr := restoreIndex(ctx, dir, priorTree, run); restoreErr != nil {
+				outErr = errors.Join(outErr, restoreErr)
+			}
 		}
 	}()
 	// git diff --cached --quiet exits 0 when the index is clean (nothing to
@@ -119,16 +121,23 @@ func captureIndexTree(ctx context.Context, dir string) string {
 // When priorTree is empty (captureIndexTree failed), it falls back to resetting
 // the entire index, which is the behaviour that existed before the snapshot
 // approach was introduced.
-func restoreIndex(ctx context.Context, dir, priorTree string, run RunFunc) {
+func restoreIndex(ctx context.Context, dir, priorTree string, run RunFunc) error {
 	if priorTree != "" {
-		_ = run(ctx, dir, "git", "read-tree", priorTree)
-		return
+		if err := run(ctx, dir, "git", "read-tree", priorTree); err != nil {
+			return fmt.Errorf("restore index (read-tree): %w", err)
+		}
+		return nil
 	}
 	if isUnbornHead(dir) {
-		_ = run(ctx, dir, "git", "rm", "--cached", "-r", ".")
+		if err := run(ctx, dir, "git", "rm", "--cached", "-r", "."); err != nil {
+			return fmt.Errorf("restore index (rm --cached): %w", err)
+		}
 	} else {
-		_ = run(ctx, dir, "git", "reset", "HEAD")
+		if err := run(ctx, dir, "git", "reset", "HEAD"); err != nil {
+			return fmt.Errorf("restore index (reset): %w", err)
+		}
 	}
+	return nil
 }
 
 // isUnbornHead reports whether dir's repository has no commits yet (HEAD is a
