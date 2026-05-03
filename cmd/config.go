@@ -158,7 +158,7 @@ func runConfigDoctor(out io.Writer) error {
 	fmt.Fprintln(out)         //nolint:errcheck
 	fmt.Fprintln(out, "TTS:") //nolint:errcheck
 	ttsURL := viper.GetString("tts.url")
-	if err := validateHTTPURL(ttsURL); err != nil {
+	if err := validateTTSBaseURL(ttsURL); err != nil {
 		fmt.Fprintf(out, "  url: %s  [ERROR]\n", ttsURL) //nolint:errcheck
 		msg := "tts.url " + err.Error()
 		if viper.GetString("tts.voice") != "" || viper.GetInt("tts.rate") != 0 {
@@ -210,6 +210,26 @@ func validateHTTPURL(rawURL string) error {
 	u, err := url.Parse(rawURL)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
 		return fmt.Errorf("%q is not a valid http/https URL", rawURL)
+	}
+	return nil
+}
+
+// validateTTSBaseURL extends validateHTTPURL with a check that the URL has no
+// path, query string, or fragment. PocketProvider always appends /tts itself,
+// so a URL like http://localhost:8000/tts would become /tts/tts at runtime.
+func validateTTSBaseURL(rawURL string) error {
+	if err := validateHTTPURL(rawURL); err != nil {
+		return err
+	}
+	u, _ := url.Parse(rawURL)
+	if u.Path != "" && u.Path != "/" {
+		return fmt.Errorf("%q must not include a path — set tts.url to the server root, e.g. http://localhost:8000", rawURL)
+	}
+	if u.RawQuery != "" {
+		return fmt.Errorf("%q must not include a query string", rawURL)
+	}
+	if u.Fragment != "" {
+		return fmt.Errorf("%q must not include a fragment", rawURL)
 	}
 	return nil
 }
@@ -363,7 +383,7 @@ var configPrompts = []configPrompt{
 		get:   func(c *podcastConfig) string { return c.TTS.URL },
 		set:   func(c *podcastConfig, v string) { c.TTS.URL = v },
 		validate: func(v string) error {
-			return validateHTTPURL(v)
+			return validateTTSBaseURL(v)
 		},
 	},
 	{

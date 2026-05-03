@@ -686,6 +686,18 @@ func TestRunConfigDoctor_EmptyTTSURLReturnsError(t *testing.T) {
 	}
 }
 
+func TestRunConfigDoctor_TTSURLWithPathReturnsError(t *testing.T) {
+	// http://localhost:8000/tts would become /tts/tts at runtime because
+	// PocketProvider always appends /tts itself.
+	validDoctorConfig(t)
+	viper.Set("tts.url", "http://localhost:8000/tts")
+
+	var out strings.Builder
+	if err := runConfigDoctor(&out); err == nil {
+		t.Fatal("expected error for tts.url with a non-root path, got nil")
+	}
+}
+
 func TestRunConfigDoctor_MalformedTTSURLReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("tts.url", "localhost:8000") // missing scheme

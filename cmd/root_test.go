@@ -234,6 +234,19 @@ func TestNewTTSProvider_TrailingSlashIsStripped(t *testing.T) {
 	}
 }
 
+func TestNewTTSProvider_PathInURLReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("tts.url", "http://localhost:8000/tts") // /tts/tts at runtime
+
+	_, err := newTTSProvider()
+	if err == nil {
+		t.Fatal("expected error for tts.url with a non-root path, got nil")
+	}
+	if !strings.Contains(err.Error(), "tts.url") {
+		t.Errorf("error should mention tts.url, got: %v", err)
+	}
+}
+
 // TestNormalizeOutputDir_WiresIntoViper verifies that normalizeOutputDir reads
 // from and writes back to Viper, exercising the real config-file wiring.
 func TestNormalizeOutputDir_WiresIntoViper(t *testing.T) {
