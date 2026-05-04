@@ -419,20 +419,29 @@ it is implemented (`internal/cleaner`). Go structural typing means no import is
 needed in either direction. The cmd layer is the only place that imports both
 packages and wires them together.
 
-The cmd layer distinguishes fatal from non-fatal errors using `errors.Is`,
-which works because `LLMCleaner.Clean` wraps `ErrSuspiciousOutput`:
+The cmd layer uses `article == nil` — not the error type — to decide whether to
+abort. If `ParseWithCleaner` returns a non-nil article, the fallback already
+happened internally; the error is informational regardless of its type:
 
 ```go
 article, err := markdown.ParseWithCleaner(ctx, raw, c)
-if errors.Is(err, cleaner.ErrSuspiciousOutput) {
-    log.Warn("cleaning failed, using uncleaned text")
-} else if err != nil {
-    return err // fatal: parse failed
+if article == nil {
+    return err // fatal: parse itself failed
+}
+if err != nil {
+    // cleaner failed (network, 5xx, bad JSON, ErrSuspiciousOutput, etc.)
+    // ParseWithCleaner already fell back to raw; log and continue
+    log.Warnf("cleaning failed, using uncleaned text: %v", err)
 }
 ```
 
-`internal/markdown` never imports `internal/cleaner` — the `errors.Is` check
-lives only in the cmd layer.
+Checking `errors.Is(err, cleaner.ErrSuspiciousOutput)` at the call site would
+be wrong: it would abort on network errors or 5xx responses even though
+`ParseWithCleaner` has already recovered. The `article == nil` check is the
+correct signal because it matches exactly what the contract guarantees.
+
+`internal/markdown` never imports `internal/cleaner` — no `errors.Is` check
+against cleaner-package sentinels is needed in the cmd layer.
 
 **Tests:** `parse_test.go` — table-driven cases for `ParseWithCleaner`:
 - Cleaner succeeds → non-nil article, nil error.
@@ -457,7 +466,10 @@ In `cmd/generate.go` and `cmd/all.go`:
 3. Pass resulting `Cleaner` to `markdown.ParseWithCleaner`.
 4. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config.
 5. Set `LLMCleaner.Log = os.Stderr` when `--verbose` is active (same flag already used for pocket-tts verbosity).
-6. Check the returned error from `ParseWithCleaner`: `errors.Is(err, cleaner.ErrSuspiciousOutput)` → log a warning and continue (article is already parsed from uncleaned text); any other non-nil error with a nil article → fatal.
+6. Check `article == nil` — not the error type — to decide whether to abort.
+   Non-nil article + non-nil error → log warning and continue (cleaner failed
+   but `ParseWithCleaner` already fell back to raw, regardless of error type).
+   Nil article → fatal (parse itself failed).
 
 Update `config.yaml` with commented-out cleaner block:
 ```yaml
