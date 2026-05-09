@@ -353,7 +353,9 @@ The tool uses Joplin tags to track each article through the pipeline:
 (untagged note in Joplin)
     ↓  podcast select      — you pick it
 [podcast:queued]
-    ↓  podcast generate    — converted to MP3
+    ↓  podcast generate    — fetch note body from Joplin
+                           → LLM cleaner strips web noise (if configured)
+                           → converted to MP3
 [podcast:published]  +  episode.mp3  +  episode.meta.yaml
     ↓  podcast feed        — added to feed.xml
     ↓  podcast publish     — live on GitHub Pages
