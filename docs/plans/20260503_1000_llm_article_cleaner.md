@@ -39,11 +39,39 @@ cleaner:
 - No references to podcast-creator domain types.
 
 #### Interface
+
 ```go
+// Result carries structured metadata about a cleaning attempt.
+// Output is always a usable string — either the cleaned article or the
+// original input when fallback occurred. error from Clean is reserved for
+// unrecoverable failures (context cancellation); degraded-but-usable results
+// are signalled via UsedFallback, not via error.
+type Result struct {
+    Output         string
+    UsedFallback   bool          // true when original input was returned instead of cleaned output
+    ValidationFail bool          // true when a sanity check caused the fallback
+    RetryCount     int           // number of additional attempts beyond the first
+    Duration       time.Duration // wall time for the entire Clean call
+}
+
 type Cleaner interface {
-    Clean(ctx context.Context, markdown string) (string, error)
+    Clean(ctx context.Context, markdown string) (Result, error)
 }
 ```
+
+**Why `Result` instead of `(string, error)`:**  encoding fallback, retry counts, and validation
+failures inside error semantics works for the initial case but scales poorly.  As soon as
+metrics, benchmarking, model comparisons, or quality telemetry are needed those signals must
+come back out of logs.  `Result` puts them in the return value where the compiler enforces
+their presence.  The error return is then reserved for a single semantic: *the operation could
+not complete at all* (context cancelled, etc.).
+
+**Propagation to `internal/markdown`:** the `markdown` package cannot import `internal/cleaner`
+(isolation constraint — see Package design).  The cmd layer supplies a thin adapter that
+satisfies `markdown.Cleaner` (which keeps its `(string, error)` shape) by extracting
+`result.Output` and discarding or logging `result.UsedFallback` / `result.RetryCount` /
+`result.Duration` locally.  This gives the cmd layer full access to telemetry without
+threading `Result` through `internal/markdown`.
 
 #### Implementations
 - `NoOpCleaner` — returns input unchanged; used when no endpoint is configured.
@@ -72,15 +100,27 @@ After receiving the LLM response, `LLMCleaner` runs sanity checks before returni
    words, not a short title/label). Either signal alone can miss cases; together
    they reduce misses without constant list maintenance.
 
-When any check fails, `Clean` returns the **original markdown** plus a sentinel error:
+When any check fails, `Clean` returns the **original markdown** in `Result.Output` with
+`UsedFallback: true` and `ValidationFail: true`, and a **nil error**:
+
 ```go
-return markdown, fmt.Errorf("cleaner: %w (%s)", ErrSuspiciousOutput, reason)
+return Result{
+    Output:         markdown, // original, not the suspicious output
+    UsedFallback:   true,
+    ValidationFail: true,
+    RetryCount:     attempts - 1,
+    Duration:       time.Since(start),
+}, nil
 ```
 
-`ErrSuspiciousOutput` is exported so callers can `errors.Is`-check it and distinguish
-validation failures from network or parse errors. The caller decides policy:
-- `cmd/generate` / `cmd/all` log a warning and continue with uncleaned text (silent fallback).
-- A stricter caller could treat it as fatal.
+`error` is non-nil only for unrecoverable failures such as `context.Canceled` or
+`context.DeadlineExceeded` — situations where returning the original markdown and
+continuing would silently ignore a deliberate cancellation.
+
+`ErrSuspiciousOutput` is kept as an **unexported** sentinel (`errSuspiciousOutput`) used
+internally to trigger the retry loop.  Callers no longer need `errors.Is` to distinguish
+validation failures from network errors — `Result.ValidationFail` carries that signal
+directly.
 
 `MinOutputWords = 50` is an exported constant so the threshold is adjustable without
 touching call sites.
@@ -106,11 +146,27 @@ Create `internal/cleaner/cleaner.go`:
 ```go
 package cleaner
 
-import "context"
+import (
+    "context"
+    "time"
+)
+
+// Result carries structured metadata about a cleaning attempt.
+// Output is always a usable string: either the cleaned article body, or the
+// original input when the cleaner fell back. error from Clean is reserved for
+// unrecoverable failures (context cancellation); all degraded-but-usable
+// outcomes are signalled via the Result fields, not via error.
+type Result struct {
+    Output         string
+    UsedFallback   bool          // true when the original input was returned
+    ValidationFail bool          // true when a sanity check triggered the fallback
+    RetryCount     int           // retries beyond the first attempt
+    Duration       time.Duration // wall time for the entire Clean call
+}
 
 // Cleaner removes noise from a web-clipped markdown article.
 type Cleaner interface {
-    Clean(ctx context.Context, markdown string) (string, error)
+    Clean(ctx context.Context, markdown string) (Result, error)
 }
 
 // Config holds all parameters needed to construct a Cleaner.
@@ -141,12 +197,12 @@ import "context"
 // NoOpCleaner returns the markdown unchanged.
 type NoOpCleaner struct{}
 
-func (NoOpCleaner) Clean(_ context.Context, markdown string) (string, error) {
-    return markdown, nil
+func (NoOpCleaner) Clean(_ context.Context, markdown string) (Result, error) {
+    return Result{Output: markdown}, nil
 }
 ```
 
-**Tests:** `cleaner_test.go` — verify `New("")` returns `NoOpCleaner`, `New("http://x")` returns `*LLMCleaner`; `NoOpCleaner.Clean` returns input unchanged.
+**Tests:** `cleaner_test.go` — verify `New("")` returns `NoOpCleaner`, `New("http://x")` returns `*LLMCleaner`; `NoOpCleaner.Clean` returns `Result{Output: input}` with nil error.
 
 ---
 
@@ -165,6 +221,9 @@ type LLMCleaner struct {
     Log io.Writer // nil = silent; set to os.Stderr for verbose output
 }
 ```
+
+`Clean` records `start := time.Now()` at entry and sets `result.Duration` before every
+return path.  `result.RetryCount` is incremented each time the inner loop retries.
 
 At the top of `Clean()`, generate a cheap request ID for log correlation:
 
@@ -241,18 +300,30 @@ Each failure path returns a distinct error string to aid debugging.
 Two attempts total (one retry), no backoff:
 
 ```go
+start := time.Now()
+var lastErr error
 for i := 0; i < 2; i++ {
-    result, err = doRequest(ctx, ...)
+    output, err := doRequest(ctx, ...)
     if err == nil {
-        break
+        return Result{Output: output, RetryCount: i, Duration: time.Since(start)}, nil
     }
     if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
-        return "", err // caller cancelled — do not retry
+        return Result{}, err // caller cancelled — do not retry
     }
+    lastErr = err
 }
+// all attempts exhausted; fall back to original input
+result := Result{
+    Output:         markdown,
+    UsedFallback:   true,
+    ValidationFail: errors.Is(lastErr, errSuspiciousOutput),
+    RetryCount:     1,
+    Duration:       time.Since(start),
+}
+return result, nil
 ```
 
-Retry on: network errors, 5xx responses, malformed JSON, `ErrSuspiciousOutput`
+Retry on: network errors, 5xx responses, malformed JSON, `errSuspiciousOutput`
 (a different generation may pass validation where the first did not).
 
 Do not retry on: 4xx responses (bad request, wrong endpoint, auth failure — these
@@ -278,26 +349,27 @@ Default `TimeoutSecs` to 60 when zero.
 
 **Tests:** `llm_test.go` — use `httptest.NewServer` to mock the endpoint.
 Table-driven cases:
-- Happy path: server returns valid JSON → cleaned content returned.
-- HTTP error (non-200) → error propagated.
-- Malformed JSON response → error propagated.
-- `choices` is JSON `null` → error returned.
-- `choices` is an empty array → error returned.
-- `choices[0].message` is `null` → error returned.
+- Happy path: server returns valid JSON → `Result{Output: cleaned, RetryCount: 0}`, nil error.
+- HTTP error (non-200) on both attempts → `Result{UsedFallback: true, RetryCount: 1, Output: original}`, nil error.
+- Malformed JSON response on both attempts → same fallback shape, nil error.
+- `choices` is JSON `null` → fallback result, nil error.
+- `choices` is an empty array → fallback result, nil error.
+- `choices[0].message` is `null` → fallback result, nil error.
 - `choices[0].message.content` is `""` (valid JSON, field present, empty string) →
   passes response parsing, reaches validation, fails check 1 (empty output) →
-  `ErrSuspiciousOutput` returned. Distinct from the null/missing cases above.
-- Response content has leading/trailing whitespace → stripped before returning.
-- Context cancellation → request aborted, no retry.
+  fallback result with `ValidationFail: true`, nil error. Distinct from the null/missing cases above.
+- Response content has leading/trailing whitespace → stripped before returning in `Result.Output`.
+- Context cancellation → `Result{}`, `context.Canceled` error (not a fallback).
 - `TimeoutSecs: 0` → defaults to 60.
-- Server returns 500 on first attempt, succeeds on second → success returned, two requests observed.
-- Server returns 500 on both attempts → error returned.
-- Server returns 400 → error returned immediately, no retry attempted.
-- Server returns 404 → error returned immediately, no retry attempted.
-- Server that never responds + short `TimeoutSecs` → times out and error returned (verifies `Client.Timeout` is wired independently of `ctx`).
+- Server returns 500 on first attempt, succeeds on second → `Result{Output: cleaned, RetryCount: 1}`, nil error; two requests observed.
+- Server returns 500 on both attempts → fallback result, nil error.
+- Server returns 400 → fallback result returned immediately (nil error), no retry attempted.
+- Server returns 404 → fallback result returned immediately, no retry attempted.
+- Server that never responds + short `TimeoutSecs` → fallback result with nil error (verifies `Client.Timeout` is wired independently of `ctx`); `Result.Duration` ≥ timeout duration.
 - `Log` set to a `bytes.Buffer` → buffer receives output for each log site (request, response, validation failure, retry, fallback); exact format not asserted.
 - `cfg.Model == ""` → request body contains `"model":"default"`.
 - Any `cfg.Model` value → request body always contains `"stream":false`.
+- Successful clean → `Result.Duration > 0`; fallback → `Result.Duration > 0`.
 
 ---
 
@@ -312,9 +384,10 @@ Create `internal/cleaner/validate.go`.
 // is a small fraction of the total content.
 const MinOutputWords = 50
 
-// ErrSuspiciousOutput is returned when the LLM response fails sanity checks.
-// The caller receives the original input alongside this error.
-var ErrSuspiciousOutput = errors.New("suspicious output from cleaner")
+// errSuspiciousOutput is an internal sentinel used to trigger the retry loop
+// and to set Result.ValidationFail on the final fallback. It is unexported
+// because callers now inspect Result fields rather than using errors.Is.
+var errSuspiciousOutput = errors.New("suspicious output from cleaner")
 ```
 
 `validate(input, output string) error` checks in order:
@@ -347,11 +420,12 @@ retrying is simpler and reuses the mechanism already in place; a second generati
 usually complies.
 
 `LLMCleaner.Clean` calls `validate` after parsing the response. On failure it returns
-`return markdown, fmt.Errorf("cleaner: %w (%s)", ErrSuspiciousOutput, reason)` — the
-**original** markdown, not the suspicious output. `reason` is a short string identifying
-which check failed (e.g. `"empty output"`, `"too short"`, `"identical to input"`,
-`"preamble detected"`). `errors.Is` still works via `%w`; the reason appears in logs
-and `err.Error()` without a second lookup.
+`errSuspiciousOutput` (wrapped with a reason string) to the retry loop — not to the
+external caller. `reason` is a short string identifying which check failed (e.g.
+`"empty output"`, `"too short"`, `"identical to input"`, `"preamble detected"`).
+After all retries are exhausted the caller receives `Result{UsedFallback: true,
+ValidationFail: true, Output: originalMarkdown}` with a nil error; the reason appears
+in logs only.
 
 **Tests:** `validate_test.go` — table-driven:
 - Empty output → error.
@@ -369,8 +443,9 @@ and `err.Error()` without a second lookup.
 - Output starts with a markdown heading (`#`) → no error.
 - Clean output passing all checks → no error.
 
-`llm_test.go` — add cases verifying that `LLMCleaner.Clean` propagates `ErrSuspiciousOutput`
-and returns the original input (not the bad output) when validation fails.
+`llm_test.go` — add cases verifying that `LLMCleaner.Clean` returns `Result{UsedFallback: true,
+ValidationFail: true, Output: originalMarkdown}` with nil error when validation fails after
+all retries, and that `Result.Output` is the **original** markdown, not the bad output.
 
 ---
 
@@ -419,34 +494,61 @@ it is implemented (`internal/cleaner`). Go structural typing means no import is
 needed in either direction. The cmd layer is the only place that imports both
 packages and wires them together.
 
-The cmd layer uses `article == nil` — not the error type — to decide whether to
-abort. If `ParseWithCleaner` returns a non-nil article, the fallback already
-happened internally; the error is informational regardless of its type:
+**Adapter pattern (cmd layer):** `internal/cleaner.Cleaner` returns `(Result, error)`;
+`internal/markdown.Cleaner` still uses `(string, error)`.  The cmd layer bridges
+them with a small adapter that logs and records metrics before handing off to
+`ParseWithCleaner`:
 
 ```go
-article, err := markdown.ParseWithCleaner(ctx, raw, c)
+type cleanerAdapter struct {
+    inner cleaner.Cleaner
+    log   io.Writer
+}
+
+func (a cleanerAdapter) Clean(ctx context.Context, md string) (string, error) {
+    result, err := a.inner.Clean(ctx, md)
+    if err != nil {
+        return md, err // unrecoverable; propagate
+    }
+    if result.UsedFallback {
+        reason := "unknown"
+        if result.ValidationFail {
+            reason = "validation"
+        }
+        fmt.Fprintf(a.log, "cleaner: fallback to original (reason=%s retries=%d duration=%s)\n",
+            reason, result.RetryCount, result.Duration)
+    }
+    return result.Output, nil
+}
+```
+
+This keeps `internal/markdown` ignorant of `Result` while giving the cmd layer
+full access to telemetry.  Future callers that want raw `Result` values (metrics
+exporters, benchmarking tools) can call `inner.Clean` directly.
+
+The cmd layer uses `article == nil` — not the error type — to decide whether to
+abort. If `ParseWithCleaner` returns a non-nil article, the fallback already
+happened inside the adapter; the error is informational:
+
+```go
+article, err := markdown.ParseWithCleaner(ctx, raw, adapter)
 if article == nil {
     return err // fatal: parse itself failed
 }
 if err != nil {
-    // cleaner failed (network, 5xx, bad JSON, ErrSuspiciousOutput, etc.)
+    // unrecoverable cleaner failure (context cancelled, etc.)
     // ParseWithCleaner already fell back to raw; log and continue
     log.Warnf("cleaning failed, using uncleaned text: %v", err)
 }
 ```
 
-Checking `errors.Is(err, cleaner.ErrSuspiciousOutput)` at the call site would
-be wrong: it would abort on network errors or 5xx responses even though
-`ParseWithCleaner` has already recovered. The `article == nil` check is the
-correct signal because it matches exactly what the contract guarantees.
-
-`internal/markdown` never imports `internal/cleaner` — no `errors.Is` check
-against cleaner-package sentinels is needed in the cmd layer.
+`internal/markdown` never imports `internal/cleaner` — no cross-package sentinel
+checks are needed in the cmd layer.
 
 **Tests:** `parse_test.go` — table-driven cases for `ParseWithCleaner`:
 - Cleaner succeeds → non-nil article, nil error.
-- Cleaner returns `ErrSuspiciousOutput` → non-nil article (from raw), non-nil error.
-- Cleaner returns a network error → non-nil article (from raw), non-nil error.
+- Cleaner adapter returns fallback string (UsedFallback internally) → non-nil article (from original), nil error.
+- Cleaner adapter returns unrecoverable error (context cancelled) → non-nil article (from raw), non-nil error.
 - Parse fails on cleaned text → nil article, non-nil error (fatal path).
 
 ---
@@ -531,6 +633,7 @@ C–D are the integration step; E and F are polish.
 - `--noclean` flag present on `generate` and `all`.
 - `podcast config doctor` reports cleaner endpoint status.
 - `internal/cleaner` has zero imports from other `internal/` packages.
-- `ErrSuspiciousOutput` is exported and reachable via `errors.Is`.
-- `cmd/generate` and `cmd/all` log a warning on `ErrSuspiciousOutput` and fall back to uncleaned text rather than aborting.
+- `Result` struct is exported from `internal/cleaner` with `Output`, `UsedFallback`, `ValidationFail`, `RetryCount`, and `Duration` fields.
+- `errSuspiciousOutput` is unexported; callers use `Result.ValidationFail` instead.
+- `cmd/generate` and `cmd/all` log a warning when the adapter sees `Result.UsedFallback` and fall back to uncleaned text rather than aborting.
 - `docs/initial-context.md` reflects the new package and config.
