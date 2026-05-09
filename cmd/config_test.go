@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -797,5 +800,101 @@ func TestRunConfigDoctor_OutputDirIsGitRepoShowsOK(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "[OK]") {
 		t.Errorf("expected [OK] for output.dir, got:\n%s", out.String())
+	}
+}
+
+// ── cleaner doctor checks ────────────────────────────────────────────────────
+
+func TestRunConfigDoctor_CleanerEndpointReachable_NoWarning(t *testing.T) {
+	validDoctorConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "cleaner") && strings.Contains(out.String(), "unreachable") {
+		t.Errorf("should not warn about reachable endpoint, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpoint4xx_NoWarning(t *testing.T) {
+	// Any HTTP response (including 4xx) counts as reachable.
+	validDoctorConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "unreachable") {
+		t.Errorf("404 response should count as reachable, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpointUnreachable_PrintsWarning(t *testing.T) {
+	validDoctorConfig(t)
+	// Port 1 is reserved and will refuse connections on any reasonable system.
+	viper.Set("cleaner.endpoint", "http://127.0.0.1:1")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "unreachable") {
+		t.Errorf("expected unreachable warning for refused connection, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpointTimeout_PrintsWarning(t *testing.T) {
+	validDoctorConfig(t)
+	// Server accepts connection but never responds.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(10 * time.Second)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+
+	start := time.Now()
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	elapsed := time.Since(start)
+
+	if !strings.Contains(out.String(), "unreachable") {
+		t.Errorf("expected unreachable warning for timeout, got:\n%s", out.String())
+	}
+	// Should time out well before 10s.
+	if elapsed > 8*time.Second {
+		t.Errorf("doctor took %v, expected ~3s timeout", elapsed)
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpointSet_EmptyModel_PrintsNote(t *testing.T) {
+	validDoctorConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+	viper.Set("cleaner.model", "")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "model") || !strings.Contains(out.String(), "Ollama") {
+		t.Errorf("expected note about empty model for Ollama, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_NoCleanerEndpoint_NoCleanerSection(t *testing.T) {
+	validDoctorConfig(t)
+	// No cleaner.endpoint set — cleaner section should not appear.
+	viper.Set("cleaner.endpoint", "")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "Cleaner:") {
+		t.Errorf("cleaner section should not appear when endpoint not set, got:\n%s", out.String())
 	}
 }

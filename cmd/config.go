@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -189,6 +191,23 @@ func runConfigDoctor(out io.Writer) error {
 	} else {
 		fmt.Fprintf(out, "  dir: %s  [ERROR: not found]\n", dir) //nolint:errcheck
 		addErr(fmt.Sprintf("output.dir %q does not exist — initialise a git repository there first (git init && git remote add origin <url>)", dir))
+	}
+
+	// Cleaner section (only when endpoint is configured)
+	if endpoint := viper.GetString("cleaner.endpoint"); endpoint != "" {
+		fmt.Fprintln(out)             //nolint:errcheck
+		fmt.Fprintln(out, "Cleaner:") //nolint:errcheck
+		client := &http.Client{Timeout: 3 * time.Second}
+		resp, err := client.Get(endpoint + "/health") //nolint:noctx
+		if err != nil {
+			fmt.Fprintf(out, "  endpoint: %s  [WARNING: unreachable — %v]\n", endpoint, err) //nolint:errcheck
+		} else {
+			_ = resp.Body.Close()
+			fmt.Fprintf(out, "  endpoint: %s  [OK]\n", endpoint) //nolint:errcheck
+		}
+		if viper.GetString("cleaner.model") == "" {
+			fmt.Fprintln(out, "  model:    (not set) — required for Ollama; leave empty for llama-server") //nolint:errcheck
+		}
 	}
 
 	// Summary
