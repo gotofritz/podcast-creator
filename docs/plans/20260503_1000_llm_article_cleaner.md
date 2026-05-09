@@ -174,6 +174,51 @@ generate real failure cases worth examining.
   `cleaned.md` into the flat `output.dir` with the slug as a filename prefix if
   subdirectories are not yet in place.
 
+#### Deferred — Alternative Ingestion Path
+
+The current design treats Joplin markdown as the input boundary. That means all
+quality improvements are repair-based: the LLM cleaner works on content that has
+already lost DOM structure, link density, and layout signals during the
+HTML → Readability → Markdown conversion inside Joplin's web clipper.
+
+A more robust long-term design shifts the input boundary upstream to **article
+acquisition** — Joplin becomes a queue and curation tool rather than the structural
+source of truth:
+
+```
+Joplin notes OR direct URLs
+    ↓
+URL → fetch HTML → extract article (Readability, trafilatura, etc.)
+    ↓
+standardized clean text or markdown
+    ↓
+LLM cleaner (optional, lighter work)
+    ↓
+TTS pipeline
+```
+
+This shifts from "repairing noise" to "preventing noise" — a different scaling curve.
+
+**Why this does not require redesigning the current plan:**
+
+- `internal/cleaner` takes a plain string. It has no knowledge of where that string
+  came from. A future ingestion path that produces markdown or clean text feeds the
+  same interface without any API changes.
+- The `Cleaner` interface in `internal/markdown` is equally source-agnostic.
+- The cmd layer is the only place that knows the source; adding a URL-based ingestion
+  path is a cmd-layer addition, not a change to any existing internal package.
+
+**Do not anchor the current implementation to Joplin as a permanent structural
+dependency.** Avoid any design decision that assumes the input is always a Joplin note
+specifically (e.g., do not parse Joplin-specific metadata inside `internal/cleaner`).
+The isolation constraint already in the plan ("zero imports from other `internal/`
+packages") enforces this naturally.
+
+**When to consider:** if `ValidationUnchanged` or `ValidationTooShort` failures become
+frequent on a class of articles despite prompt tuning, the root cause is likely upstream
+signal loss in the Joplin clipper, not a fixable cleaner issue. That is the signal to
+evaluate Option B.
+
 ---
 
 ## Implementation Plan
