@@ -21,7 +21,14 @@ The implementation uses the OpenAI-compatible `/v1/chat/completions` REST API, s
 #### Behaviour
 - Cleaning is enabled automatically when `cleaner.endpoint` is set in config; no separate `enabled` flag needed.
 - A `--noclean` flag on `generate` and `all` overrides config and skips cleaning for that run.
-- When no endpoint is configured, the pipeline is unchanged (NoOpCleaner).
+- When no endpoint is configured, the pipeline is unchanged (NoOpCleaner). `--noclean`
+  in that case is a silent no-op — the user gets a NoOpCleaner either way.
+- Cleaning runs on the raw note body before `markdown.Parse`. The system prompt
+  instructs the model to preserve markdown headings, so `ExtractTitle` continues
+  to find a title in the cleaned text. As a backstop, `cmd/generate` already
+  falls back to `note.Title` (the Joplin note title) when `article.Title` is
+  empty (`cmd/generate.go:104-106`); this guarantees a usable title even if a
+  future prompt change or model regression strips the leading heading.
 - Input is truncated before sending when it exceeds `MaxInputChars` (default 120,000).
   Truncation occurs at the last paragraph break (`\n\n`) before the limit, so the model
   never receives a sentence fragment as its final line. If no paragraph break exists
@@ -287,6 +294,7 @@ type Config struct {
     MaxInputChars int         // 0 = use DefaultMaxInputChars
     Log           io.Writer   // nil = silent; set to os.Stderr for --verbose
     Validators    []Validator // nil = use defaultValidators()
+    SystemPrompt  string      // empty = use DefaultSystemPrompt (English)
 }
 
 // New returns an LLMCleaner when cfg.Endpoint is non-empty,
@@ -420,26 +428,20 @@ Create `internal/cleaner/llm.go`.
 
 #### Logging
 
-`Log io.Writer` lives in `Config`, not as a mutable public field on the struct.
-This eliminates the two-step construction anti-pattern (`New(cfg)` followed by
-`c.Log = os.Stderr`) where the object is valid but misconfigured between the two lines.
-`LLMCleaner` has no exported fields; all configuration is fixed at construction.
+`Log io.Writer` lives in `Config` (defined in Task A), not as a mutable public
+field on the struct. This eliminates the two-step construction anti-pattern
+(`New(cfg)` followed by `c.Log = os.Stderr`) where the object is valid but
+misconfigured between the two lines. `LLMCleaner` has no exported fields; all
+configuration is fixed at construction.
 
 ```go
-// Config holds all parameters needed to construct a Cleaner.
-// Passed as a plain struct so the package has no Viper dependency.
-type Config struct {
-    Endpoint      string
-    Model         string
-    TimeoutSecs   int
-    MaxInputChars int
-    Log           io.Writer // nil = silent; set to os.Stderr for --verbose
-}
-
 type LLMCleaner struct {
-    cfg Config
+    cfg Config // see cleaner.go for the Config struct definition
 }
 ```
+
+The `Config` struct is declared once in `cleaner.go` (Task A) and reused here —
+do not re-declare it in `llm.go`.
 
 `New(cfg Config) Cleaner` stores the config as-is; `Clean` reads `cfg.Log` for all
 log writes.  The cmd layer sets `cfg.Log = os.Stderr` before calling `New` when
@@ -542,6 +544,13 @@ into summarization on longer articles and paraphrasing on shorter ones.  Separat
 rules into preserve / remove / do-not-do makes the decision tree unambiguous and reduces
 the chance the model conflates formatting fidelity with content changes.
 
+This text is exposed as the exported constant `DefaultSystemPrompt`. `LLMCleaner`
+uses `cfg.SystemPrompt` when non-empty, otherwise `DefaultSystemPrompt`. Callers
+processing non-English content can supply a translated prompt via
+`Config.SystemPrompt` without modifying the package — the same extension model
+already used for `Config.Validators`. The prompt is fixed at construction; the
+package has no language-detection logic.
+
 #### Response parsing
 Parse the JSON response defensively:
 1. Check `choices != nil` — return error if nil.
@@ -628,6 +637,8 @@ Table-driven cases:
 - Server that never responds + short `TimeoutSecs` → fallback result with nil error (verifies `Client.Timeout` is wired independently of `ctx`); `Result.Duration` ≥ timeout duration.
 - `cfg.Log` set to a `bytes.Buffer` → buffer receives output for each log site (request, response, validation failure, retry, fallback); exact format not asserted.
 - `cfg.Model == ""` → request body contains `"model":"default"`.
+- `cfg.SystemPrompt == ""` → request body's system message contains `DefaultSystemPrompt`.
+- `cfg.SystemPrompt = "custom"` → request body's system message contains exactly `"custom"`, not the default.
 - Any `cfg.Model` value → request body always contains `"stream":false`.
 - Successful clean → `Result.Duration > 0`; fallback → `Result.Duration > 0`.
 - Input shorter than `MaxInputChars` → request body contains full input, `Result.Truncated == false`.
@@ -989,6 +1000,7 @@ C–D are the integration step; E and F are polish.
 - Input is truncated at the last paragraph break before `MaxInputChars` (default 120,000) before every LLM request; `Result.Truncated` is set when this occurs.
 - `ValidationReason` type and constants (`ValidationEmpty`, `ValidationTooShort`, `ValidationUnchanged`, `ValidationPreamble`) are exported.
 - `Validator` interface and concrete types (`NonEmptyValidator`, `MinWordsValidator`, `UnchangedValidator`, `PreambleValidator`) are exported; callers can supply a custom `Config.Validators` slice.
+- `DefaultSystemPrompt` is exported; callers can override via `Config.SystemPrompt` for non-English content without modifying the package.
 - `validationError` is unexported; callers read `Result.FailureReason` directly, no `errors.Is`/`errors.As` needed at call sites.
 - `cmd/generate` and `cmd/all` log a warning (including the `FailureReason` value) when the adapter sees `Result.UsedFallback` and fall back to uncleaned text rather than aborting.
 - `StatsCollector` wraps the `LLMCleaner` in `cmd/generate` and `cmd/all`; `--verbose` prints aggregated stats (requests, fallbacks, retries, truncated, avg latency, per-reason validation failure counts) to stderr after all episodes are processed.
