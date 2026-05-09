@@ -35,6 +35,10 @@ var generateCmd = &cobra.Command{
 			return err
 		}
 		noClean, _ := cmd.Flags().GetBool("noclean")
+		saveArtifacts, _ := cmd.Flags().GetBool("save-artifacts")
+		if saveArtifacts {
+			viper.Set("cleaner.save_artifacts", true)
+		}
 		var verboseLog io.Writer
 		if verbose {
 			verboseLog = cmd.ErrOrStderr()
@@ -51,6 +55,7 @@ var generateCmd = &cobra.Command{
 func init() {
 	generateCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
 	generateCmd.Flags().Bool("noclean", false, "Skip LLM cleaning even when cleaner.endpoint is configured")
+	generateCmd.Flags().Bool("save-artifacts", false, "Save raw.md and cleaned.md alongside each episode")
 	rootCmd.AddCommand(generateCmd)
 }
 
@@ -61,6 +66,8 @@ type noteTask struct {
 	article            *markdown.Article
 	slug               string
 	bodyHash           string // SHA-256 hex of the raw note body
+	rawBody            string // original note body, used for artifact saving
+	cleanedBody        string // cleaner output (may equal rawBody on fallback)
 	alreadySynthesised bool   // true when files exist from a previous run
 }
 
@@ -109,12 +116,14 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			return nil, nil, fmt.Errorf("get note body %s: %w", note.ID, err)
 		}
 
-		article, parseErr := markdown.ParseWithCleaner(ctx, body, c)
+		cleaned, cleanErr := c.Clean(ctx, body)
+		if cleanErr != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "warning: cleaner failed for note %s, using uncleaned text: %v\n", note.ID, cleanErr)
+			cleaned = body
+		}
+		article, parseErr := markdown.Parse(cleaned)
 		if article == nil {
 			return nil, nil, fmt.Errorf("parse markdown %s: %w", note.ID, parseErr)
-		}
-		if parseErr != nil {
-			_, _ = fmt.Fprintf(os.Stderr, "warning: cleaner failed for note %s, using uncleaned text: %v\n", note.ID, parseErr)
 		}
 		if article.Title == "" {
 			article.Title = note.Title
@@ -165,7 +174,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 			// Files belong to this note and the content is unchanged. Mark the
 			// task so Phase 2 skips synthesis and reuses the existing files.
-			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, alreadySynthesised: true})
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, rawBody: body, cleanedBody: cleaned, alreadySynthesised: true})
 		case mp3Exists || metaExists:
 			// Exactly one of the two files exists — partial/corrupt state. Treat
 			// as a hard conflict to avoid silently building on broken output.
@@ -189,7 +198,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 					filepath.Join(outputDir, oldSlug+".mp3"),
 				)
 			}
-			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: bodyHash(body)})
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: bodyHash(body), rawBody: body, cleanedBody: cleaned})
 		}
 	}
 
@@ -207,6 +216,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		}
 	}()
 
+	saveArtifacts := viper.GetBool("cleaner.save_artifacts")
 	var processedIDs []string
 	for _, task := range tasks {
 		outPath := filepath.Join(outputDir, task.slug+".mp3")
@@ -225,9 +235,20 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		if err != nil {
 			return nil, nil, fmt.Errorf("synthesise %s: %w", task.slug, err)
 		}
-		// Register both paths now so the defer removes any partial meta file
-		// that WriteTo may leave on failure (e.g. ENOSPC after truncation).
-		noteFiles = append(noteFiles, []string{outPath, metaPath})
+		// Register paths so the defer removes any partial files on failure.
+		paths := []string{outPath, metaPath}
+		if saveArtifacts {
+			rawPath := filepath.Join(outputDir, task.slug+".raw.md")
+			cleanedPath := filepath.Join(outputDir, task.slug+".cleaned.md")
+			paths = append(paths, rawPath, cleanedPath)
+			if err := os.WriteFile(rawPath, []byte(task.rawBody), 0644); err != nil {
+				return nil, nil, fmt.Errorf("write raw artifact %s: %w", task.slug, err)
+			}
+			if err := os.WriteFile(cleanedPath, []byte(task.cleanedBody), 0644); err != nil {
+				return nil, nil, fmt.Errorf("write cleaned artifact %s: %w", task.slug, err)
+			}
+		}
+		noteFiles = append(noteFiles, paths)
 
 		var fileSize int64
 		if info, err := os.Stat(outPath); err == nil {

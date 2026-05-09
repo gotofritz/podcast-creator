@@ -46,6 +46,10 @@ var allCmd = &cobra.Command{
 			return err
 		}
 		noClean, _ := cmd.Flags().GetBool("noclean")
+		saveArtifacts, _ := cmd.Flags().GetBool("save-artifacts")
+		if saveArtifacts {
+			viper.Set("cleaner.save_artifacts", true)
+		}
 		var verboseLog io.Writer
 		if verbose {
 			verboseLog = cmd.ErrOrStderr()
@@ -113,6 +117,7 @@ var allCmd = &cobra.Command{
 func init() {
 	allCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
 	allCmd.Flags().Bool("noclean", false, "Skip LLM cleaning even when cleaner.endpoint is configured")
+	allCmd.Flags().Bool("save-artifacts", false, "Save raw.md and cleaned.md alongside each episode")
 	rootCmd.AddCommand(allCmd)
 }
 
