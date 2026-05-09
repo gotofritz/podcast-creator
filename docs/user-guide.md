@@ -272,6 +272,79 @@ output:
 > `--config` flag.  Add `config.yaml` to that repo's `.gitignore` so your
 > personal settings are never accidentally committed.
 
+## Optional: clean articles with a local LLM
+
+Web-clipped Joplin notes often contain noise — navigation menus, comment sections,
+social sharing buttons, and footers that Joplin's built-in reader could not strip.
+When fed to TTS, this noise produces unlistenable episodes.
+
+The optional LLM cleaner sends each article to a local AI model before synthesis.
+The model extracts only the article body prose and discards everything else.
+No data leaves your Mac.
+
+### What you need
+
+A local OpenAI-compatible inference server. Two good options:
+
+- **llama-server** (from [llama.cpp](https://github.com/ggerganov/llama.cpp)) —
+  lightweight, no model field required:
+  ```bash
+  brew install llama.cpp
+  llama-server --model /path/to/model.gguf   # default port 8080
+  ```
+- **Ollama** ([ollama.com](https://ollama.com)) — easier model management:
+  ```bash
+  brew install ollama
+  ollama serve        # default port 11434
+  ollama pull llama3  # or any model you prefer
+  ```
+
+Any model that follows instructions reliably works. A 7B parameter model is a
+good starting point. Larger models give better results but run slower.
+
+### Enable it in config.yaml
+
+Add a `cleaner` section (the block is already in the file, commented out):
+
+```yaml
+cleaner:
+  endpoint: "http://localhost:8080"   # llama-server default
+  model: ""                           # leave empty for llama-server; required for Ollama
+  timeout_secs: 60                    # per-article request timeout
+  max_input_chars: 120000             # truncate very long articles before sending
+```
+
+For Ollama, set `model` to the name you pulled:
+
+```yaml
+cleaner:
+  endpoint: "http://localhost:11434"
+  model: "llama3"
+```
+
+Once `cleaner.endpoint` is set, every `podcast generate` (and `podcast all`) run
+will clean articles automatically before synthesising audio. If the cleaner fails
+or times out on an article, it falls back to the original text — synthesis still
+proceeds.
+
+### Skip cleaning for a single run
+
+```bash
+podcast generate --noclean    # or: podcast all --noclean
+```
+
+Useful when you want to process a batch quickly, or when the inference server is
+not running.
+
+### Verify the server is reachable
+
+```bash
+podcast config doctor
+```
+
+When `cleaner.endpoint` is set, the doctor checks whether the server responds and
+reports its status alongside the other configuration checks.
+
 ## How articles become episodes
 
 The tool uses Joplin tags to track each article through the pipeline:

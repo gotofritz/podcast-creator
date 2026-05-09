@@ -72,7 +72,23 @@ joplin:
   api_token: ""       # set via JOPLIN_API_TOKEN env var — never hardcode
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
+
+# cleaner — optional; omit the entire block to disable
+# cleaner:
+#   endpoint: "http://localhost:8080"   # llama-server default port; set to enable
+#   model: ""                           # leave empty for llama-server; required for Ollama
+#   timeout_secs: 60                    # per-request timeout (default 60)
+#   max_input_chars: 120000             # truncate input before sending (default 120000)
 ```
+
+The `cleaner` section is optional. When `cleaner.endpoint` is absent the cleaner
+is disabled and a `NoOpCleaner` is used — the article text passes through unchanged.
+`podcast config doctor` reports endpoint reachability when the key is set.
+
+`cleaner.timeout_secs` defaults to 60 via `viper.SetDefault` in `cmd/root.go`.
+`cleaner.max_input_chars` has no Viper default; zero triggers `DefaultMaxInputChars`
+(120 000) inside `LLMCleaner`. The `--noclean` flag on `generate` and `all`
+substitutes a `NoOpCleaner` for that run regardless of config.
 
 `JOPLIN_API_TOKEN` is read from the environment automatically (Viper's `AutomaticEnv`).
 Add it to your shell profile:
@@ -146,6 +162,7 @@ podcast-creator/
 ├── .goreleaser.yaml          # release config for GoReleaser
 ├── cmd/
 │   ├── root.go               # Cobra root command + Viper config loading
+│   ├── cleaner.go            # cleanerAdapter, buildCleaner, printCleanerStats
 │   ├── select.go             # podcast select — Joplin triage UI
 │   ├── generate.go           # podcast generate — notes → MP3 + meta.yaml
 │   ├── feed.go               # podcast feed — meta.yaml files → feed.xml
@@ -154,6 +171,7 @@ podcast-creator/
 │   ├── list.go               # podcast list — show episode status
 │   └── all.go                # podcast all — generate + feed + publish
 ├── internal/
+│   ├── cleaner/              # LLM-based article pre-cleaner (strips web-clipper noise)
 │   ├── joplin/               # Joplin Data API client (search, body, tag)
 │   ├── markdown/             # text extraction and cleaning pipeline
 │   ├── tts/                  # Provider interface + pocket-tts HTTP client
@@ -206,8 +224,8 @@ as "latest" to users.
 ## Future phases
 
 1. **RSS autodiscovery** — fetch and parse RSS feeds automatically
-2. **HTML → Markdown** — scrape and clean article pages
-3. **Summarisation** — LLM-based summary before TTS
+2. **HTML → Markdown** — scrape and clean article pages (shift input boundary upstream of Joplin)
+3. **Artifact preservation** — save `raw.md` and `cleaned.md` alongside episode files for prompt iteration and model comparison
 4. **Theme classification** — group articles into themed episodes
 5. **TUI** — replace the key-binding select UI with a proper terminal UI
 6. **Additional TTS providers** — ElevenLabs, Azure (West Europe)
