@@ -809,14 +809,18 @@ flag and cleaner config path.
 
 In `cmd/config.go`, add two new checks to the doctor command:
 
-1. If `cleaner.endpoint` is set: POST a minimal probe to
-   `{endpoint}/v1/chat/completions` with a 3s timeout:
-   ```json
-   {"model":"default","stream":false,"messages":[{"role":"user","content":"ping"}]}
-   ```
+1. If `cleaner.endpoint` is set: send `GET {endpoint}/health` with a 3s timeout.
    Discard the response body. Any HTTP response (including 4xx/5xx) counts as
-   reachable — only a connection error or timeout triggers a warning. This
-   tests the real contract rather than a guessed health path.
+   reachable — only a connection error or timeout triggers a warning.
+
+   Do **not** probe `/v1/chat/completions` even with a minimal payload: some
+   inference servers log, meter, or warm a model on every inference call,
+   regardless of how short the content is. A reachability check should have
+   no side-effects.
+
+   `/health` is the conventional liveness path for llama-server and Ollama.
+   If the server does not implement it, a 404 response still confirms the
+   server is reachable — the check logic is identical either way.
 2. If `cleaner.endpoint` is set and `cleaner.model` is empty: print an
    informational note that `model` is required for Ollama but not llama-server.
 
