@@ -22,11 +22,11 @@ The implementation uses the OpenAI-compatible `/v1/chat/completions` REST API, s
 - Cleaning is enabled automatically when `cleaner.endpoint` is set in config; no separate `enabled` flag needed.
 - A `--noclean` flag on `generate` and `all` overrides config and skips cleaning for that run.
 - When no endpoint is configured, the pipeline is unchanged (NoOpCleaner).
-- When input exceeds `MaxInputChars` (default 120,000), cleaning is skipped and the
-  original markdown is returned immediately with `Result.UsedFallback: true` and
-  `Result.FailureReason: ValidationInputTooLarge`. The episode is complete but
-  uncleaned. This is intentional: for a podcast, a complete noisy episode is preferable
-  to a clean but truncated one that ends mid-article.
+- Input is truncated before sending when it exceeds `MaxInputChars` (default 120,000).
+  Truncation occurs at the last paragraph break (`\n\n`) before the limit, so the model
+  never receives a sentence fragment as its final line. If no paragraph break exists
+  within the limit the cut is at exactly `MaxInputChars`. `Result.Truncated` is set so
+  callers can log a warning or flag the episode for human review.
 
 #### Config keys (additive, no breaking changes)
 ```yaml
@@ -162,11 +162,10 @@ import (
 type ValidationReason string
 
 const (
-    ValidationInputTooLarge ValidationReason = "input_too_large" // input skipped; would truncate article
-    ValidationEmpty         ValidationReason = "empty"
-    ValidationTooShort      ValidationReason = "too_short"
-    ValidationUnchanged     ValidationReason = "unchanged"
-    ValidationPreamble      ValidationReason = "preamble"
+    ValidationEmpty     ValidationReason = "empty"
+    ValidationTooShort  ValidationReason = "too_short"
+    ValidationUnchanged ValidationReason = "unchanged"
+    ValidationPreamble  ValidationReason = "preamble"
 )
 
 // DefaultMaxInputChars is the character limit applied to input before sending
@@ -181,8 +180,9 @@ const DefaultMaxInputChars = 120_000
 // outcomes are signalled via the Result fields, not via error.
 type Result struct {
     Output        string
+    Truncated     bool             // true when input was truncated before sending
     UsedFallback  bool             // true when the original input was returned
-    FailureReason ValidationReason // non-zero when UsedFallback; identifies why
+    FailureReason ValidationReason // non-zero when UsedFallback && a sanity check triggered it
     RetryCount    int              // retries beyond the first attempt
     Duration      time.Duration    // wall time for the entire Clean call
 }
@@ -249,26 +249,21 @@ type LLMCleaner struct {
 `Clean` records `start := time.Now()` at entry and sets `result.Duration` before every
 return path.  `result.RetryCount` is incremented each time the inner loop retries.
 
-At the start of `Clean`, before building the request, check input size:
+At the start of `Clean`, before building the request, apply input truncation:
 
 ```go
 maxChars := cfg.MaxInputChars
 if maxChars == 0 {
     maxChars = DefaultMaxInputChars
 }
-if len(markdown) > maxChars {
-    // Skipping is intentional: for a podcast, a complete noisy episode is
-    // preferable to a clean but truncated one that ends mid-article.
-    return Result{
-        Output:        markdown,
-        UsedFallback:  true,
-        FailureReason: ValidationInputTooLarge,
-        Duration:      time.Since(start),
-    }, nil
-}
+input, truncated := truncateAtParagraph(markdown, maxChars)
 ```
 
-Log the skip event (reqID, input size, limit) before returning.
+`truncateAtParagraph(s string, maxChars int) (string, bool)` finds the last `\n\n`
+before `maxChars` and cuts there; if no paragraph break exists it cuts at exactly
+`maxChars`. The bool return is true when any truncation occurred. When `truncated`
+is true, log the event (reqID, original size, truncated size) and set
+`result.Truncated = true` on every return path for that call.
 
 At the top of `Clean()`, generate a cheap request ID for log correlation:
 
@@ -284,7 +279,7 @@ Log these events, never to stdout:
 
 | Event | Fields |
 |---|---|
-| Input too large, cleaning skipped | reqID, input size (chars), limit (chars) |
+| Input truncated | reqID, original size (chars), truncated size (chars) |
 | Request sent | reqID, attempt number, input size (chars) |
 | Response received | reqID, HTTP status, response size (chars), duration |
 | Validation failed | reqID, `ValidationReason` value, attempt number |
@@ -431,17 +426,19 @@ Table-driven cases:
 - `cfg.Model == ""` → request body contains `"model":"default"`.
 - Any `cfg.Model` value → request body always contains `"stream":false`.
 - Successful clean → `Result.Duration > 0`; fallback → `Result.Duration > 0`.
-- Input shorter than `MaxInputChars` → request is sent, no early return.
-- Input longer than `MaxInputChars` → no HTTP request made, `Result{UsedFallback: true, FailureReason: ValidationInputTooLarge, Output: originalMarkdown}` returned immediately with nil error.
-- `MaxInputChars == 0` → defaults to `DefaultMaxInputChars` (verify by setting input just over `DefaultMaxInputChars`); zero-length input is not affected.
-- Oversized input → `Result.Output` is the complete original markdown, not a truncated version.
+- Input shorter than `MaxInputChars` → request body contains full input, `Result.Truncated == false`.
+- Input longer than `MaxInputChars` with a paragraph break before the limit → request body is truncated at the last `\n\n`, `Result.Truncated == true`.
+- Input longer than `MaxInputChars` with no paragraph break → request body is cut at exactly `MaxInputChars`, `Result.Truncated == true`.
+- `MaxInputChars == 0` → defaults to `DefaultMaxInputChars` (verify by setting input just over `DefaultMaxInputChars`).
+- Truncated input + happy path response → `Result.Truncated == true`, `Result.UsedFallback == false`.
+- Truncated input + validation failure → both `Result.Truncated == true` and `Result.UsedFallback == true`.
 
 ---
 
 ### Task B2 — Output validation
 
-Create `internal/cleaner/validate.go`.  This file owns output post-processing (`validate`).
-Input size enforcement is handled directly in `LLMCleaner.Clean` before the request loop.
+Create `internal/cleaner/validate.go`.  This file owns both input pre-processing
+(`truncateAtParagraph`) and output post-processing (`validate`).
 
 ```go
 // MinOutputWords is the minimum word count considered a valid cleaning result.
@@ -502,8 +499,18 @@ and the caller receives `Result{UsedFallback: true, FailureReason: ValidationXxx
 Output: originalMarkdown}` with a nil error. The `ValidationReason` value appears in
 logs and in `Result.FailureReason`; no separate reason lookup is needed.
 
-**Tests:** `validate_test.go` — table-driven, asserting both `error != nil` and the
-specific `ValidationReason` via `errors.As`:
+**Tests:** `validate_test.go` — table-driven.
+
+`truncateAtParagraph` cases:
+- Input shorter than limit → returned unchanged, bool false.
+- Input exactly at limit → returned unchanged, bool false.
+- Input over limit with `\n\n` before limit → cut at last paragraph break, bool true.
+- Input over limit with `\n\n` only after limit → cut at exactly `maxChars`, bool true.
+- Input over limit with no `\n\n` anywhere → cut at exactly `maxChars`, bool true.
+- Multiple `\n\n` before limit → cut at the last one (not the first).
+
+`validate` cases, asserting both `error != nil` and the specific `ValidationReason`
+via `errors.As`:
 - Empty output → `ValidationEmpty`.
 - Output with 49 words → `ValidationTooShort`.
 - Output with 50 words → no error.
@@ -586,6 +593,9 @@ func (a cleanerAdapter) Clean(ctx context.Context, md string) (string, error) {
     result, err := a.inner.Clean(ctx, md)
     if err != nil {
         return md, err // unrecoverable; propagate
+    }
+    if result.Truncated {
+        fmt.Fprintf(a.log, "cleaner: input truncated before send\n")
     }
     if result.UsedFallback {
         reason := "network_or_parse"
@@ -713,8 +723,8 @@ C–D are the integration step; E and F are polish.
 - `--noclean` flag present on `generate` and `all`.
 - `podcast config doctor` reports cleaner endpoint status.
 - `internal/cleaner` has zero imports from other `internal/` packages.
-- `Result` struct is exported from `internal/cleaner` with `Output`, `UsedFallback`, `FailureReason`, `RetryCount`, and `Duration` fields.
-- Inputs exceeding `MaxInputChars` (default 120,000) are returned uncleaned with `FailureReason: ValidationInputTooLarge`; no HTTP request is made and the full article reaches TTS.
+- `Result` struct is exported from `internal/cleaner` with `Output`, `Truncated`, `UsedFallback`, `FailureReason`, `RetryCount`, and `Duration` fields.
+- Input is truncated at the last paragraph break before `MaxInputChars` (default 120,000) before every LLM request; `Result.Truncated` is set when this occurs.
 - `ValidationReason` type and constants (`ValidationEmpty`, `ValidationTooShort`, `ValidationUnchanged`, `ValidationPreamble`) are exported.
 - `validationError` is unexported; callers read `Result.FailureReason` directly, no `errors.Is`/`errors.As` needed at call sites.
 - `cmd/generate` and `cmd/all` log a warning (including the `FailureReason` value) when the adapter sees `Result.UsedFallback` and fall back to uncleaned text rather than aborting.
