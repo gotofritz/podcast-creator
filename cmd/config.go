@@ -46,6 +46,12 @@ joplin:
   api_token: ""       # set via JOPLIN_API_TOKEN env var instead of hardcoding
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
+
+# cleaner:
+#   endpoint: "http://localhost:8080"   # llama-server default port; set to enable
+#   model: ""                           # leave empty for llama-server; required for Ollama
+#   timeout_secs: 60
+#   max_input_chars: 120000             # 0 or omit to use the built-in default
 `
 
 // scaffoldGlobalOutputDir returns the absolute output path to embed in a global
@@ -314,11 +320,17 @@ func configInitDest(global bool) (string, error) {
 // the file interactively. Each prompt writes to an isolated struct field, so
 // no answer can accidentally overwrite another field's value.
 type podcastConfig struct {
-	Podcast podcastFields `yaml:"podcast"`
-	TTS     ttsFields     `yaml:"tts"`
-	Output  outputFields  `yaml:"output"`
-	Publish publishFields `yaml:"publish"`
-	Joplin  joplinFields  `yaml:"joplin"`
+	Podcast podcastFields  `yaml:"podcast"`
+	TTS     ttsFields      `yaml:"tts"`
+	Output  outputFields   `yaml:"output"`
+	Publish publishFields  `yaml:"publish"`
+	Joplin  joplinFields   `yaml:"joplin"`
+	Cleaner *cleanerFields `yaml:"cleaner,omitempty"`
+}
+
+type cleanerFields struct {
+	Endpoint string `yaml:"endpoint"`
+	Model    string `yaml:"model,omitempty"`
 }
 
 type podcastFields struct {
@@ -486,7 +498,44 @@ outer:
 	if interrupted {
 		return "", fmt.Errorf("interactive init cancelled before all prompts were answered")
 	}
+	// Cleaner prompts are optional; EOF here means "skip" rather than an error.
+	cfg.Cleaner = promptCleanerConfig(scanner)
 	return marshalConfig(cfg)
+}
+
+// promptCleanerConfig asks for the optional LLM cleaner endpoint and model.
+// EOF during these prompts is treated as "skip" so that callers who pipe in
+// exactly enough input for the required prompts do not see an error.
+func promptCleanerConfig(scanner *bufio.Scanner) *cleanerFields {
+	fmt.Printf("LLM cleaner endpoint (leave empty to skip): ")
+	if !scanner.Scan() {
+		return nil
+	}
+	endpoint := strings.TrimSpace(scanner.Text())
+	if endpoint == "" {
+		return nil
+	}
+	for {
+		if err := validateHTTPURL(endpoint); err == nil {
+			break
+		} else {
+			fmt.Fprintf(os.Stderr, "  %v — enter a valid URL or press Enter to skip\n", err)
+		}
+		fmt.Printf("LLM cleaner endpoint: ")
+		if !scanner.Scan() {
+			return nil
+		}
+		endpoint = strings.TrimSpace(scanner.Text())
+		if endpoint == "" {
+			return nil
+		}
+	}
+	fmt.Printf("LLM cleaner model (leave empty for llama-server, required for Ollama): ")
+	var model string
+	if scanner.Scan() {
+		model = strings.TrimSpace(scanner.Text())
+	}
+	return &cleanerFields{Endpoint: endpoint, Model: model}
 }
 
 func marshalConfig(cfg podcastConfig) (string, error) {

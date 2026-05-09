@@ -898,3 +898,148 @@ func TestRunConfigDoctor_NoCleanerEndpoint_NoCleanerSection(t *testing.T) {
 		t.Errorf("cleaner section should not appear when endpoint not set, got:\n%s", out.String())
 	}
 }
+
+// ── config init cleaner prompts ──────────────────────────────────────────────
+
+func TestRunConfigInit_NonInteractive_HasCommentedCleanerBlock(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, _ := os.ReadFile(dest)
+	if !strings.Contains(string(data), "# cleaner:") {
+		t.Errorf("non-interactive config should include commented cleaner block, got:\n%s", string(data))
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_EmptyEndpoint_OmitsSection(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// 10 blanks for main prompts, 1 blank for cleaner endpoint (skip).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	if strings.Contains(string(data), "cleaner:") {
+		t.Errorf("cleaner section should be absent when endpoint skipped, got:\n%s", string(data))
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_WithEndpoint_WritesEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// 10 blanks for main prompts, endpoint, blank for model (keep empty).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "http://localhost:8080\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	content := string(data)
+	if !strings.Contains(content, "http://localhost:8080") {
+		t.Errorf("cleaner.endpoint should be written, got:\n%s", content)
+	}
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cfg.Cleaner should not be nil when endpoint was provided")
+	}
+	if cfg.Cleaner.Endpoint != "http://localhost:8080" {
+		t.Errorf("cleaner.endpoint = %q, want %q", cfg.Cleaner.Endpoint, "http://localhost:8080")
+	}
+	if cfg.Cleaner.Model != "" {
+		t.Errorf("cleaner.model should be empty when user pressed Enter, got %q", cfg.Cleaner.Model)
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_WithEndpointAndModel_WritesBoth(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	inputs := strings.Repeat("\n", len(configPrompts)) + "http://localhost:11434\nllama3\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cfg.Cleaner should not be nil")
+	}
+	if cfg.Cleaner.Endpoint != "http://localhost:11434" {
+		t.Errorf("cleaner.endpoint = %q, want %q", cfg.Cleaner.Endpoint, "http://localhost:11434")
+	}
+	if cfg.Cleaner.Model != "llama3" {
+		t.Errorf("cleaner.model = %q, want %q", cfg.Cleaner.Model, "llama3")
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_InvalidURL_Reprompts(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// 10 blanks, invalid URL, valid URL, blank model.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "not-a-url\nhttp://localhost:8080\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil || cfg.Cleaner.Endpoint != "http://localhost:8080" {
+		t.Errorf("cleaner.endpoint = %v, want http://localhost:8080 after invalid+valid input", cfg.Cleaner)
+	}
+}
