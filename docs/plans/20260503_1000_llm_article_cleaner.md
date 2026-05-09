@@ -93,7 +93,8 @@ threading `Result` through `internal/markdown`.
 - Warn if `cleaner.model` is empty (required by Ollama but not llama-server).
 
 #### Output validation
-After receiving the LLM response, `LLMCleaner` runs sanity checks before returning:
+
+Validation runs as a pipeline of `Validator` values. The default pipeline checks in order:
 1. Output is not empty.
 2. Output word count is ≥ `MinOutputWords` (default 50) — guards against the model
    returning just a title or a single sentence. Word count (`len(strings.Fields(output))`)
@@ -105,6 +106,10 @@ After receiving the LLM response, `LLMCleaner` runs sanity checks before returni
    phrase list, and a structural check (first line ends with `:`, fewer than 12
    words, not a short title/label). Either signal alone can miss cases; together
    they reduce misses without constant list maintenance.
+
+The pipeline is pluggable via `Config.Validators`. Nil or empty uses the default pipeline.
+This allows callers to add multilingual phrase lists, model-specific heuristics, or
+custom quality checks without modifying the package.
 
 When any check fails, `Clean` returns the **original markdown** in `Result.Output` with
 `UsedFallback: true`, the specific `FailureReason`, and a **nil error**:
@@ -197,11 +202,12 @@ type Cleaner interface {
 // All configuration — including logging — is fixed at construction; LLMCleaner
 // has no exported fields and requires no post-construction mutation.
 type Config struct {
-    Endpoint      string    // e.g. "http://localhost:8080"
-    Model         string    // required for Ollama; ignored by llama-server
+    Endpoint      string      // e.g. "http://localhost:8080"
+    Model         string      // required for Ollama; ignored by llama-server
     TimeoutSecs   int
-    MaxInputChars int       // 0 = use DefaultMaxInputChars
-    Log           io.Writer // nil = silent; set to os.Stderr for --verbose
+    MaxInputChars int         // 0 = use DefaultMaxInputChars
+    Log           io.Writer   // nil = silent; set to os.Stderr for --verbose
+    Validators    []Validator // nil = use defaultValidators()
 }
 
 // New returns an LLMCleaner when cfg.Endpoint is non-empty,
@@ -566,9 +572,17 @@ Create `internal/cleaner/validate.go`.  This file owns both input pre-processing
 // is a small fraction of the total content.
 const MinOutputWords = 50
 
-// validationError is the internal error type returned by validate(). It is
-// unexported because the public signal is Result.FailureReason; the retry
-// loop extracts the Reason via errors.As and never surfaces this type to callers.
+```go
+// Validator checks one property of the LLM output.
+// It returns &validationError{Reason: ...} on failure, nil on success.
+// Validator is exported so callers can supply custom implementations.
+type Validator interface {
+    Validate(input, output string) error
+}
+
+// validationError is the internal error type returned by Validator.Validate.
+// Unexported because the public signal is Result.FailureReason; the retry
+// loop extracts the Reason via errors.As and never surfaces this type externally.
 type validationError struct {
     Reason ValidationReason
 }
@@ -576,47 +590,81 @@ type validationError struct {
 func (e *validationError) Error() string {
     return "cleaner: validation failed: " + string(e.Reason)
 }
+
+// Concrete validator types — all exported so callers can assemble custom pipelines.
+
+// NonEmptyValidator rejects blank output.
+type NonEmptyValidator struct{}
+
+// MinWordsValidator rejects output below a word-count threshold.
+// MinWords == 0 uses MinOutputWords.
+type MinWordsValidator struct{ MinWords int }
+
+// UnchangedValidator rejects output identical to the input.
+type UnchangedValidator struct{}
+
+// PreambleValidator rejects output that begins with a conversational preamble.
+// Phrases is the case-insensitive prefix list; nil uses the built-in defaults.
+// The structural colon heuristic always runs regardless of Phrases.
+type PreambleValidator struct{ Phrases []string }
+
+// defaultValidators returns the standard pipeline used when Config.Validators is nil.
+func defaultValidators() []Validator {
+    return []Validator{
+        NonEmptyValidator{},
+        MinWordsValidator{MinWords: MinOutputWords},
+        UnchangedValidator{},
+        PreambleValidator{}, // nil Phrases = built-in list
+    }
+}
+
+// runValidators executes validators in order and returns the first failure.
+func runValidators(validators []Validator, input, output string) error {
+    for _, v := range validators {
+        if err := v.Validate(input, output); err != nil {
+            return err
+        }
+    }
+    return nil
+}
 ```
 
 `ValidationReason` and its constants (`ValidationEmpty`, `ValidationTooShort`,
 `ValidationUnchanged`, `ValidationPreamble`) are defined in `cleaner.go` alongside
 `Result` — they are part of the exported public API.
 
-`validate(input, output string) error` checks in order:
-1. `len(strings.TrimSpace(output)) == 0` → empty output.
-2. `len(strings.Fields(output)) < MinOutputWords` → too short.
-3. `output == input` → unchanged (model did nothing).
-4. Output begins with a preamble. Two independent weak signals; either triggers:
+`PreambleValidator.Validate` uses two independent weak signals (either triggers):
 
-   **a) Explicit phrase list** (case-insensitive prefix match on first non-empty line):
-   `"here is"`, `"here's"`, `"below is"`, `"below you"`, `"sure!"`, `"sure,"`
-   `"certainly"`, `"of course"`, `"i've cleaned"`, `"the following is"`,
-   `"the cleaned"`.
-   Catches the most common patterns but will miss unlisted variants.
+**a) Explicit phrase list** (case-insensitive prefix match on first non-empty line):
+`"here is"`, `"here's"`, `"below is"`, `"below you"`, `"sure!"`, `"sure,"`
+`"certainly"`, `"of course"`, `"i've cleaned"`, `"the following is"`,
+`"the cleaned"`. When `Phrases` is non-nil, that slice replaces the built-in list
+entirely — callers add multilingual or model-specific patterns without modifying
+the package.
 
-   **b) Structural colon heuristic**: first non-empty line ends with `:` AND
-   has fewer than 12 words AND `!looksLikeTitle(firstLine)`.
-   Catches unlisted variants ("Here's your cleaned version:", non-English
-   equivalents) without an ever-growing phrase list.
+**b) Structural colon heuristic**: first non-empty line ends with `:` AND
+has fewer than 12 words AND `!looksLikeTitle(firstLine)`.
+Catches unlisted variants ("Here's your cleaned version:", non-English
+equivalents) without an ever-growing phrase list. Always runs.
 
-   `looksLikeTitle` returns true when the line is 3 words or fewer — short
-   enough to be a label or tag ("Breaking:", "Update:") rather than a
-   conversational sentence. Note: "Opinion: Why this matters" does *not* end
-   with `:` so it is never a candidate for this check.
-
-Returns `&validationError{Reason: ValidationXxx}` on any failure, nil otherwise.
+`looksLikeTitle` returns true when the line is 3 words or fewer.
 
 **Why not strip the preamble instead?** Detecting reliably where a preamble ends
 and the article begins is as hard as the original problem. Failing validation and
 retrying is simpler and reuses the mechanism already in place; a second generation
 usually complies.
 
-`LLMCleaner.Clean` calls `validate` after parsing the response. On failure it returns
-`&validationError{Reason: ValidationXxx}` to the retry loop — not to the external
-caller. After all retries are exhausted, `errors.As` extracts the `ValidationReason`
+`LLMCleaner.Clean` resolves the validator pipeline at call time:
+```go
+validators := cfg.Validators
+if len(validators) == 0 {
+    validators = defaultValidators()
+}
+```
+On validation failure, `runValidators` returns a `*validationError` to the retry
+loop. After all retries are exhausted, `errors.As` extracts the `ValidationReason`
 and the caller receives `Result{UsedFallback: true, FailureReason: ValidationXxx,
-Output: originalMarkdown}` with a nil error. The `ValidationReason` value appears in
-logs and in `Result.FailureReason`; no separate reason lookup is needed.
+Output: originalMarkdown}` with a nil error.
 
 **Tests:** `validate_test.go` — table-driven.
 
@@ -628,27 +676,29 @@ logs and in `Result.FailureReason`; no separate reason lookup is needed.
 - Input over limit with no `\n\n` anywhere → cut at exactly `maxChars`, bool true.
 - Multiple `\n\n` before limit → cut at the last one (not the first).
 
-`validate` cases, asserting both `error != nil` and the specific `ValidationReason`
-via `errors.As`:
-- Empty output → `ValidationEmpty`.
-- Output with 49 words → `ValidationTooShort`.
-- Output with 50 words → no error.
-- Output with 51 words on a 10 000-char noisy input → no error (the case a ratio check would wrongly reject).
-- Output identical to input → `ValidationUnchanged`.
-- Output starts with `"Here is the cleaned article:\n\n..."` → `ValidationPreamble` (phrase list).
-- Output starts with `"Sure! Here's the article:\n\n..."` → `ValidationPreamble` (phrase list).
-- Output starts with `"Here's your cleaned version:\n\n..."` → `ValidationPreamble` (structural: ends with `:`, 4 words, not a short label).
-- Output starts with `"Opinion: Why this matters\n\n..."` → no error (does not end with `:`).
-- Output starts with `"Update: Breaking changes\n\n..."` → no error (does not end with `:`).
-- Output starts with `"Breaking:\n\n..."` → no error (structural: 1 word, `looksLikeTitle` true).
-- Output starts with a normal paragraph → no error.
-- Output starts with a markdown heading (`#`) → no error.
-- Clean output passing all checks → no error.
+Per-validator cases (each tested independently via `Validate(input, output)`):
+- `NonEmptyValidator`: empty output → `ValidationEmpty`; non-empty → nil.
+- `MinWordsValidator{MinWords: 50}`: 49 words → `ValidationTooShort`; 50 words → nil; 51 words on 10,000-char input → nil.
+- `MinWordsValidator{MinWords: 0}`: treated as `MinOutputWords`.
+- `UnchangedValidator`: output == input → `ValidationUnchanged`; output ≠ input → nil.
+- `PreambleValidator{}` (default phrases):
+  - `"Here is the cleaned article:\n\n..."` → `ValidationPreamble`.
+  - `"Sure! Here's the article:\n\n..."` → `ValidationPreamble`.
+  - `"Here's your cleaned version:\n\n..."` → `ValidationPreamble` (structural heuristic).
+  - `"Opinion: Why this matters\n\n..."` → nil (does not end with `:`).
+  - `"Breaking:\n\n..."` → nil (`looksLikeTitle` true).
+  - Normal paragraph → nil; markdown heading (`#`) → nil.
+- `PreambleValidator{Phrases: []string{"bonjour,"}}`: custom phrase triggers `ValidationPreamble`; built-in phrases do not (caller has replaced the list).
 
-`llm_test.go` — add cases verifying that `LLMCleaner.Clean` returns
-`Result{UsedFallback: true, FailureReason: ValidationEmpty, Output: originalMarkdown}`
-(or the appropriate `ValidationReason`) with nil error when validation fails after all
-retries, and that `Result.Output` is the **original** markdown, not the bad output.
+Pipeline cases (`runValidators`):
+- Empty validators slice → nil (no checks run).
+- First validator fails → returns immediately, subsequent validators not called.
+- All validators pass → nil.
+
+`llm_test.go` — verify `LLMCleaner.Clean` uses `cfg.Validators` when non-nil, and
+falls back to `defaultValidators()` when nil. Inject a custom validator that always
+fails to confirm the pipeline is wired correctly without depending on LLM output.
+Verify `Result.FailureReason` matches the custom validator's reason.
 
 ---
 
@@ -859,6 +909,7 @@ C–D are the integration step; E and F are polish.
 - `Result` struct is exported from `internal/cleaner` with `Output`, `Truncated`, `UsedFallback`, `FailureReason`, `RetryCount`, and `Duration` fields.
 - Input is truncated at the last paragraph break before `MaxInputChars` (default 120,000) before every LLM request; `Result.Truncated` is set when this occurs.
 - `ValidationReason` type and constants (`ValidationEmpty`, `ValidationTooShort`, `ValidationUnchanged`, `ValidationPreamble`) are exported.
+- `Validator` interface and concrete types (`NonEmptyValidator`, `MinWordsValidator`, `UnchangedValidator`, `PreambleValidator`) are exported; callers can supply a custom `Config.Validators` slice.
 - `validationError` is unexported; callers read `Result.FailureReason` directly, no `errors.Is`/`errors.As` needed at call sites.
 - `cmd/generate` and `cmd/all` log a warning (including the `FailureReason` value) when the adapter sees `Result.UsedFallback` and fall back to uncleaned text rather than aborting.
 - `StatsCollector` wraps the `LLMCleaner` in `cmd/generate` and `cmd/all`; `--verbose` prints aggregated stats (requests, fallbacks, retries, truncated, avg latency, per-reason validation failure counts) to stderr after all episodes are processed.
