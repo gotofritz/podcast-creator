@@ -140,6 +140,40 @@ touching call sites.
 - Streaming responses.
 - Choosing between llama-server and Ollama at runtime — the config endpoint determines which server is used.
 
+#### Deferred — Artifact Preservation
+
+Save `raw.md` and `cleaned.md` alongside episode metadata in the episode output
+directory, enabling debugging, regression testing, prompt iteration, and model
+comparison after the fact.
+
+```
+output.dir/<episode-slug>/
+  raw.md        # original Joplin note as received
+  cleaned.md    # Result.Output after the cleaner ran
+  final.txt     # text handed to TTS (post-markdown parsing)
+  episode.mp3
+  metadata.json
+```
+
+**When to implement:** after the cleaner has been in production long enough to
+generate real failure cases worth examining.
+
+**Architectural constraints to observe when implementing:**
+
+- `internal/cleaner` must not write files — it has zero imports from other internal
+  packages and must stay extractable. File writing belongs entirely in `cmd/generate`.
+- Both the original markdown and `Result.Output` are already available in
+  `cmd/generate` at the point where the cleaner is called. No API changes to
+  `internal/cleaner` or `internal/markdown` are required.
+- Artifact writing should be gated by a config key (`cleaner.save_artifacts: true`)
+  or a flag (`--save-artifacts`), not enabled by default — the files are large and
+  most runs do not need them.
+- The episode subdirectory structure (`<slug>/`) may not exist yet; adopting it is a
+  separate change that affects `internal/episode`, `internal/feed`, and `cmd/generate`.
+  Do not couple artifact preservation to that refactor — write `raw.md` and
+  `cleaned.md` into the flat `output.dir` with the slug as a filename prefix if
+  subdirectories are not yet in place.
+
 ---
 
 ## Implementation Plan
