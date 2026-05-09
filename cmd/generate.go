@@ -116,6 +116,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			return nil, nil, fmt.Errorf("get note body %s: %w", note.ID, err)
 		}
 
+		fmt.Fprintf(os.Stderr, "generate: %q (%d chars)\n", note.Title, len(body))
 		cleaned, cleanErr := c.Clean(ctx, body)
 		if cleanErr != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "warning: cleaner failed for note %s, using uncleaned text: %v\n", note.ID, cleanErr)
