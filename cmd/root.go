@@ -78,6 +78,7 @@ func init() {
 }
 
 func initConfig() {
+	viper.SetDefault("cleaner.timeout_secs", 60)
 	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv()
 

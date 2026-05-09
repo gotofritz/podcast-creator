@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -33,12 +34,23 @@ var generateCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		return runGenerate(cmd.Context(), client, provider, viper.GetString("output.dir"))
+		noClean, _ := cmd.Flags().GetBool("noclean")
+		var verboseLog io.Writer
+		if verbose {
+			verboseLog = cmd.ErrOrStderr()
+		}
+		c, collector := buildCleaner(noClean, cmd.ErrOrStderr(), verboseLog)
+		err = runGenerate(cmd.Context(), client, provider, viper.GetString("output.dir"), c)
+		if verbose && collector != nil {
+			printCleanerStats(cmd.ErrOrStderr(), collector.Stats())
+		}
+		return err
 	},
 }
 
 func init() {
 	generateCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
+	generateCmd.Flags().Bool("noclean", false, "Skip LLM cleaning even when cleaner.endpoint is configured")
 	rootCmd.AddCommand(generateCmd)
 }
 
@@ -68,7 +80,7 @@ func bodyHash(s string) string {
 // The function is atomic with respect to the output directory: if any step
 // fails after files have been written, the deferred rollback removes every file
 // created during this call so that the next retry starts from a clean state.
-func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, _ [][]string, outErr error) {
+func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string, c markdown.Cleaner) (_ []string, _ [][]string, outErr error) {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
 		return nil, nil, fmt.Errorf("create output dir: %w", err)
 	}
@@ -97,9 +109,12 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			return nil, nil, fmt.Errorf("get note body %s: %w", note.ID, err)
 		}
 
-		article, err := markdown.Parse(body)
-		if err != nil {
-			return nil, nil, fmt.Errorf("parse markdown %s: %w", note.ID, err)
+		article, parseErr := markdown.ParseWithCleaner(ctx, body, c)
+		if article == nil {
+			return nil, nil, fmt.Errorf("parse markdown %s: %w", note.ID, parseErr)
+		}
+		if parseErr != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "warning: cleaner failed for note %s, using uncleaned text: %v\n", note.ID, parseErr)
 		}
 		if article.Title == "" {
 			article.Title = note.Title
@@ -247,9 +262,9 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 // notes will no longer appear in ListQueuedNotes and deleting their files would
 // lose those episodes permanently. Files for notes not yet tagged are removed on
 // failure so the batch can be retried cleanly once the transient error is fixed.
-func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
+func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string, c markdown.Cleaner) error {
 	tagPublished := viper.GetString("joplin.tag_published")
-	ids, noteFiles, err := runGenerateAssets(ctx, client, provider, outputDir)
+	ids, noteFiles, err := runGenerateAssets(ctx, client, provider, outputDir, c)
 	if err != nil {
 		return err
 	}
