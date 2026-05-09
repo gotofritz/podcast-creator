@@ -1043,3 +1043,239 @@ func TestRunConfigInit_InteractiveCleaner_InvalidURL_Reprompts(t *testing.T) {
 		t.Errorf("cleaner.endpoint = %v, want http://localhost:8080 after invalid+valid input", cfg.Cleaner)
 	}
 }
+
+// ── config init interactive update (existing file) ───────────────────────────
+
+// TestRunConfigInit_InteractiveDoesNotRefuseExistingFile verifies that
+// --interactive does not require --force when config.yaml already exists.
+func TestRunConfigInit_InteractiveDoesNotRefuseExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(dest, []byte("podcast:\n  title: Old Title\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// All blanks — just accept defaults.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("interactive mode must not refuse existing file, got: %v", err)
+	}
+}
+
+// TestRunConfigInit_InteractiveLoadsExistingValuesAsDefaults verifies that
+// values from an existing config.yaml are shown as defaults in interactive mode.
+func TestRunConfigInit_InteractiveLoadsExistingValuesAsDefaults(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Seed with a custom title.
+	existing := `podcast:
+  title: Existing Podcast
+  description: Old description
+  author: Old Author
+  email: old@example.com
+  language: de
+  base_url: https://old.example.com/pod
+  image_url: https://old.example.com/pod/art.png
+tts:
+  provider: pocket-tts
+  url: http://localhost:9000
+output:
+  dir: ./audio
+publish:
+  branch: gh-pages
+joplin:
+  api_url: http://localhost:41184
+  api_token: ""
+  tag_queued: podcast:queued
+  tag_published: podcast:published
+`
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// All blanks — user accepts all defaults.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Podcast.Title != "Existing Podcast" {
+		t.Errorf("title = %q, want existing value %q", cfg.Podcast.Title, "Existing Podcast")
+	}
+	if cfg.TTS.URL != "http://localhost:9000" {
+		t.Errorf("tts.url = %q, want existing value %q", cfg.TTS.URL, "http://localhost:9000")
+	}
+	if cfg.Output.Dir != "./audio" {
+		t.Errorf("output.dir = %q, want existing value %q", cfg.Output.Dir, "./audio")
+	}
+}
+
+// TestRunConfigInit_InteractiveCanOverrideExistingValues verifies that a user
+// can change individual fields while leaving others at the existing values.
+func TestRunConfigInit_InteractiveCanOverrideExistingValues(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	existing := `podcast:
+  title: Old Title
+  description: Old Desc
+  author: Old Author
+  email: old@example.com
+  language: en
+  base_url: https://old.example.com
+  image_url: https://old.example.com/art.png
+tts:
+  provider: pocket-tts
+  url: http://localhost:8000
+output:
+  dir: .
+publish:
+  branch: main
+joplin:
+  api_url: http://localhost:41184
+  api_token: ""
+  tag_queued: podcast:queued
+  tag_published: podcast:published
+`
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change only the title (first prompt); accept defaults for the rest.
+	inputs := "New Title\n" + strings.Repeat("\n", len(configPrompts)-1) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Podcast.Title != "New Title" {
+		t.Errorf("title = %q, want %q", cfg.Podcast.Title, "New Title")
+	}
+	if cfg.Podcast.Description != "Old Desc" {
+		t.Errorf("description = %q; unchanged field should keep existing value", cfg.Podcast.Description)
+	}
+}
+
+// TestRunConfigInit_InteractiveExistingCleanerKeptOnBlankInput verifies that
+// an existing cleaner endpoint is preserved when the user presses Enter.
+func TestRunConfigInit_InteractiveExistingCleanerKeptOnBlankInput(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	existing := `podcast:
+  title: My Pod
+  description: Desc
+  author: Auth
+  email: a@b.com
+  language: en
+  base_url: https://example.com
+  image_url: https://example.com/art.png
+tts:
+  provider: pocket-tts
+  url: http://localhost:8000
+output:
+  dir: .
+publish:
+  branch: main
+joplin:
+  api_url: http://localhost:41184
+  api_token: ""
+  tag_queued: podcast:queued
+  tag_published: podcast:published
+cleaner:
+  endpoint: http://localhost:8080
+  model: llama3
+`
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// All blanks including cleaner prompts — should keep existing cleaner values.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cleaner should be preserved when user presses Enter")
+	}
+	if cfg.Cleaner.Endpoint != "http://localhost:8080" {
+		t.Errorf("cleaner.endpoint = %q, want existing value", cfg.Cleaner.Endpoint)
+	}
+	if cfg.Cleaner.Model != "llama3" {
+		t.Errorf("cleaner.model = %q, want existing value", cfg.Cleaner.Model)
+	}
+}
+
+// TestRunConfigInit_NonInteractiveStillRefusesExistingFile verifies that
+// non-interactive mode still requires --force when config.yaml exists.
+func TestRunConfigInit_NonInteractiveStillRefusesExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(dest, []byte("existing"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err == nil {
+		t.Fatal("non-interactive mode must refuse existing file without --force")
+	}
+}

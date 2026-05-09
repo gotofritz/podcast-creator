@@ -260,9 +260,9 @@ func validateTTSBaseURL(rawURL string) error {
 }
 
 func runConfigInitTo(stdin *os.File, dest string, global, interactive, force bool) error {
-	if !force {
+	if !force && !interactive {
 		if _, err := os.Stat(dest); err == nil {
-			return fmt.Errorf("%s already exists (use --force to overwrite)", dest)
+			return fmt.Errorf("%s already exists (use --force to overwrite, or -i to update interactively)", dest)
 		}
 	}
 
@@ -272,8 +272,17 @@ func runConfigInitTo(stdin *os.File, dest string, global, interactive, force boo
 
 	var content string
 	if interactive {
+		// Load existing config as defaults so the user can update individual
+		// fields without losing values that are not prompted for.
+		var existing *podcastConfig
+		if data, err := os.ReadFile(dest); err == nil {
+			var cfg podcastConfig
+			if yaml.Unmarshal(data, &cfg) == nil {
+				existing = &cfg
+			}
+		}
 		var err error
-		content, err = buildConfigInteractive(stdin, global)
+		content, err = buildConfigInteractive(stdin, global, existing)
 		if err != nil {
 			return err
 		}
@@ -462,11 +471,18 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 
 // buildConfigInteractive prompts for each field and marshals the result to YAML.
 // Using a typed struct means each answer writes to a dedicated field — no answer
-// can collide with a later field's default value.
-func buildConfigInteractive(stdin *os.File, global bool) (string, error) {
-	cfg, err := defaultPodcastConfig(global)
-	if err != nil {
-		return "", err
+// can collide with a later field's default value. When existing is non-nil its
+// values are used as prompt defaults, allowing in-place config updates.
+func buildConfigInteractive(stdin *os.File, global bool, existing *podcastConfig) (string, error) {
+	var cfg podcastConfig
+	if existing != nil {
+		cfg = *existing
+	} else {
+		var err error
+		cfg, err = defaultPodcastConfig(global)
+		if err != nil {
+			return "", err
+		}
 	}
 	scanner := bufio.NewScanner(stdin)
 	interrupted := false
@@ -480,7 +496,7 @@ outer:
 			}
 			v := strings.TrimSpace(scanner.Text())
 			if v == "" {
-				break // keep default
+				break // keep default (existing or built-in)
 			}
 			if p.validate != nil {
 				if err := p.validate(v); err != nil {
@@ -499,41 +515,58 @@ outer:
 		return "", fmt.Errorf("interactive init cancelled before all prompts were answered")
 	}
 	// Cleaner prompts are optional; EOF here means "skip" rather than an error.
-	cfg.Cleaner = promptCleanerConfig(scanner)
+	cfg.Cleaner = promptCleanerConfig(scanner, cfg.Cleaner)
 	return marshalConfig(cfg)
 }
 
 // promptCleanerConfig asks for the optional LLM cleaner endpoint and model.
-// EOF during these prompts is treated as "skip" so that callers who pipe in
-// exactly enough input for the required prompts do not see an error.
-func promptCleanerConfig(scanner *bufio.Scanner) *cleanerFields {
-	fmt.Printf("LLM cleaner endpoint (leave empty to skip): ")
+// existing is shown as the default when non-nil. EOF during these prompts is
+// treated as "keep existing / skip" so that callers who pipe in exactly enough
+// input for the required prompts do not see an error.
+func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *cleanerFields {
+	defaultEndpoint := ""
+	if existing != nil {
+		defaultEndpoint = existing.Endpoint
+	}
+	fmt.Printf("LLM cleaner endpoint [%s]: ", defaultEndpoint)
 	if !scanner.Scan() {
-		return nil
+		return existing // EOF → keep existing
 	}
 	endpoint := strings.TrimSpace(scanner.Text())
 	if endpoint == "" {
-		return nil
+		endpoint = defaultEndpoint
+	}
+	if endpoint == "" {
+		return nil // no endpoint — disable cleaner
 	}
 	for {
 		if err := validateHTTPURL(endpoint); err == nil {
 			break
 		} else {
-			fmt.Fprintf(os.Stderr, "  %v — enter a valid URL or press Enter to skip\n", err)
+			fmt.Fprintf(os.Stderr, "  %v — enter a valid URL or press Enter to keep/skip\n", err)
 		}
 		fmt.Printf("LLM cleaner endpoint: ")
 		if !scanner.Scan() {
-			return nil
+			return existing
 		}
 		endpoint = strings.TrimSpace(scanner.Text())
+		if endpoint == "" {
+			endpoint = defaultEndpoint
+		}
 		if endpoint == "" {
 			return nil
 		}
 	}
-	fmt.Printf("LLM cleaner model (leave empty for llama-server, required for Ollama): ")
-	var model string
+	defaultModel := ""
+	if existing != nil {
+		defaultModel = existing.Model
+	}
+	fmt.Printf("LLM cleaner model [%s] (leave empty for llama-server, required for Ollama): ", defaultModel)
+	model := defaultModel
 	if scanner.Scan() {
-		model = strings.TrimSpace(scanner.Text())
+		if v := strings.TrimSpace(scanner.Text()); v != "" {
+			model = v
+		}
 	}
 	return &cleanerFields{Endpoint: endpoint, Model: model}
 }
