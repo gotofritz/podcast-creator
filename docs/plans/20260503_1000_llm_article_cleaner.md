@@ -229,7 +229,103 @@ func (NoOpCleaner) Clean(_ context.Context, markdown string) (Result, error) {
 }
 ```
 
+Create `internal/cleaner/stats.go`:
+
+```go
+package cleaner
+
+import (
+    "context"
+    "sync"
+    "time"
+)
+
+// CleanerStats accumulates counters and timing across multiple Clean calls.
+// AvgLatency is a computed method rather than a stored field so that the
+// stored state (TotalDuration + Requests) remains exact.
+type CleanerStats struct {
+    Requests           int
+    Retries            int
+    Fallbacks          int
+    Truncated          int
+    ValidationFailures map[ValidationReason]int
+    TotalDuration      time.Duration
+}
+
+// AvgLatency returns the mean duration per Clean call.
+func (s CleanerStats) AvgLatency() time.Duration {
+    if s.Requests == 0 {
+        return 0
+    }
+    return s.TotalDuration / time.Duration(s.Requests)
+}
+
+// StatsCollector wraps any Cleaner and accumulates CleanerStats across calls.
+// It satisfies the Cleaner interface and is safe for concurrent use.
+type StatsCollector struct {
+    inner Cleaner
+    mu    sync.Mutex
+    stats CleanerStats
+}
+
+// NewStatsCollector wraps c in a StatsCollector.
+func NewStatsCollector(c Cleaner) *StatsCollector {
+    return &StatsCollector{
+        inner: c,
+        stats: CleanerStats{ValidationFailures: make(map[ValidationReason]int)},
+    }
+}
+
+func (s *StatsCollector) Clean(ctx context.Context, md string) (Result, error) {
+    result, err := s.inner.Clean(ctx, md)
+    s.mu.Lock()
+    s.stats.Requests++
+    s.stats.Retries += result.RetryCount
+    s.stats.TotalDuration += result.Duration
+    if result.Truncated {
+        s.stats.Truncated++
+    }
+    if result.UsedFallback {
+        s.stats.Fallbacks++
+        if result.FailureReason != "" {
+            s.stats.ValidationFailures[result.FailureReason]++
+        }
+    }
+    s.mu.Unlock()
+    return result, err
+}
+
+// Stats returns a snapshot of the accumulated statistics.
+func (s *StatsCollector) Stats() CleanerStats {
+    s.mu.Lock()
+    defer s.mu.Unlock()
+    // copy the map so the caller gets an independent snapshot
+    snap := s.stats
+    snap.ValidationFailures = make(map[ValidationReason]int, len(s.stats.ValidationFailures))
+    for k, v := range s.stats.ValidationFailures {
+        snap.ValidationFailures[k] = v
+    }
+    return snap
+}
+```
+
+`StatsCollector` satisfies `Cleaner` and composes with both `LLMCleaner` and
+`NoOpCleaner` without changes to either.  `ValidationFailures` is a
+`map[ValidationReason]int` rather than a flat counter — the typed reason was
+introduced to preserve exactly this signal; collapsing it back to one number would
+defeat the purpose.
+
 **Tests:** `cleaner_test.go` — verify `New("")` returns `NoOpCleaner`, `New("http://x")` returns `*LLMCleaner`; `NoOpCleaner.Clean` returns `Result{Output: input}` with nil error.
+
+`stats_test.go` — table-driven:
+- Zero calls → `Stats()` returns zero-value `CleanerStats`, `AvgLatency()` returns 0.
+- Single successful call → `Requests: 1`, `Fallbacks: 0`, `Retries: 0`, `AvgLatency()` matches `Result.Duration`.
+- Call with `UsedFallback: true, FailureReason: ValidationTooShort` → `Fallbacks: 1`, `ValidationFailures[ValidationTooShort]: 1`.
+- Call with `Truncated: true` → `Truncated: 1`.
+- Call with `RetryCount: 1` → `Retries: 1`.
+- Multiple calls → all counters accumulate correctly; `AvgLatency()` is the mean.
+- Concurrent calls from multiple goroutines → no race detected under `-race`.
+- `Stats()` returns an independent snapshot: mutating the returned map does not affect internal state.
 
 ---
 
@@ -677,10 +773,20 @@ In `cmd/generate.go` and `cmd/all.go`:
 
 1. Read `cleaner.endpoint`, `cleaner.model`, `cleaner.timeout_secs`, `cleaner.max_input_chars` from Viper.
 2. Construct `cleaner.Config` and call `cleaner.New(cfg)`.
-3. Pass resulting `Cleaner` to `markdown.ParseWithCleaner`.
-4. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config.
-5. Set `cfg.Log = os.Stderr` before calling `cleaner.New(cfg)` when `--verbose` is active — all configuration is supplied at construction, no post-construction mutation.
-6. Check `article == nil` — not the error type — to decide whether to abort.
+3. Wrap the resulting `Cleaner` in a `cleaner.StatsCollector`:
+   ```go
+   collector := cleaner.NewStatsCollector(cleaner.New(cfg))
+   ```
+4. Pass `collector` (via the adapter) to `markdown.ParseWithCleaner`.
+5. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config (no stats collector needed for a no-op).
+6. Set `cfg.Log = os.Stderr` before calling `cleaner.New(cfg)` when `--verbose` is active — all configuration is supplied at construction, no post-construction mutation.
+7. After all episodes are processed, when `--verbose` is active, print `collector.Stats()` to stderr:
+   ```
+   cleaner stats: requests=N fallbacks=N retries=N truncated=N avg_latency=Xms
+   cleaner validation failures: empty=N too_short=N unchanged=N preamble=N
+   ```
+   Only emit the validation failures line when `len(stats.ValidationFailures) > 0`.
+8. Check `article == nil` — not the error type — to decide whether to abort.
    Non-nil article + non-nil error → log warning and continue (cleaner failed
    but `ParseWithCleaner` already fell back to raw, regardless of error type).
    Nil article → fatal (parse itself failed).
@@ -751,4 +857,5 @@ C–D are the integration step; E and F are polish.
 - `ValidationReason` type and constants (`ValidationEmpty`, `ValidationTooShort`, `ValidationUnchanged`, `ValidationPreamble`) are exported.
 - `validationError` is unexported; callers read `Result.FailureReason` directly, no `errors.Is`/`errors.As` needed at call sites.
 - `cmd/generate` and `cmd/all` log a warning (including the `FailureReason` value) when the adapter sees `Result.UsedFallback` and fall back to uncleaned text rather than aborting.
+- `StatsCollector` wraps the `LLMCleaner` in `cmd/generate` and `cmd/all`; `--verbose` prints aggregated stats (requests, fallbacks, retries, truncated, avg latency, per-reason validation failure counts) to stderr after all episodes are processed.
 - `docs/initial-context.md` reflects the new package and config.
