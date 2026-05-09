@@ -162,11 +162,25 @@ podcast-creator/
 │   └── git/                  # shell-out to git for publish
 ├── scripts/
 │   └── new-episode.sh        # full pipeline: select + all
+├── .claude/                  # Claude Code skills + hooks (see claude-addons.md)
+│   ├── settings.json         # hook + statusline registration
+│   ├── hooks/                # bash SessionStart / UserPromptSubmit / statusline
+│   └── skills/               # tdd + caveman skill modules
 └── docs/
     ├── developer-guide.md    # this file
     ├── user-guide.md
+    ├── claude-addons.md      # .claude/ skills + hooks reference
     └── plans/                # timestamped planning documents
 ```
+
+## Claude Code addons
+
+The `.claude/` directory ships skill modules and hooks that shape how Claude
+Code behaves in this repo (TDD workflow, caveman compression mode, statusline
+badge). They are optional — nothing under `.claude/` is required to build,
+test, or run the `podcast` binary. See [claude-addons.md](claude-addons.md)
+for the full reference, including how to switch modes, configure defaults, or
+remove the addons entirely.
 
 ## Cutting a release
 
