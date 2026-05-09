@@ -101,15 +101,15 @@ After receiving the LLM response, `LLMCleaner` runs sanity checks before returni
    they reduce misses without constant list maintenance.
 
 When any check fails, `Clean` returns the **original markdown** in `Result.Output` with
-`UsedFallback: true` and `ValidationFail: true`, and a **nil error**:
+`UsedFallback: true`, the specific `FailureReason`, and a **nil error**:
 
 ```go
 return Result{
-    Output:         markdown, // original, not the suspicious output
-    UsedFallback:   true,
-    ValidationFail: true,
-    RetryCount:     attempts - 1,
-    Duration:       time.Since(start),
+    Output:        markdown, // original, not the suspicious output
+    UsedFallback:  true,
+    FailureReason: ValidationEmpty, // or TooShort / Unchanged / Preamble
+    RetryCount:    attempts - 1,
+    Duration:      time.Since(start),
 }, nil
 ```
 
@@ -117,10 +117,10 @@ return Result{
 `context.DeadlineExceeded` — situations where returning the original markdown and
 continuing would silently ignore a deliberate cancellation.
 
-`ErrSuspiciousOutput` is kept as an **unexported** sentinel (`errSuspiciousOutput`) used
-internally to trigger the retry loop.  Callers no longer need `errors.Is` to distinguish
-validation failures from network errors — `Result.ValidationFail` carries that signal
-directly.
+`errSuspiciousOutput` is dropped entirely.  `validate()` returns a `*validationError`
+(unexported struct carrying a `ValidationReason`) which the retry loop inspects via
+`errors.As`.  Callers see only the exported `ValidationReason` in `Result.FailureReason`;
+no `errors.Is` check is needed.
 
 `MinOutputWords = 50` is an exported constant so the threshold is adjustable without
 touching call sites.
@@ -151,17 +151,28 @@ import (
     "time"
 )
 
+// ValidationReason identifies which sanity check caused a cleaning fallback.
+// String values appear verbatim in logs and metric tags.
+type ValidationReason string
+
+const (
+    ValidationEmpty     ValidationReason = "empty"
+    ValidationTooShort  ValidationReason = "too_short"
+    ValidationUnchanged ValidationReason = "unchanged"
+    ValidationPreamble  ValidationReason = "preamble"
+)
+
 // Result carries structured metadata about a cleaning attempt.
 // Output is always a usable string: either the cleaned article body, or the
 // original input when the cleaner fell back. error from Clean is reserved for
 // unrecoverable failures (context cancellation); all degraded-but-usable
 // outcomes are signalled via the Result fields, not via error.
 type Result struct {
-    Output         string
-    UsedFallback   bool          // true when the original input was returned
-    ValidationFail bool          // true when a sanity check triggered the fallback
-    RetryCount     int           // retries beyond the first attempt
-    Duration       time.Duration // wall time for the entire Clean call
+    Output        string
+    UsedFallback  bool             // true when the original input was returned
+    FailureReason ValidationReason // non-zero when UsedFallback && a sanity check triggered it
+    RetryCount    int              // retries beyond the first attempt
+    Duration      time.Duration    // wall time for the entire Clean call
 }
 
 // Cleaner removes noise from a web-clipped markdown article.
@@ -241,9 +252,9 @@ Log these events, never to stdout:
 |---|---|
 | Request sent | reqID, attempt number, input size (chars) |
 | Response received | reqID, HTTP status, response size (chars), duration |
-| Validation failed | reqID, which check, reason string |
+| Validation failed | reqID, `ValidationReason` value, attempt number |
 | Retry triggered | reqID, attempt number |
-| Fallback triggered | reqID, reason (`ErrSuspiciousOutput` or other error) |
+| Fallback triggered | reqID, `ValidationReason` value (or "network" / "parse" for non-validation failures) |
 
 Format: single line per event, `→` prefix for requests, `←` for responses
 (matches pocket-tts conventions).
@@ -313,18 +324,23 @@ for i := 0; i < 2; i++ {
     lastErr = err
 }
 // all attempts exhausted; fall back to original input
-result := Result{
-    Output:         markdown,
-    UsedFallback:   true,
-    ValidationFail: errors.Is(lastErr, errSuspiciousOutput),
-    RetryCount:     1,
-    Duration:       time.Since(start),
+var ve *validationError
+var reason ValidationReason
+if errors.As(lastErr, &ve) {
+    reason = ve.Reason
 }
-return result, nil
+return Result{
+    Output:        markdown,
+    UsedFallback:  true,
+    FailureReason: reason, // zero value when failure was network/parse, not validation
+    RetryCount:    1,
+    Duration:      time.Since(start),
+}, nil
 ```
 
-Retry on: network errors, 5xx responses, malformed JSON, `errSuspiciousOutput`
-(a different generation may pass validation where the first did not).
+Retry on: network errors, 5xx responses, malformed JSON, all `ValidationReason` failures
+(a different generation may pass validation where the first did not; temperature makes
+retries non-deterministic even for `ValidationUnchanged`).
 
 Do not retry on: 4xx responses (bad request, wrong endpoint, auth failure — these
 are configuration errors, not transient failures; retrying wastes time and hides
@@ -357,7 +373,7 @@ Table-driven cases:
 - `choices[0].message` is `null` → fallback result, nil error.
 - `choices[0].message.content` is `""` (valid JSON, field present, empty string) →
   passes response parsing, reaches validation, fails check 1 (empty output) →
-  fallback result with `ValidationFail: true`, nil error. Distinct from the null/missing cases above.
+  `Result{UsedFallback: true, FailureReason: ValidationEmpty}`, nil error. Distinct from the null/missing cases above.
 - Response content has leading/trailing whitespace → stripped before returning in `Result.Output`.
 - Context cancellation → `Result{}`, `context.Canceled` error (not a fallback).
 - `TimeoutSecs: 0` → defaults to 60.
@@ -384,11 +400,21 @@ Create `internal/cleaner/validate.go`.
 // is a small fraction of the total content.
 const MinOutputWords = 50
 
-// errSuspiciousOutput is an internal sentinel used to trigger the retry loop
-// and to set Result.ValidationFail on the final fallback. It is unexported
-// because callers now inspect Result fields rather than using errors.Is.
-var errSuspiciousOutput = errors.New("suspicious output from cleaner")
+// validationError is the internal error type returned by validate(). It is
+// unexported because the public signal is Result.FailureReason; the retry
+// loop extracts the Reason via errors.As and never surfaces this type to callers.
+type validationError struct {
+    Reason ValidationReason
+}
+
+func (e *validationError) Error() string {
+    return "cleaner: validation failed: " + string(e.Reason)
+}
 ```
+
+`ValidationReason` and its constants (`ValidationEmpty`, `ValidationTooShort`,
+`ValidationUnchanged`, `ValidationPreamble`) are defined in `cleaner.go` alongside
+`Result` — they are part of the exported public API.
 
 `validate(input, output string) error` checks in order:
 1. `len(strings.TrimSpace(output)) == 0` → empty output.
@@ -412,7 +438,7 @@ var errSuspiciousOutput = errors.New("suspicious output from cleaner")
    conversational sentence. Note: "Opinion: Why this matters" does *not* end
    with `:` so it is never a candidate for this check.
 
-Returns `ErrSuspiciousOutput` (wrapped with a reason string) on any failure, nil otherwise.
+Returns `&validationError{Reason: ValidationXxx}` on any failure, nil otherwise.
 
 **Why not strip the preamble instead?** Detecting reliably where a preamble ends
 and the article begins is as hard as the original problem. Failing validation and
@@ -420,22 +446,22 @@ retrying is simpler and reuses the mechanism already in place; a second generati
 usually complies.
 
 `LLMCleaner.Clean` calls `validate` after parsing the response. On failure it returns
-`errSuspiciousOutput` (wrapped with a reason string) to the retry loop — not to the
-external caller. `reason` is a short string identifying which check failed (e.g.
-`"empty output"`, `"too short"`, `"identical to input"`, `"preamble detected"`).
-After all retries are exhausted the caller receives `Result{UsedFallback: true,
-ValidationFail: true, Output: originalMarkdown}` with a nil error; the reason appears
-in logs only.
+`&validationError{Reason: ValidationXxx}` to the retry loop — not to the external
+caller. After all retries are exhausted, `errors.As` extracts the `ValidationReason`
+and the caller receives `Result{UsedFallback: true, FailureReason: ValidationXxx,
+Output: originalMarkdown}` with a nil error. The `ValidationReason` value appears in
+logs and in `Result.FailureReason`; no separate reason lookup is needed.
 
-**Tests:** `validate_test.go` — table-driven:
-- Empty output → error.
-- Output with 49 words → error.
+**Tests:** `validate_test.go` — table-driven, asserting both `error != nil` and the
+specific `ValidationReason` via `errors.As`:
+- Empty output → `ValidationEmpty`.
+- Output with 49 words → `ValidationTooShort`.
 - Output with 50 words → no error.
 - Output with 51 words on a 10 000-char noisy input → no error (the case a ratio check would wrongly reject).
-- Output identical to input → error.
-- Output starts with `"Here is the cleaned article:\n\n..."` → error (phrase list).
-- Output starts with `"Sure! Here's the article:\n\n..."` → error (phrase list).
-- Output starts with `"Here's your cleaned version:\n\n..."` → error (structural: ends with `:`, 4 words, not a short label).
+- Output identical to input → `ValidationUnchanged`.
+- Output starts with `"Here is the cleaned article:\n\n..."` → `ValidationPreamble` (phrase list).
+- Output starts with `"Sure! Here's the article:\n\n..."` → `ValidationPreamble` (phrase list).
+- Output starts with `"Here's your cleaned version:\n\n..."` → `ValidationPreamble` (structural: ends with `:`, 4 words, not a short label).
 - Output starts with `"Opinion: Why this matters\n\n..."` → no error (does not end with `:`).
 - Output starts with `"Update: Breaking changes\n\n..."` → no error (does not end with `:`).
 - Output starts with `"Breaking:\n\n..."` → no error (structural: 1 word, `looksLikeTitle` true).
@@ -443,9 +469,10 @@ in logs only.
 - Output starts with a markdown heading (`#`) → no error.
 - Clean output passing all checks → no error.
 
-`llm_test.go` — add cases verifying that `LLMCleaner.Clean` returns `Result{UsedFallback: true,
-ValidationFail: true, Output: originalMarkdown}` with nil error when validation fails after
-all retries, and that `Result.Output` is the **original** markdown, not the bad output.
+`llm_test.go` — add cases verifying that `LLMCleaner.Clean` returns
+`Result{UsedFallback: true, FailureReason: ValidationEmpty, Output: originalMarkdown}`
+(or the appropriate `ValidationReason`) with nil error when validation fails after all
+retries, and that `Result.Output` is the **original** markdown, not the bad output.
 
 ---
 
@@ -511,9 +538,9 @@ func (a cleanerAdapter) Clean(ctx context.Context, md string) (string, error) {
         return md, err // unrecoverable; propagate
     }
     if result.UsedFallback {
-        reason := "unknown"
-        if result.ValidationFail {
-            reason = "validation"
+        reason := "network_or_parse"
+        if result.FailureReason != "" {
+            reason = string(result.FailureReason)
         }
         fmt.Fprintf(a.log, "cleaner: fallback to original (reason=%s retries=%d duration=%s)\n",
             reason, result.RetryCount, result.Duration)
@@ -633,7 +660,8 @@ C–D are the integration step; E and F are polish.
 - `--noclean` flag present on `generate` and `all`.
 - `podcast config doctor` reports cleaner endpoint status.
 - `internal/cleaner` has zero imports from other `internal/` packages.
-- `Result` struct is exported from `internal/cleaner` with `Output`, `UsedFallback`, `ValidationFail`, `RetryCount`, and `Duration` fields.
-- `errSuspiciousOutput` is unexported; callers use `Result.ValidationFail` instead.
-- `cmd/generate` and `cmd/all` log a warning when the adapter sees `Result.UsedFallback` and fall back to uncleaned text rather than aborting.
+- `Result` struct is exported from `internal/cleaner` with `Output`, `UsedFallback`, `FailureReason`, `RetryCount`, and `Duration` fields.
+- `ValidationReason` type and constants (`ValidationEmpty`, `ValidationTooShort`, `ValidationUnchanged`, `ValidationPreamble`) are exported.
+- `validationError` is unexported; callers read `Result.FailureReason` directly, no `errors.Is`/`errors.As` needed at call sites.
+- `cmd/generate` and `cmd/all` log a warning (including the `FailureReason` value) when the adapter sees `Result.UsedFallback` and fall back to uncleaned text rather than aborting.
 - `docs/initial-context.md` reflects the new package and config.
