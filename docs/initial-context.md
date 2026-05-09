@@ -15,6 +15,7 @@ CLI tool (Go) that converts Joplin notes into a self-hosted podcast: pulls artic
 ```
 cmd/            CLI commands (one file per subcommand)
 internal/
+  cleaner/      LLM-based article pre-cleaner (strips web-clipper noise before TTS)
   episode/      episode metadata & slug generation
   feed/         RSS feed building & scanning
   git/          GitHub Pages publishing
@@ -54,22 +55,36 @@ golangci-lint with: `govet`, `errcheck`, `staticcheck`, `unused`, `ineffassign`,
 ## CLI Subcommands
 
 ```
-podcast select              # browse Joplin notes and tag chosen ones as queued
-podcast generate [-v]       # synthesise MP3s + write metadata for queued notes, mark published
-podcast feed                # rebuild feed.xml from episode metadata in output.dir
-podcast publish             # git add/commit/push the output directory to GitHub Pages
-podcast all [-v]            # generate → feed → publish in one step (tags only on full success)
-podcast list                # list published episodes
-podcast archive             # remove old episodes from the output directory
-podcast config init         # scaffold config.yaml (--global, --interactive, --force)
-podcast config doctor       # validate loaded config; reports missing token, bad paths, etc.
+podcast select                   # browse Joplin notes and tag chosen ones as queued
+podcast generate [-v] [--noclean]  # synthesise MP3s + write metadata for queued notes, mark published
+podcast feed                     # rebuild feed.xml from episode metadata in output.dir
+podcast publish                  # git add/commit/push the output directory to GitHub Pages
+podcast all [-v] [--noclean]     # generate → feed → publish in one step (tags only on full success)
+podcast list                     # list published episodes
+podcast archive                  # remove old episodes from the output directory
+podcast config init              # scaffold config.yaml (--global, --interactive, --force)
+podcast config doctor            # validate loaded config; reports missing token, bad paths, etc.
 ```
 
 `-v` / `--verbose` on `generate` and `all` prints TTS request/response details to stderr.
 
+`--noclean` on `generate` and `all` skips the LLM cleaner even when `cleaner.endpoint` is configured.
+
 ## Config System
 
 `config.yaml` is the committed base; `config.local.yaml` (git-ignored) overlays secrets locally. Viper maps env vars: `JOPLIN_API_TOKEN` → `joplin.api_token`.
+
+### Cleaner config (optional)
+
+```yaml
+cleaner:
+  endpoint: "http://localhost:8080"   # llama-server default port; set to enable LLM cleaning
+  model: ""                           # leave empty for llama-server; required for Ollama
+  timeout_secs: 60                    # per-request timeout (default 60)
+  max_input_chars: 120000             # truncate input before sending (default 120000)
+```
+
+When `cleaner.endpoint` is absent the cleaner is disabled and notes pass through unchanged. `podcast config doctor` reports endpoint reachability when the key is set.
 
 ## CI
 
