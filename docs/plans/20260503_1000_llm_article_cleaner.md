@@ -194,11 +194,14 @@ type Cleaner interface {
 
 // Config holds all parameters needed to construct a Cleaner.
 // Passed as a plain struct so the package has no Viper dependency.
+// All configuration — including logging — is fixed at construction; LLMCleaner
+// has no exported fields and requires no post-construction mutation.
 type Config struct {
-    Endpoint      string // e.g. "http://localhost:8080"
-    Model         string // required for Ollama; ignored by llama-server
+    Endpoint      string    // e.g. "http://localhost:8080"
+    Model         string    // required for Ollama; ignored by llama-server
     TimeoutSecs   int
-    MaxInputChars int    // 0 = use DefaultMaxInputChars
+    MaxInputChars int       // 0 = use DefaultMaxInputChars
+    Log           io.Writer // nil = silent; set to os.Stderr for --verbose
 }
 
 // New returns an LLMCleaner when cfg.Endpoint is non-empty,
@@ -236,15 +239,35 @@ Create `internal/cleaner/llm.go`.
 
 #### Logging
 
-Add a `Log io.Writer` field — nil by default (silent); set to `os.Stderr`
-when `--verbose` is active. Matches the pattern in `internal/tts/pocket.go`.
+`Log io.Writer` lives in `Config`, not as a mutable public field on the struct.
+This eliminates the two-step construction anti-pattern (`New(cfg)` followed by
+`c.Log = os.Stderr`) where the object is valid but misconfigured between the two lines.
+`LLMCleaner` has no exported fields; all configuration is fixed at construction.
 
 ```go
+// Config holds all parameters needed to construct a Cleaner.
+// Passed as a plain struct so the package has no Viper dependency.
+type Config struct {
+    Endpoint      string
+    Model         string
+    TimeoutSecs   int
+    MaxInputChars int
+    Log           io.Writer // nil = silent; set to os.Stderr for --verbose
+}
+
 type LLMCleaner struct {
     cfg Config
-    Log io.Writer // nil = silent; set to os.Stderr for verbose output
 }
 ```
+
+`New(cfg Config) Cleaner` stores the config as-is; `Clean` reads `cfg.Log` for all
+log writes.  The cmd layer sets `cfg.Log = os.Stderr` before calling `New` when
+`--verbose` is active — a single construction point, no post-construction mutation.
+
+`io.Writer` matches the existing convention in `internal/tts/pocket.go`.  When the
+repo converges on `*slog.Logger`, `Config.Log` is the only field to migrate; the
+structured log fields already planned (reqID, sizes, durations, `ValidationReason`)
+map directly onto `slog` attributes without further API changes.
 
 `Clean` records `start := time.Now()` at entry and sets `result.Duration` before every
 return path.  `result.RetryCount` is incremented each time the inner loop retries.
@@ -422,7 +445,7 @@ Table-driven cases:
 - Server returns 400 → fallback result returned immediately (nil error), no retry attempted.
 - Server returns 404 → fallback result returned immediately, no retry attempted.
 - Server that never responds + short `TimeoutSecs` → fallback result with nil error (verifies `Client.Timeout` is wired independently of `ctx`); `Result.Duration` ≥ timeout duration.
-- `Log` set to a `bytes.Buffer` → buffer receives output for each log site (request, response, validation failure, retry, fallback); exact format not asserted.
+- `cfg.Log` set to a `bytes.Buffer` → buffer receives output for each log site (request, response, validation failure, retry, fallback); exact format not asserted.
 - `cfg.Model == ""` → request body contains `"model":"default"`.
 - Any `cfg.Model` value → request body always contains `"stream":false`.
 - Successful clean → `Result.Duration > 0`; fallback → `Result.Duration > 0`.
@@ -656,7 +679,7 @@ In `cmd/generate.go` and `cmd/all.go`:
 2. Construct `cleaner.Config` and call `cleaner.New(cfg)`.
 3. Pass resulting `Cleaner` to `markdown.ParseWithCleaner`.
 4. Bind `--noclean` persistent flag; when set, pass `cleaner.NoOpCleaner{}` instead regardless of config.
-5. Set `LLMCleaner.Log = os.Stderr` when `--verbose` is active (same flag already used for pocket-tts verbosity).
+5. Set `cfg.Log = os.Stderr` before calling `cleaner.New(cfg)` when `--verbose` is active — all configuration is supplied at construction, no post-construction mutation.
 6. Check `article == nil` — not the error type — to decide whether to abort.
    Non-nil article + non-nil error → log warning and continue (cleaner failed
    but `ParseWithCleaner` already fell back to raw, regardless of error type).
