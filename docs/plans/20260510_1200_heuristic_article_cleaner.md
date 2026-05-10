@@ -98,11 +98,24 @@ it requires a transcript fetcher, not selector-based cleaning.
    committed `config.yaml` happens to be loaded) without dragging
    the repo's `rules/` (if a user creates one locally) into the
    shipped artefact.
-3. **Unknown domain**: do not auto-clean. Log a warning suggesting
-   `podcast clean --interactive <note>`. The cleaner leaves the note
-   unmodified (no `podcast:cleaned` tag set, no body overwrite). Generate's
-   behaviour against an uncleaned note is governed by the `--cleaned-only`
-   selection flag (decision 8).
+3. **Repairable rule failures**: do not auto-clean. The cleaner
+   leaves the note unmodified (no `podcast:cleaned` tag, no body
+   overwrite) and logs a warning that names the failure reason and
+   suggests `podcast clean --interactive <note>`. The interactive
+   trigger set covers every repairable case, not just unknown
+   domains:
+   - `no_rule` (no rule for this host yet) — UI seeds from empty.
+   - `keep_no_match` (rule exists but every `html.keep` selector
+     missed; typically a site redesign) — UI seeds from the existing
+     effective rule so the user fixes only the broken selectors.
+   - `validation_failed` (output cleared the rule but failed a
+     validator) — UI seeds from the existing rule and names the
+     failing validator.
+
+   Non-repairable cases (`no_source_url`, forced-re-clean abort with
+   no marker) do not open the UI; the user retries after a config
+   or environment fix. Generate's behaviour against any uncleaned
+   note is governed by the `--cleaned-only` selection flag (decision 8).
 4. **Interactive UI**: three modes selectable per invocation:
    `--ui=lines` (numbered ranges), `--ui=tui` (Bubble Tea), `--ui=editor`
    (`$EDITOR` + diff). Default `lines` (no extra deps).
@@ -503,8 +516,9 @@ the cleaner. For each target note:
           - When `rule.html.keep` is non-empty but **no selector matches**,
             this is an explicit cleaner failure: `UsedFallback=true`,
             `FailureReason="keep_no_match"`, output = `in.Markdown`.
-            Log a warning naming the host and listing the
-            non-matching selectors so the user can refine the rule.
+            Log a warning naming the host, listing the non-matching
+            selectors, and pointing at `podcast clean --interactive`
+            (which seeds the UI from this rule, per Decision 3).
             **No Joplin write, no tag set, no backup, no MD-fallback
             attempt** — falling through to `markdown_only` against the
             full HTML-derived text would be just as wrong as keeping
@@ -736,6 +750,7 @@ cleaner:
   backup_default: false       # default value of --backup on `podcast clean`; CLI flag still wins per-invocation
   cleaned_tag: "podcast:cleaned"      # tag set on the source note after a successful clean
   raw_backup_tag: "podcast:raw-backup" # tag set on the duplicate Joplin note when --backup is used
+  interactive_max_attempts: 3 # cap on how many times `clean --interactive` may re-open the UI per note before giving up (prevents loops on malformed rules)
 
 generate:
   cleaned_only: false         # false = process all podcast:queued notes (mix of cleaned + uncleaned, warns for uncleaned); true = process only notes tagged both podcast:queued and podcast:cleaned. CLI --cleaned-only wins per-invocation.
@@ -1015,10 +1030,43 @@ live in Joplin.
   at the write target without losing comments (use `yaml.v3` Node
   API). When no file exists at the write target for the host, a
   fresh one is created from the seed.
-- `--interactive` on `clean` triggers the UI when no rule matches the
-  host. After the user authors a rule, the cleaner re-runs against the
-  same note with the new rule, prints a diff, and (on accept) proceeds
-  with the normal write-back path.
+- `--interactive` on `clean` triggers the UI for any **repairable
+  rule failure**, not only the no-rule case. The triggering set:
+  - `FailureReason == "no_rule"` → no rule for the host yet; UI
+    bootstraps from an empty skeleton.
+  - `FailureReason == "keep_no_match"` → a rule exists but every
+    `html.keep` selector failed against the fetched DOM (stale rule,
+    site redesign). UI is seeded from the existing effective rule
+    so the user keeps the working `match.hosts`, `html.strip`,
+    `markdown_post`, etc. and only edits the broken `html.keep`
+    selectors. The non-matching selectors are pre-listed in the UI
+    header so the user can see what to fix.
+  - `FailureReason == "validation_failed"` → output cleared a rule
+    but failed a validator (e.g. `MinWords`, `Unchanged`). UI is
+    seeded from the existing rule and the validator that failed is
+    named in the header so the user can adjust selectors or
+    `markdown_post` rules.
+
+  Failure reasons that are **not** UI-triggerable (because the
+  problem is not a rule problem and authoring would do nothing):
+  - `no_source_url`: no host, no rule possible.
+  - The forced-re-clean abort from step 3 (re-fetch failed, no
+    marker): not a rule failure; the user retries later or supplies
+    a fresh raw body manually.
+
+  After the user authors or edits a rule, the cleaner re-runs
+  against the same note with the new rule, prints a diff, and (on
+  accept) proceeds with the normal write-back path. If the re-run
+  hits another repairable failure, the UI re-opens for that
+  failure too; the loop is bounded by a small attempt count
+  (default 3, configurable as `cleaner.interactive_max_attempts`)
+  to keep a malformed rule from spinning forever.
+
+  Tests cover each entry path: no-rule (empty seed),
+  keep_no_match (seed includes existing strip + match), and
+  validation_failed (seed includes everything; validator name in
+  header). Plus a no-trigger test for `no_source_url` confirming
+  the UI does not open.
 
 ### Phase 8 — Polish
 - Keep `internal/cleaner/*` as-is. Mark the package with a doc comment
