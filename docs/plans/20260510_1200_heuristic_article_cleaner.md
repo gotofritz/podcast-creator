@@ -97,11 +97,20 @@ it requires a transcript fetcher, not selector-based cleaning.
    - **`--backup` flag** on `podcast clean`: before the overwrite, the
      cleaner creates a duplicate Joplin note in the same notebook with
      the original body verbatim, the title prefixed `[raw] `, and tagged
-     `podcast:raw-backup`. The link from cleaned → backup is recorded by
-     storing the backup note's ID in a small marker line at the bottom
-     of the cleaned body's metadata block (or as an additional tag like
-     `podcast:raw-backup-id-<id>` — exact form decided in Phase 2). This
-     keeps the source-of-truth in Joplin and inherits Joplin sync.
+     `podcast:raw-backup`. The link from cleaned → backup is recorded
+     as a single-line **HTML comment appended at the end of the cleaned
+     body**, of the exact form:
+
+     ```
+     <!-- podcast:raw-backup-id=<backup-note-id> -->
+     ```
+
+     HTML comments are valid Markdown and ignored by typical renderers.
+     `markdown.Parse` is extended (cheap addition) to strip HTML
+     comments before TTS so the marker is never spoken. The marker is
+     body-local, travels with the note through Joplin sync, and is
+     trivial to scan for in a future `podcast restore` tool. No tags
+     encode data; no extra metadata schema.
    - `cleaner.save_artifacts` (existing local-FS behaviour) is unchanged
      and orthogonal to `--backup`; either, both, or neither may be in
      effect on a given run.
@@ -159,6 +168,15 @@ stays untouched and available for future summarisation work.
 Untouched, dormant: `internal/cleaner/*` (LLM cleaner, `Cleaner` interface,
 NoOp, Stats, validators). No imports from the new pipeline. Available for a
 later "summarise this region" feature.
+
+**Path convention used throughout this plan**: every reference to a
+heuristic-pipeline component (rules loader, host matcher, fixtures,
+interactive UI, fetcher additions invoked by the heuristic path, tests)
+lives under `internal/articlecleaner/...`. Every reference to
+`internal/cleaner/...` is deliberate and refers only to the dormant LLM
+package. If any later section appears to place new heuristic code under
+`internal/cleaner`, treat it as a documentation bug — the implementation
+goes under `internal/articlecleaner`.
 
 ### Interface
 
@@ -230,7 +248,7 @@ Go regex (`regexp.MustCompile`), anchored as written.
 
 ### Rule loader
 
-`internal/cleaner/rules` exposes:
+`internal/articlecleaner/rules` exposes:
 
 ```go
 type Rule struct { ... }                  // mirror of YAML schema
@@ -544,12 +562,15 @@ separate fetcher returning transcript text, no goquery stage.
 
 ## Tests and fixtures
 
-- `internal/cleaner/heuristic_test.go` runs each fixture HTML through the
-  cleaner with the corresponding rule and asserts the output is below a
-  byte threshold relative to input and contains expected article phrases.
-- Fixtures live in `internal/cleaner/testdata/<host>/{input.html,expected.md}`.
-- Rules used by tests are checked into `internal/cleaner/testdata/rules/`,
-  separate from the shipped `rules/` dir.
+- `internal/articlecleaner/heuristic_test.go` runs each fixture HTML
+  through the cleaner with the corresponding rule and asserts the output
+  is below a byte threshold relative to input and contains expected
+  article phrases.
+- Fixtures live in
+  `internal/articlecleaner/testdata/<host>/{input.html,expected.md}`.
+- Rules used by tests are checked into
+  `internal/articlecleaner/testdata/rules/`, separate from the shipped
+  `rules/` dir.
 - Coverage stays ≥ 85%. The `lines` UI is unit-testable via stubbed
   reader/writer; the `editor` UI is tested with a stub `EDITOR=true`-style
   command; the `tui` UI is exercised through its model with synthetic
