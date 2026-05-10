@@ -252,11 +252,18 @@ it requires a transcript fetcher, not selector-based cleaning.
      `podcast:cleaned` from earlier runs are processed and the rest
      are skipped.
    - `--include-uncleaned`: invert generate's selection so that every
-     `podcast:queued` note is processed (cleaned + uncleaned mix),
-     reproducing the old all-in-one behaviour for users who want
-     audio out of every queued note even when cleaning failed. The
-     warning per uncleaned note from `lenient`-style behaviour is
-     emitted as before.
+     `podcast:queued` note is processed (cleaned + uncleaned mix).
+     The warning per uncleaned note from `lenient`-style behaviour
+     is emitted as before. **This is not the same as the pre-rewire
+     all-in-one behaviour**: after Phase 4, `generate` no longer
+     fetches source URLs, so uncleaned notes feed TTS from the
+     stale clipped Joplin body, not from a freshly fetched article.
+     The flag exists to let users force audio out of every queued
+     note regardless of cleaning state, accepting the noisier output
+     that comes with it. Users who want fetched-but-uncleaned
+     content must run `podcast clean` (which fetches and writes
+     cleaned bodies via the heuristic path); there is intentionally
+     no fetch-without-clean mode.
 
    The two flags compose: `all --noclean --include-uncleaned` skips
    cleaning and feeds every queued note to TTS. `--noclean` alone
@@ -852,8 +859,14 @@ live in Joplin.
   - `--noclean`: skip the `clean` step. Selection stays cleaned-only
     by default.
   - `--include-uncleaned`: pass `--cleaned-only=false` to `generate`.
-    Reproduces the pre-rewire behaviour of taking every queued note
-    through TTS regardless of cleaning state.
+    Takes every queued note through TTS regardless of cleaning
+    state, **using whatever body Joplin currently holds** — no
+    fetcher call from `generate`, so uncleaned notes are TTS'd from
+    the stale clipped body. This is intentionally not the same as
+    the pre-rewire all-in-one behaviour (which fetched fresh content
+    inside `generate`); users wanting fetched content for an
+    uncleaned-but-fetched output must run `podcast clean` and
+    accept whatever the heuristic path produces, or skip the flag.
   - The two flags compose; both are pure selection knobs on the
     chain, never on the cleaner itself.
 - Update tests: remove fetcher assertions from generate tests; add
@@ -1011,9 +1024,13 @@ User-visible CLI changes, in the order they land:
   silently skipped for that run. `--noclean` on `all` skips the clean
   step (selection stays cleaned-only by default). New on `all`:
   `--include-uncleaned` flips generate's selection to take every
-  queued note, restoring the pre-rewire behaviour for users who want
-  audio out of every queued note regardless of cleaning state. The
-  two flags compose. This is the largest behavioural shift; the
+  queued note. Note this is **not** identical to the pre-rewire
+  all-in-one behaviour: `generate` no longer fetches, so uncleaned
+  notes are TTS'd from the stale Joplin clipped body, not from a
+  freshly fetched article. This is a deliberate consequence of
+  making `generate` a pure consumer; the changelog and user-guide
+  call it out so users do not expect the old fetch-on-generate
+  semantics. The two flags compose. This is the largest behavioural shift; the
   changelog and user-guide flag it as a breaking change.
 
 Config changes:
@@ -1036,8 +1053,11 @@ forced-re-clean abort) are surfaced in the clean log and skipped by
 `generate`. The user fixes them via `podcast clean --interactive` or
 by adding a rule, then re-runs `all`. To produce audio for every
 queued note regardless of cleaning state, run
-`podcast all --include-uncleaned` (the closest equivalent to the
-pre-rewire behaviour). To run the steps separately, the equivalent
+`podcast all --include-uncleaned`. The user-guide notes that this
+TTSes uncleaned notes from the stale Joplin body (no fetch happens
+in `generate` any more) and is therefore not equivalent to the
+pre-rewire all-in-one path; users who want fresh content must let
+`clean` handle the fetch. To run the steps separately, the equivalent
 is `podcast clean --queued && podcast generate --cleaned-only`.
 `generate` itself remains a pure consumer with no cleaning knobs,
 no fetcher, and no inline write-backs.
