@@ -576,10 +576,18 @@ the cleaner. For each target note:
    appropriate). On validator failure, set `UsedFallback=true`,
    `FailureReason="validation_failed"`, `Output=in.LiveBody`, and
    record the failing validator's name. **No write, no tag.**
-7. **Diff and confirm.** When `--dry-run` is set, print the unified diff
-   and stop. Without `--dry-run`, no per-note prompt — the run is
-   non-interactive by default; `--interactive` only triggers the rule
-   bootstrap UI when no rule matches.
+7. **Diff and confirm.** When `--dry-run` is set, print the unified
+   diff and stop. Without `--dry-run`, the run is non-interactive by
+   default. When `--interactive` is passed, the UI opens for every
+   **repairable rule failure** in the trigger set defined in
+   Decision 3 and implemented in Phase 7 (`no_rule`,
+   `keep_no_match`, `validation_failed`). The UI is seeded as
+   described in Decision 3, the user edits and accepts, the cleaner
+   re-runs against the same note, and steps 8–10 continue against
+   the new result. Non-repairable failures (`no_source_url`,
+   forced-re-clean abort) never open the UI even with
+   `--interactive`. Re-open is bounded by
+   `cleaner.interactive_max_attempts` (default 3).
 8. **Backup (opt-in or forced).** Persist the **raw input** the
    cleaner consumed in step 5 to a Joplin note tagged
    `podcast:raw-backup`. There is at most one backup per source
