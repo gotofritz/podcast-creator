@@ -605,9 +605,36 @@ the cleaner. For each target note:
 
    The log line for a forced backup states the reason
    (`backup forced: markdown-only path`).
-9. **Write back to Joplin.** PUT the cleaned body to the source note via
-   the Joplin REST API. Add the `podcast:cleaned` tag. The note remains
-   tagged `podcast:queued` (or whatever it had); this is purely additive.
+9. **Write back to Joplin.**
+   a. **Preserve / refresh the backup marker.** The cleaned text
+      coming out of step 5/`markdown_post` never contains a marker
+      (the cleaner runs on raw input, not on a body that already
+      had one). Determine the marker that must end up on the
+      written body, in this order of precedence:
+        - If step 8 created a new backup or updated an existing one,
+          use the resulting backup ID.
+        - Else, if the **pre-overwrite Joplin body** (captured before
+          step 2) carried a `<!-- podcast:raw-backup-id=<id> -->`
+          marker, use that ID. This is the case the reviewer flagged:
+          a successful re-clean without `--backup` must not orphan
+          the backup that an earlier run created. The existing marker
+          is re-appended to the new cleaned body verbatim.
+        - Else, no marker is appended (note has never had a backup;
+          this is fine, `--force` recovery simply has nothing to
+          restore from on a future fetch failure, exactly as
+          documented).
+      The single line `<!-- podcast:raw-backup-id=<id> --> ` is
+      appended at the end of the cleaned body, separated from the
+      preceding content by a single blank line.
+   b. PUT the resulting body to the source note via the Joplin REST
+      API. Add the `podcast:cleaned` tag. The note remains tagged
+      `podcast:queued` (or whatever it had); tag changes are purely
+      additive at this step.
+
+   This rule guarantees the invariant **"a source note has at most
+   one backup, and the marker either points at it or is absent"**
+   across every clean operation, including re-cleans that did not
+   themselves perform any backup activity.
 10. **Save local artifacts.** When `cleaner.save_artifacts` is true,
     write `<output.dir>/raw/<note-id>.md` (pre-clean body) and
     `<output.dir>/cleaned/<note-id>.md` (post-clean body) for offline
@@ -986,7 +1013,19 @@ live in Joplin.
     note, no PUT, no tag change, no backup activity;
   - regression: a forced re-clean against a note whose backup was
     last updated on a prior forced run still produces sane output
-    (drives the "marker stable across re-cleans" guarantee).
+    (drives the "marker stable across re-cleans" guarantee);
+  - **marker preservation on no-backup re-clean**: source note
+    already carries `<!-- podcast:raw-backup-id=<id> -->` from a
+    previous `--backup` run; subsequent `clean --force` (no
+    `--backup`) with a successful re-fetch overwrites the body with
+    fresh cleaned content. Assert the same marker re-appears
+    verbatim at the end of the new body, the backup note is
+    untouched (no `UpdateNoteBody` call against it), and a
+    follow-up `--force` re-clean with a *failed* fetch still
+    resolves the marker and recovers via the backup as documented.
+  - **no-marker preservation**: source note has never had a backup;
+    successful `clean` (no `--backup`) writes the cleaned body
+    without appending any marker. No spurious marker leaks in.
 
 ### Phase 6 — Reddit handling
 - Rule for `www.reddit.com`: keep OP body + top comment. Likely needs
