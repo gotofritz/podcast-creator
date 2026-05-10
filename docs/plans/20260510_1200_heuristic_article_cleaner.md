@@ -106,10 +106,14 @@ it requires a transcript fetcher, not selector-based cleaning.
    chance.
 
    Malformed YAML is skipped with a logged warning so a single bad
-   file cannot block `clean`. `config doctor` prints the resolved
-   list and per-layer rule count, plus any tombstones and which
-   domain each one masks (and which layer's rule it suppressed, if
-   any).
+   file cannot block `clean`. An **empty effective rule set is not
+   an error** — it is the expected state on a fresh install. The
+   cleaner still runs (subject to `cleaner.enabled`) and every
+   target note exits via the `no_rule` passthrough; the interactive
+   flow remains usable to author the first rule. `config doctor`
+   prints the resolved list and per-layer rule count (zero is fine),
+   plus any tombstones and which domain each one masks (and which
+   layer's rule it suppressed, if any).
 3. **Repairable rule failures**: do not auto-clean. The cleaner
    leaves the note unmodified (no `podcast:cleaned` tag, no body
    overwrite) and logs a warning that names the failure reason and
@@ -797,7 +801,7 @@ type UI interface {
 
 ```yaml
 cleaner:
-  enabled: true               # master switch (default true when at least one rule layer is non-empty)
+  enabled: true               # master switch; default true unconditionally. Independent of rule-count discovery so a fresh install with zero rules can still run `podcast clean --interactive` to author its first rule. Setting false short-circuits `clean` to a no-op (clean exits 0 with a log line; generate's selection flag still works against whatever happens to already carry podcast:cleaned).
   rules_dir: ""               # optional explicit override directory; same effect as --rules-dir. Sits at the top of the three-layer merge (highest precedence). Does not replace the lower layers; CLI flag wins per-invocation.
   save_artifacts: false       # write <output.dir>/raw/<id>.md and cleaned/<id>.md alongside the run; orthogonal to --backup
   backup_default: false       # default value of --backup on `podcast clean`; CLI flag still wins per-invocation
@@ -962,6 +966,17 @@ live in Joplin.
   the user-home layer (the loader detects identical paths and
   walks the directory once); `--rules-dir <path>` → top layer
   added.
+- **Fresh-install / empty-rule-set bootstrap test**: the loader
+  returns a non-error empty `Set` when every layer is missing or
+  empty, and the heuristic cleaner still constructs cleanly with
+  that `Set`. `cleaner.enabled` defaults to `true` regardless of
+  rule count, so `podcast clean --interactive` is usable to author
+  the very first rule. A zero-rule cleaner Run on a single test
+  note returns `Path == PathPassthrough`,
+  `FailureReason == "no_rule"`, no Joplin write, no tag.
+  `cleaner.enabled = false` short-circuits the cleaner before any
+  rule lookup; tests assert `clean` exits 0 with a log line and
+  performs no fetch and no write.
 
 ### Phase 3 — `podcast clean` command
 - New `cmd/clean.go` Cobra command. Flags: `--queued | <note-id>`,
