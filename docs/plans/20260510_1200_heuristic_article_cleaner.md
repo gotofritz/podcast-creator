@@ -259,7 +259,33 @@ cleaner:
 
 ## Phases (TDD per AGENTS.md)
 
-### Phase 1 — HTML cleaner core
+### Phase 1 — Unwire the LLM cleaner from the pipeline (first commit)
+The LLM article cleaner branch has already been merged to `main`. Before any
+heuristic work, the LLM cleaner is removed from the active path so the
+codebase reflects the new direction and `generate` no longer attempts a
+cleaning step that does not work in practice.
+
+- Remove the LLM cleaner construction and `cleanerAdapter` wiring from
+  `cmd/generate.go`, `cmd/all.go`, and `cmd/cleaner.go`. The pipeline
+  reverts to "Joplin body → markdown.Parse → TTS" (the pre-#29 behaviour).
+- Leave `internal/cleaner/*` (`cleaner.go`, `llm.go`, `llm_test.go`,
+  `noop.go`, `stats.go`, `validate.go` and their tests) intact and
+  unreferenced by `cmd/`. The package is dormant, reserved for future
+  region-summarisation work. Add a package doc comment stating this.
+- Keep `cleaner.endpoint` / `cleaner.model` / `cleaner.timeout_secs` /
+  `cleaner.max_input_chars` / `cleaner.system_prompt` / `cleaner.save_artifacts`
+  config keys defined; `config doctor` either skips them or reports them as
+  "reserved (not currently used)". `--noclean` flag is removed (it has no
+  cleaner to disable until Phase 2 lands; reintroduced in Phase 2).
+- Update `internal/markdown.ParseWithCleaner` callers to use plain
+  `markdown.Parse` again. The helper itself is kept (still exercises the
+  fallback path for tests) but no longer invoked from `cmd/`.
+- Update tests in `cmd/` and `internal/markdown` that asserted cleaner
+  invocation; coverage stays ≥ 85%.
+- Update `docs/user-guide.md` and `docs/developer-guide.md`: the cleaner
+  step is now absent; mark the LLM cleaner as a planned future feature.
+
+### Phase 2 — HTML heuristic cleaner core
 - Create `internal/articlecleaner` package with `ArticleCleaner` interface,
   `Input`, `Result`, and `NoOpCleaner`.
 - `internal/articlecleaner/rules`: schema, loader, host matcher, tests.
@@ -267,23 +293,21 @@ cleaner:
 - `internal/articlecleaner/heuristic.go`: HTML keep/strip + HTML→Markdown +
   `markdown_post`. Unit tests against captured fixtures for the top three
   article hosts (`pyimagesearch.com`, `simonwillison.net`, `dev.to`).
-- Replace the LLM cleaner call in `cmd/generate.go` with the
-  `ArticleCleaner` call. Remove the LLM cleaner construction from
-  `cmd/cleaner.go` (or move to a separate dormant factory not invoked from
-  generate). Leave `internal/cleaner/*` untouched.
+- Wire the `ArticleCleaner` call into `cmd/generate.go` and `cmd/all.go`.
+- Reintroduce `--noclean` flag, now suppressing the heuristic cleaner.
 - Ship `rules/en.wikipedia.org.yaml` as the shipped example.
 
-### Phase 2 — Markdown fallback
+### Phase 3 — Markdown fallback
 - `markdown_only` rule application.
 - Path when `SourceURL` empty or `FetchHTML` errors.
 - Tests for both branches.
 
-### Phase 3 — Reddit handling
+### Phase 4 — Reddit handling
 - Rule for `www.reddit.com`: keep OP body + top comment. Likely needs the
   JSON endpoint (`<url>.json`) rather than HTML; if so, add a small
   Reddit-specific fetcher path.
 
-### Phase 4 — Interactive bootstrap
+### Phase 5 — Interactive bootstrap
 - `cmd/clean.go` Cobra command.
 - `internal/cleaner/interactive` with three UI strategies behind one
   interface.
@@ -291,7 +315,7 @@ cleaner:
 - YAML writer that merges into existing rule file without losing comments
   (use `yaml.v3` Node API).
 
-### Phase 5 — Polish
+### Phase 6 — Polish
 - Keep `internal/cleaner/*` as-is. Mark the package with a doc comment
   noting it is reserved for future summarisation work and not part of the
   default article-cleaning pipeline.
@@ -303,7 +327,7 @@ cleaner:
 - Per-domain stats in `articlecleaner`: hit count, bytes removed.
 - Update `docs/user-guide.md` and `docs/developer-guide.md`.
 
-### Phase 6 — YouTube (deferred)
+### Phase 7 — YouTube (deferred)
 Out of scope for this plan. Tracked as a follow-up. Likely path: separate
 fetcher returning transcript text, no goquery stage.
 
