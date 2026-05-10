@@ -350,8 +350,10 @@ type fetcherFields struct {
 }
 
 type cleanerFields struct {
-	Endpoint string `yaml:"endpoint"`
-	Model    string `yaml:"model,omitempty"`
+	Endpoint      string `yaml:"endpoint"`
+	Model         string `yaml:"model,omitempty"`
+	TimeoutSecs   int    `yaml:"timeout_secs,omitempty"`
+	MaxInputChars int    `yaml:"max_input_chars,omitempty"`
 }
 
 type podcastFields struct {
@@ -582,7 +584,12 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 			model = v
 		}
 	}
-	return &cleanerFields{Endpoint: endpoint, Model: model}
+	f := &cleanerFields{Endpoint: endpoint, Model: model}
+	if existing != nil {
+		f.TimeoutSecs = existing.TimeoutSecs
+		f.MaxInputChars = existing.MaxInputChars
+	}
+	return f
 }
 
 // promptFetcherConfig asks whether to enable source-URL fetching.

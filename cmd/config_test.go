@@ -1294,6 +1294,47 @@ func TestRunConfigInit_NonInteractive_HasCommentedFetcherBlock(t *testing.T) {
 	}
 }
 
+func TestRunConfigInit_Interactive_PreservesCleanerAdvancedFields(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	existing := "podcast:\n  title: T\n  description: D\n  author: A\n  email: e@e.com\n  language: en\n  base_url: http://x.com\n  image_url: http://x.com/img.png\ntts:\n  provider: pocket-tts\n  url: http://localhost:8000\noutput:\n  dir: .\npublish:\n  branch: main\njoplin:\n  api_url: http://localhost:41184\n  api_token: \"\"\n  tag_queued: podcast:queued\n  tag_published: podcast:published\ncleaner:\n  endpoint: http://127.0.0.1:8080\n  timeout_secs: 600\n  max_input_chars: 40000\n"
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Blanks for all prompts + blank for cleaner endpoint (keep existing).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cleaner section should be preserved")
+	}
+	if cfg.Cleaner.TimeoutSecs != 600 {
+		t.Errorf("cleaner.timeout_secs = %d, want 600", cfg.Cleaner.TimeoutSecs)
+	}
+	if cfg.Cleaner.MaxInputChars != 40000 {
+		t.Errorf("cleaner.max_input_chars = %d, want 40000", cfg.Cleaner.MaxInputChars)
+	}
+}
+
 func TestRunConfigInit_Interactive_PreservesFetcherWhenEnabled(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
