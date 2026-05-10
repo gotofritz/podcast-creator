@@ -55,6 +55,7 @@ var allCmd = &cobra.Command{
 			verboseLog = cmd.ErrOrStderr()
 		}
 		c, collector := buildCleaner(noClean, cmd.ErrOrStderr(), verboseLog)
+		f := buildFetcher(verboseLog)
 		feedCfg := feed.Config{
 			Title:       viper.GetString("podcast.title"),
 			Description: viper.GetString("podcast.description"),
@@ -69,7 +70,7 @@ var allCmd = &cobra.Command{
 
 		err = runAll(allRunner{
 			generateAssets: func() ([]string, [][]string, error) {
-				return runGenerateAssets(ctx, client, provider, outputDir, c)
+				return runGenerateAssets(ctx, client, provider, outputDir, c, f)
 			},
 			feed: func() (string, string, error) {
 				feedXML := filepath.Join(outputDir, "feed.xml")
