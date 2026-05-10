@@ -173,17 +173,39 @@ it requires a transcript fetcher, not selector-based cleaning.
            the cleaned body"`. No Joplin write, no tag change. The user
            can retry later when the source URL is reachable, or supply
            a fresh raw body manually.
+     **Invariant**: a backup note's body is *always* the raw input
+     to a clean — never the cleaned output of a clean. Restore via
+     marker is only safe under that invariant. Anywhere the plan
+     creates or updates a backup, the body written is the
+     pre-rule-application content (Joplin body for first cleans, or
+     HTML→Markdown of the freshly fetched HTML for re-fetched
+     cleans). The live (already-cleaned) body of the source note is
+     never copied into a backup.
+
+     **One backup per source note.** The marker links a source note
+     to a single dedicated backup. New backup activity for that
+     source either creates the backup (when no marker exists) or
+     updates the existing backup's body in place (when a marker
+     exists). This keeps the marker stable, avoids note
+     proliferation, and trivialises restore semantics.
+
      `--force --backup` behaviour by branch (matches Cleaning
      pipeline step 8):
-     - Re-fetch succeeded → HTML branch ran against fresh fetched
-       HTML; a **new** duplicate is created from the live cleaned
-       body (the live body is the most recent successful clean and
-       is the right snapshot to preserve).
+     - Re-fetch succeeded → the cleaner already converted the fresh
+       HTML to markdown for `markdown_post`; the **raw markdown
+       conversion** of that fetched HTML (i.e. `html-to-markdown` on
+       the unmodified document, before any `html.keep` / `html.strip`
+       /  `markdown_post`) is the snapshot the backup needs. If a
+       marker exists, the existing backup's body is **updated** to
+       that fresh raw markdown; if no marker exists, a new backup
+       is created with that fresh raw markdown and the marker is
+       written. In neither case is the live cleaned body copied.
      - Re-fetch failed and marker-restored body was used → markdown-
        only branch ran against the existing backup's body; the
-       existing duplicate is **reused**, no new duplicate is
-       created. The marker on the freshly cleaned body is rewritten
-       to the same backup ID so the link survives.
+       existing duplicate is reused as-is, **its body is not
+       touched** (it is already raw and is the very thing that just
+       served as input). The marker on the freshly cleaned body is
+       rewritten to the same backup ID so the link survives.
      - Re-fetch failed and no marker → clean aborts (see ii above);
        no backup activity either way.
    - The `podcast:cleaned` tag is the source-of-truth signal that
@@ -465,31 +487,65 @@ the cleaner. For each target note:
    and stop. Without `--dry-run`, no per-note prompt — the run is
    non-interactive by default; `--interactive` only triggers the rule
    bootstrap UI when no rule matches.
-8. **Backup (opt-in or forced).** Create a duplicate Joplin note with
-   the original body, title `[raw] <original title>`, notebook =
-   original notebook, and a scrubbed tag set: every workflow tag
+8. **Backup (opt-in or forced).** Persist the **raw input** the
+   cleaner consumed in step 5 to a Joplin note tagged
+   `podcast:raw-backup`. There is at most one backup per source
+   note; the marker on the cleaned body links them. The body of the
+   backup is always the raw input — never the cleaned output.
+
+   The "raw input" recorded depends on the branch in step 5:
+   - PathHTML (fetch succeeded): `html-to-markdown` of the **freshly
+     fetched HTML before any `html.keep` / `html.strip` /
+     `markdown_post`** — i.e. the same conversion as the normal path
+     applied to the unmodified document.
+   - PathMarkdownOnly (fetch failed, marker-restored input from step
+     3): the existing backup's body, unchanged. It already is the
+     raw input that fed step 5.
+   - PathMarkdownOnly (fetch failed, non-forced first clean): the
+     pre-overwrite Joplin body (the original web-clipped content).
+
+   Tag set on a newly created backup: every workflow tag
    (`podcast:queued`, the configured `cleaner.cleaned_tag`, the
    configured `cleaner.raw_backup_tag` itself, `podcast:published`,
-   plus the select/published tag names from the Joplin client config)
-   is stripped; non-workflow tags from the source are preserved; then
-   `podcast:raw-backup` (the configured `cleaner.raw_backup_tag`) is
-   added. Record the backup note ID on the cleaned note (mechanism
-   per Decision 7). The duplicate is created when **either** of these
-   holds:
-   - `--backup` is set (or `cleaner.backup_default: true`), **or**
-   - the cleaner used the markdown-only path in step 5 against a fresh
-     raw body — i.e. a non-forced clean whose fetch failed but the host
-     had a rule. This is mandatory because overwriting consumes the
-     only copy of the raw body the cleaner had — `--force` cannot
-     recover it on a later run if the fetch keeps failing.
+   plus the select/published tag names from the Joplin client
+   config) is stripped from the source's tags; non-workflow tags
+   are preserved; `cleaner.raw_backup_tag` is added.
 
-   On a forced re-clean that restored the raw body from a backup
-   marker (step 3, second sub-bullet), the existing backup duplicate is
-   **reused** — no new duplicate is created. The marker is rewritten
-   on the freshly cleaned body so the link survives. `--force --backup`
-   only creates a new duplicate when step 3 fed the cleaner via the
-   re-fetched HTML (no marker reuse possible because the input did not
-   come from the backup).
+   Backup activity is gated by an OR of these conditions:
+   - `--backup` is set (or `cleaner.backup_default: true`), **or**
+   - the cleaner used the markdown-only path in step 5 against a
+     fresh raw body — i.e. a non-forced clean whose fetch failed
+     but the host had a rule. This is mandatory because overwriting
+     consumes the only copy of the raw body the cleaner had —
+     `--force` cannot recover it on a later run if the fetch keeps
+     failing.
+
+   When activity is gated on, the operation is one of:
+   - **Create** a new backup note with the raw-input body, title
+     `[raw] <original title>`, parent notebook = source's notebook,
+     scrubbed tag set as above. Then write the
+     `<!-- podcast:raw-backup-id=<new-id> -->` marker onto the
+     cleaned body before step 9's PUT.
+   - **Update** the existing backup note's body in place (via
+     `UpdateNoteBody`) when a marker is present. Title, notebook,
+     and tags on the backup are not touched. The marker on the
+     cleaned body is rewritten with the same ID so the link is
+     preserved across re-cleans.
+
+   This is the **one backup per source note** rule that keeps the
+   marker stable and prevents the marker from ever pointing at
+   already-cleaned content.
+
+   Specific outcomes for `--force --backup`:
+   - Re-fetch succeeded → update existing backup body to fresh raw
+     markdown (or create when no marker exists). Body is the raw
+     `html-to-markdown` of the fetched HTML, never the live cleaned
+     body.
+   - Re-fetch failed + marker-restored body used → no body change
+     to the backup; marker rewritten on the new cleaned body with
+     the same ID.
+   - Re-fetch failed + no marker → step 3 already aborted; never
+     reaches step 8.
 
    The log line for a forced backup states the reason
    (`backup forced: markdown-only path`).
@@ -737,20 +793,29 @@ live in Joplin.
   `keep`-empty case still keeps the whole document (intentional
   fallback for hosts without a precise root selector).
 - Add Joplin client methods needed by `clean`:
-  `UpdateNoteBody(ctx, id, body string) error`,
-  `DuplicateNote(ctx, id string, opts DuplicateOpts) (newID string, err error)`
-  where `DuplicateOpts` carries `TitlePrefix string`,
-  `StripTags []string` (workflow tag names to remove from the copy),
-  and `AddTags []string` (tags to add — typically just
-  `cleaner.raw_backup_tag`). Implementation copies body, parent
-  notebook, and source tags, then applies strip + add. Tests against
-  the existing `httptest`-based Joplin fake cover: source carrying
+  `UpdateNoteBody(ctx, id, body string) error` (used both to write
+  cleaned bodies back to source notes and to refresh the body of an
+  existing backup with new raw markdown),
+  `CreateBackupNote(ctx, sourceID string, body string, opts BackupOpts) (newID string, err error)`
+  where `BackupOpts` carries `TitlePrefix string`,
+  `StripTags []string` (workflow tag names to remove from the copy
+  of the source's tags), and `AddTags []string` (tags to add —
+  typically just `cleaner.raw_backup_tag`). Implementation reads the
+  source note's title and tags (not its body — caller supplies the
+  raw body), creates a new note in the source's parent notebook with
+  the supplied raw body, prefixed title, and `(sourceTags - StripTags) ∪ AddTags`.
+  This shape makes it impossible for the call site to accidentally
+  copy the source's live body (which on a forced re-clean would
+  already be cleaned) into the backup. Tests against the existing
+  `httptest`-based Joplin fake cover: source carrying
   `podcast:queued`, `podcast:cleaned`, `podcast:published`, plus a
-  user tag → duplicate ends up with only the user tag plus
-  `podcast:raw-backup`; source carrying no workflow tags → duplicate
+  user tag → backup ends up with only the user tag plus
+  `podcast:raw-backup`; source carrying no workflow tags → backup
   ends up with the user tags plus `podcast:raw-backup`; source
-  already tagged `podcast:raw-backup` (defensive) → duplicate has it
-  exactly once.
+  already tagged `podcast:raw-backup` (defensive) → backup has it
+  exactly once. Plus a test that supplying a body to
+  `CreateBackupNote` always wins over the source's body (i.e. the
+  caller cannot accidentally inherit the source's current body).
 - Ship `rules/en.wikipedia.org.yaml` as the shipped example.
 
 ### Phase 3 — `podcast clean` command
@@ -822,24 +887,35 @@ live in Joplin.
   the clean for that note with a clear error when re-fetch fails and
   no marker exists. Add `BackupNoteID(body string) (id string, ok bool)`
   helper next to the marker constant.
-- Tests:
+- Tests (each test asserts the **raw-only invariant**: backup body
+  never equals the post-clean body of any note):
   - rule found + fetch failed (non-forced) → `markdown_only` applied
-    **and** a Joplin duplicate created (regardless of `--backup`);
+    **and** a backup created with the pre-overwrite Joplin body
+    (regardless of `--backup`);
   - rule found + fetch failed + `--backup` already true → still one
-    duplicate, log notes the path;
-  - no rule for host + fetch failed → pass-through with `no_rule`, no
-    overwrite, no backup;
+    backup, log notes the forced reason;
+  - no rule for host + fetch failed → pass-through with `no_rule`,
+    no overwrite, no backup;
   - source-less note → pass-through with `no_source_url`, no
     overwrite, no backup;
-  - `--force` + re-fetch succeeded → HTML path runs, `Input.Markdown`
-    is empty, no double-strip can occur;
+  - `--force` + re-fetch succeeded + no marker yet + `--backup`
+    set → backup created with the **raw `html-to-markdown` of the
+    fetched HTML** (assert body equality against the raw conversion
+    fixture, not against the cleaned body);
+  - `--force` + re-fetch succeeded + marker present + `--backup`
+    set → existing backup body **updated in place** to the fresh
+    raw conversion via `UpdateNoteBody`; marker ID unchanged on the
+    cleaned body; no new backup note created;
   - `--force` + re-fetch failed + marker present → backup body
     fetched and used as `Input.Markdown`, `markdown_only` applied,
-    cleaned body written back, marker rewritten, **no new duplicate
-    created** (existing backup reused);
+    cleaned body written back, marker rewritten with the same ID,
+    **backup body untouched** (no `UpdateNoteBody` call against
+    it);
   - `--force` + re-fetch failed + no marker → clean aborts for that
-    note with the documented error, no PUT, no tag change, the
-    cleaned body is left as it was.
+    note, no PUT, no tag change, no backup activity;
+  - regression: a forced re-clean against a note whose backup was
+    last updated on a prior forced run still produces sane output
+    (drives the "marker stable across re-cleans" guarantee).
 
 ### Phase 6 — Reddit handling
 - Rule for `www.reddit.com`: keep OP body + top comment. Likely needs
