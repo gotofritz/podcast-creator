@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 
@@ -44,6 +45,17 @@ var allCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
+		noClean, _ := cmd.Flags().GetBool("noclean")
+		saveArtifacts, _ := cmd.Flags().GetBool("save-artifacts")
+		if saveArtifacts {
+			viper.Set("cleaner.save_artifacts", true)
+		}
+		var verboseLog io.Writer
+		if verbose {
+			verboseLog = cmd.ErrOrStderr()
+		}
+		c, collector := buildCleaner(noClean, cmd.ErrOrStderr(), verboseLog)
+		f := buildFetcher(verboseLog)
 		feedCfg := feed.Config{
 			Title:       viper.GetString("podcast.title"),
 			Description: viper.GetString("podcast.description"),
@@ -56,9 +68,9 @@ var allCmd = &cobra.Command{
 		outputDir := viper.GetString("output.dir")
 		tagPublished := viper.GetString("joplin.tag_published")
 
-		return runAll(allRunner{
+		err = runAll(allRunner{
 			generateAssets: func() ([]string, [][]string, error) {
-				return runGenerateAssets(ctx, client, provider, outputDir)
+				return runGenerateAssets(ctx, client, provider, outputDir, c, f)
 			},
 			feed: func() (string, string, error) {
 				feedXML := filepath.Join(outputDir, "feed.xml")
@@ -96,11 +108,17 @@ var allCmd = &cobra.Command{
 				return nil
 			},
 		})
+		if verbose && collector != nil {
+			printCleanerStats(cmd.ErrOrStderr(), collector.Stats())
+		}
+		return err
 	},
 }
 
 func init() {
 	allCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
+	allCmd.Flags().Bool("noclean", false, "Skip LLM cleaning even when cleaner.endpoint is configured")
+	allCmd.Flags().Bool("save-artifacts", false, "Save raw.md and cleaned.md alongside each episode")
 	rootCmd.AddCommand(allCmd)
 }
 

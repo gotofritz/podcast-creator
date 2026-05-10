@@ -22,3 +22,9 @@ joplin:
   api_token: "" # set via JOPLIN_API_TOKEN env var instead of hardcoding
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
+
+# cleaner:
+#   endpoint: "http://localhost:8080"   # llama-server default port; set to enable LLM cleaning
+#   model: ""                           # leave empty for llama-server; required for Ollama
+#   timeout_secs: 60
+#   max_input_chars: 120000             # 0 or omit to use the built-in default

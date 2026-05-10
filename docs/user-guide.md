@@ -272,6 +272,121 @@ output:
 > `--config` flag.  Add `config.yaml` to that repo's `.gitignore` so your
 > personal settings are never accidentally committed.
 
+## Optional: clean articles with a local LLM
+
+Web-clipped Joplin notes often contain noise — navigation menus, comment sections,
+social sharing buttons, and footers that Joplin's built-in reader could not strip.
+When fed to TTS, this noise produces unlistenable episodes.
+
+The optional LLM cleaner sends each article to a local AI model before synthesis.
+The model extracts only the article body prose and discards everything else.
+No data leaves your Mac.
+
+### What you need
+
+A local OpenAI-compatible inference server. Two good options:
+
+- **llama-server** (from [llama.cpp](https://github.com/ggerganov/llama.cpp)) —
+  lightweight, no model field required:
+  ```bash
+  brew install llama.cpp
+  llama-server --model /path/to/model.gguf   # default port 8080
+  ```
+- **Ollama** ([ollama.com](https://ollama.com)) — easier model management:
+  ```bash
+  brew install ollama
+  ollama serve        # default port 11434
+  ollama pull llama3  # or any model you prefer
+  ```
+
+Any model that follows instructions reliably works. A 7B parameter model is a
+good starting point. Larger models give better results but run slower.
+
+### Enable it in config.yaml
+
+Add a `cleaner` section (the block is already in the file, commented out):
+
+```yaml
+cleaner:
+  endpoint: "http://localhost:8080"   # llama-server default
+  model: ""                           # leave empty for llama-server; required for Ollama
+  timeout_secs: 60                    # per-article request timeout
+  max_input_chars: 120000             # truncate very long articles before sending
+```
+
+For Ollama, set `model` to the name you pulled:
+
+```yaml
+cleaner:
+  endpoint: "http://localhost:11434"
+  model: "llama3"
+```
+
+Once `cleaner.endpoint` is set, every `podcast generate` (and `podcast all`) run
+will clean articles automatically before synthesising audio. If the cleaner fails
+or times out on an article, it falls back to the original text — synthesis still
+proceeds.
+
+### Skip cleaning for a single run
+
+```bash
+podcast generate --noclean    # or: podcast all --noclean
+```
+
+Useful when you want to process a batch quickly, or when the inference server is
+not running.
+
+### Fetch article HTML from source URL
+
+By default the cleaner works on the Joplin note body, which is a markdown
+conversion of the page produced by Joplin's web clipper. The clipper sometimes
+loses structure or retains boilerplate that the LLM then has to discard.
+
+Enabling the fetcher makes the tool retrieve the original HTML directly from the
+article's source URL and extract the article body before passing it to the
+cleaner. This typically reduces the input from tens of thousands of characters
+to a few thousand, making cleaning faster and more reliable.
+
+```yaml
+fetcher:
+  enabled: true
+  timeout_secs: 30    # HTTP fetch timeout; 0 = built-in default (30s)
+  user_agent: ""      # "" = "podcast-creator/1.0"
+```
+
+When fetching fails (network error, HTTP non-200, no extractable content) the
+tool falls back to the Joplin note body and logs a warning — synthesis still
+proceeds.
+
+Notes without a `source_url` field in Joplin are always processed from the note
+body regardless of this setting.
+
+### Inspect cleaner input and output
+
+Pass `--save-artifacts` to write two sidecar files alongside each episode:
+
+```bash
+podcast generate --save-artifacts
+```
+
+| File | Contents |
+|------|----------|
+| `slug.raw.md` | Text sent to the LLM cleaner. If the fetcher is enabled and succeeded, this is the text extracted from the source URL. Otherwise it is the Joplin note body. |
+| `slug.cleaned.md` | Text returned by the LLM cleaner. If the cleaner fell back (timeout, parse error, validation failure) this equals `raw.md`. |
+
+These files are not committed or published — they live only in your output
+directory and are useful for comparing model outputs, tuning the system prompt,
+or diagnosing why an episode sounds wrong.
+
+### Verify the server is reachable
+
+```bash
+podcast config doctor
+```
+
+When `cleaner.endpoint` is set, the doctor checks whether the server responds and
+reports its status alongside the other configuration checks.
+
 ## How articles become episodes
 
 The tool uses Joplin tags to track each article through the pipeline:
@@ -280,7 +395,10 @@ The tool uses Joplin tags to track each article through the pipeline:
 (untagged note in Joplin)
     ↓  podcast select      — you pick it
 [podcast:queued]
-    ↓  podcast generate    — converted to MP3
+    ↓  podcast generate    — fetch note body from Joplin
+                           → fetch HTML from source URL (if fetcher.enabled)
+                           → LLM cleaner strips web noise (if configured)
+                           → converted to MP3
 [podcast:published]  +  episode.mp3  +  episode.meta.yaml
     ↓  podcast feed        — added to feed.xml
     ↓  podcast publish     — live on GitHub Pages

@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/viper"
 	"gopkg.in/yaml.v3"
@@ -797,5 +800,638 @@ func TestRunConfigDoctor_OutputDirIsGitRepoShowsOK(t *testing.T) {
 	}
 	if !strings.Contains(out.String(), "[OK]") {
 		t.Errorf("expected [OK] for output.dir, got:\n%s", out.String())
+	}
+}
+
+// ── cleaner doctor checks ────────────────────────────────────────────────────
+
+func TestRunConfigDoctor_CleanerEndpointReachable_NoWarning(t *testing.T) {
+	validDoctorConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "cleaner") && strings.Contains(out.String(), "unreachable") {
+		t.Errorf("should not warn about reachable endpoint, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpoint4xx_NoWarning(t *testing.T) {
+	// Any HTTP response (including 4xx) counts as reachable.
+	validDoctorConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "unreachable") {
+		t.Errorf("404 response should count as reachable, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpointUnreachable_PrintsWarning(t *testing.T) {
+	validDoctorConfig(t)
+	// Port 1 is reserved and will refuse connections on any reasonable system.
+	viper.Set("cleaner.endpoint", "http://127.0.0.1:1")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "unreachable") {
+		t.Errorf("expected unreachable warning for refused connection, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpointTimeout_PrintsWarning(t *testing.T) {
+	validDoctorConfig(t)
+	// Server accepts connection but never responds.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		time.Sleep(10 * time.Second)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+
+	start := time.Now()
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	elapsed := time.Since(start)
+
+	if !strings.Contains(out.String(), "unreachable") {
+		t.Errorf("expected unreachable warning for timeout, got:\n%s", out.String())
+	}
+	// Should time out well before 10s.
+	if elapsed > 8*time.Second {
+		t.Errorf("doctor took %v, expected ~3s timeout", elapsed)
+	}
+}
+
+func TestRunConfigDoctor_CleanerEndpointSet_EmptyModel_PrintsNote(t *testing.T) {
+	validDoctorConfig(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+	viper.Set("cleaner.endpoint", srv.URL)
+	viper.Set("cleaner.model", "")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if !strings.Contains(out.String(), "model") || !strings.Contains(out.String(), "Ollama") {
+		t.Errorf("expected note about empty model for Ollama, got:\n%s", out.String())
+	}
+}
+
+func TestRunConfigDoctor_NoCleanerEndpoint_NoCleanerSection(t *testing.T) {
+	validDoctorConfig(t)
+	// No cleaner.endpoint set — cleaner section should not appear.
+	viper.Set("cleaner.endpoint", "")
+
+	var out strings.Builder
+	_ = runConfigDoctor(&out)
+	if strings.Contains(out.String(), "Cleaner:") {
+		t.Errorf("cleaner section should not appear when endpoint not set, got:\n%s", out.String())
+	}
+}
+
+// ── config init cleaner prompts ──────────────────────────────────────────────
+
+func TestRunConfigInit_NonInteractive_HasCommentedCleanerBlock(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, _ := os.ReadFile(dest)
+	if !strings.Contains(string(data), "# cleaner:") {
+		t.Errorf("non-interactive config should include commented cleaner block, got:\n%s", string(data))
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_EmptyEndpoint_OmitsSection(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// 10 blanks for main prompts, 1 blank for cleaner endpoint (skip).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	if strings.Contains(string(data), "cleaner:") {
+		t.Errorf("cleaner section should be absent when endpoint skipped, got:\n%s", string(data))
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_WithEndpoint_WritesEndpoint(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// 10 blanks for main prompts, endpoint, blank for model (keep empty).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "http://localhost:8080\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	content := string(data)
+	if !strings.Contains(content, "http://localhost:8080") {
+		t.Errorf("cleaner.endpoint should be written, got:\n%s", content)
+	}
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cfg.Cleaner should not be nil when endpoint was provided")
+	}
+	if cfg.Cleaner.Endpoint != "http://localhost:8080" {
+		t.Errorf("cleaner.endpoint = %q, want %q", cfg.Cleaner.Endpoint, "http://localhost:8080")
+	}
+	if cfg.Cleaner.Model != "" {
+		t.Errorf("cleaner.model should be empty when user pressed Enter, got %q", cfg.Cleaner.Model)
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_WithEndpointAndModel_WritesBoth(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	inputs := strings.Repeat("\n", len(configPrompts)) + "http://localhost:11434\nllama3\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cfg.Cleaner should not be nil")
+	}
+	if cfg.Cleaner.Endpoint != "http://localhost:11434" {
+		t.Errorf("cleaner.endpoint = %q, want %q", cfg.Cleaner.Endpoint, "http://localhost:11434")
+	}
+	if cfg.Cleaner.Model != "llama3" {
+		t.Errorf("cleaner.model = %q, want %q", cfg.Cleaner.Model, "llama3")
+	}
+}
+
+func TestRunConfigInit_InteractiveCleaner_InvalidURL_Reprompts(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// 10 blanks, invalid URL, valid URL, blank model.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "not-a-url\nhttp://localhost:8080\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil || cfg.Cleaner.Endpoint != "http://localhost:8080" {
+		t.Errorf("cleaner.endpoint = %v, want http://localhost:8080 after invalid+valid input", cfg.Cleaner)
+	}
+}
+
+// ── config init interactive update (existing file) ───────────────────────────
+
+// TestRunConfigInit_InteractiveDoesNotRefuseExistingFile verifies that
+// --interactive does not require --force when config.yaml already exists.
+func TestRunConfigInit_InteractiveDoesNotRefuseExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(dest, []byte("podcast:\n  title: Old Title\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// All blanks — just accept defaults.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("interactive mode must not refuse existing file, got: %v", err)
+	}
+}
+
+// TestRunConfigInit_InteractiveLoadsExistingValuesAsDefaults verifies that
+// values from an existing config.yaml are shown as defaults in interactive mode.
+func TestRunConfigInit_InteractiveLoadsExistingValuesAsDefaults(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Seed with a custom title.
+	existing := `podcast:
+  title: Existing Podcast
+  description: Old description
+  author: Old Author
+  email: old@example.com
+  language: de
+  base_url: https://old.example.com/pod
+  image_url: https://old.example.com/pod/art.png
+tts:
+  provider: pocket-tts
+  url: http://localhost:9000
+output:
+  dir: ./audio
+publish:
+  branch: gh-pages
+joplin:
+  api_url: http://localhost:41184
+  api_token: ""
+  tag_queued: podcast:queued
+  tag_published: podcast:published
+`
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// All blanks — user accepts all defaults.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Podcast.Title != "Existing Podcast" {
+		t.Errorf("title = %q, want existing value %q", cfg.Podcast.Title, "Existing Podcast")
+	}
+	if cfg.TTS.URL != "http://localhost:9000" {
+		t.Errorf("tts.url = %q, want existing value %q", cfg.TTS.URL, "http://localhost:9000")
+	}
+	if cfg.Output.Dir != "./audio" {
+		t.Errorf("output.dir = %q, want existing value %q", cfg.Output.Dir, "./audio")
+	}
+}
+
+// TestRunConfigInit_InteractiveCanOverrideExistingValues verifies that a user
+// can change individual fields while leaving others at the existing values.
+func TestRunConfigInit_InteractiveCanOverrideExistingValues(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	existing := `podcast:
+  title: Old Title
+  description: Old Desc
+  author: Old Author
+  email: old@example.com
+  language: en
+  base_url: https://old.example.com
+  image_url: https://old.example.com/art.png
+tts:
+  provider: pocket-tts
+  url: http://localhost:8000
+output:
+  dir: .
+publish:
+  branch: main
+joplin:
+  api_url: http://localhost:41184
+  api_token: ""
+  tag_queued: podcast:queued
+  tag_published: podcast:published
+`
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Change only the title (first prompt); accept defaults for the rest.
+	inputs := "New Title\n" + strings.Repeat("\n", len(configPrompts)-1) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Podcast.Title != "New Title" {
+		t.Errorf("title = %q, want %q", cfg.Podcast.Title, "New Title")
+	}
+	if cfg.Podcast.Description != "Old Desc" {
+		t.Errorf("description = %q; unchanged field should keep existing value", cfg.Podcast.Description)
+	}
+}
+
+// TestRunConfigInit_InteractiveExistingCleanerKeptOnBlankInput verifies that
+// an existing cleaner endpoint is preserved when the user presses Enter.
+func TestRunConfigInit_InteractiveExistingCleanerKeptOnBlankInput(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	existing := `podcast:
+  title: My Pod
+  description: Desc
+  author: Auth
+  email: a@b.com
+  language: en
+  base_url: https://example.com
+  image_url: https://example.com/art.png
+tts:
+  provider: pocket-tts
+  url: http://localhost:8000
+output:
+  dir: .
+publish:
+  branch: main
+joplin:
+  api_url: http://localhost:41184
+  api_token: ""
+  tag_queued: podcast:queued
+  tag_published: podcast:published
+cleaner:
+  endpoint: http://localhost:8080
+  model: llama3
+`
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// All blanks including cleaner prompts — should keep existing cleaner values.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	err = runConfigInitTo(r, dest, false, true, false)
+	_ = r.Close()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cleaner should be preserved when user presses Enter")
+	}
+	if cfg.Cleaner.Endpoint != "http://localhost:8080" {
+		t.Errorf("cleaner.endpoint = %q, want existing value", cfg.Cleaner.Endpoint)
+	}
+	if cfg.Cleaner.Model != "llama3" {
+		t.Errorf("cleaner.model = %q, want existing value", cfg.Cleaner.Model)
+	}
+}
+
+// TestRunConfigInit_NonInteractiveStillRefusesExistingFile verifies that
+// non-interactive mode still requires --force when config.yaml exists.
+func TestRunConfigInit_NonInteractiveStillRefusesExistingFile(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := os.WriteFile(dest, []byte("existing"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err == nil {
+		t.Fatal("non-interactive mode must refuse existing file without --force")
+	}
+}
+
+// ── config init fetcher prompts ──────────────────────────────────────────────
+
+func TestRunConfigInit_NonInteractive_HasCommentedFetcherBlock(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, _ := os.ReadFile(dest)
+	if !strings.Contains(string(data), "# fetcher:") {
+		t.Errorf("non-interactive config should include commented fetcher block, got:\n%s", string(data))
+	}
+}
+
+func TestRunConfigInit_Interactive_PreservesCleanerAdvancedFields(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	existing := "podcast:\n  title: T\n  description: D\n  author: A\n  email: e@e.com\n  language: en\n  base_url: http://x.com\n  image_url: http://x.com/img.png\ntts:\n  provider: pocket-tts\n  url: http://localhost:8000\noutput:\n  dir: .\npublish:\n  branch: main\njoplin:\n  api_url: http://localhost:41184\n  api_token: \"\"\n  tag_queued: podcast:queued\n  tag_published: podcast:published\ncleaner:\n  endpoint: http://127.0.0.1:8080\n  timeout_secs: 600\n  max_input_chars: 40000\n"
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Blanks for all prompts + blank for cleaner endpoint (keep existing).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Cleaner == nil {
+		t.Fatal("cleaner section should be preserved")
+	}
+	if cfg.Cleaner.TimeoutSecs != 600 {
+		t.Errorf("cleaner.timeout_secs = %d, want 600", cfg.Cleaner.TimeoutSecs)
+	}
+	if cfg.Cleaner.MaxInputChars != 40000 {
+		t.Errorf("cleaner.max_input_chars = %d, want 40000", cfg.Cleaner.MaxInputChars)
+	}
+}
+
+func TestRunConfigInit_Interactive_PreservesFetcherWhenEnabled(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Write existing config with fetcher enabled.
+	existing := "podcast:\n  title: T\n  description: D\n  author: A\n  email: e@e.com\n  language: en\n  base_url: http://x.com\n  image_url: http://x.com/img.png\ntts:\n  provider: pocket-tts\n  url: http://localhost:8000\noutput:\n  dir: .\npublish:\n  branch: main\njoplin:\n  api_url: http://localhost:41184\n  api_token: \"\"\n  tag_queued: podcast:queued\n  tag_published: podcast:published\nfetcher:\n  enabled: true\n  timeout_secs: 45\n"
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Blanks for all prompts + cleaner (skip) + fetcher (EOF).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Fetcher == nil {
+		t.Fatal("fetcher section should be preserved when it existed in config")
+	}
+	if !cfg.Fetcher.Enabled {
+		t.Error("fetcher.enabled should be preserved as true")
+	}
+	if cfg.Fetcher.TimeoutSecs != 45 {
+		t.Errorf("fetcher.timeout_secs = %d, want 45", cfg.Fetcher.TimeoutSecs)
+	}
+}
+
+func TestRunConfigInit_Interactive_FetcherEnabled_WritesSection(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Blanks for main prompts, blank for cleaner endpoint, "y" for fetcher.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\ny\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Fetcher == nil {
+		t.Fatal("fetcher section should be present when user enabled it")
+	}
+	if !cfg.Fetcher.Enabled {
+		t.Error("fetcher.enabled should be true")
+	}
+}
+
+func TestRunConfigInit_Interactive_FetcherSkipped_OmitsSection(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Blanks for main prompts, blank for cleaner endpoint, "n" for fetcher.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\nn\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	if strings.Contains(string(data), "fetcher:") {
+		t.Errorf("fetcher section should be absent when user skipped it, got:\n%s", string(data))
 	}
 }

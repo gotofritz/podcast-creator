@@ -5,10 +5,12 @@ import (
 	"bytes"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -44,6 +46,17 @@ joplin:
   api_token: ""       # set via JOPLIN_API_TOKEN env var instead of hardcoding
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
+
+# cleaner:
+#   endpoint: "http://localhost:8080"   # llama-server default port; set to enable
+#   model: ""                           # leave empty for llama-server; required for Ollama
+#   timeout_secs: 60
+#   max_input_chars: 120000             # 0 or omit to use the built-in default
+
+# fetcher:
+#   enabled: false                      # set to true to fetch HTML from note source URL
+#   timeout_secs: 30                    # HTTP fetch timeout; 0 = use built-in default (30s)
+#   user_agent: ""                      # "" = "podcast-creator/1.0"
 `
 
 // scaffoldGlobalOutputDir returns the absolute output path to embed in a global
@@ -191,6 +204,23 @@ func runConfigDoctor(out io.Writer) error {
 		addErr(fmt.Sprintf("output.dir %q does not exist — initialise a git repository there first (git init && git remote add origin <url>)", dir))
 	}
 
+	// Cleaner section (only when endpoint is configured)
+	if endpoint := viper.GetString("cleaner.endpoint"); endpoint != "" {
+		fmt.Fprintln(out)             //nolint:errcheck
+		fmt.Fprintln(out, "Cleaner:") //nolint:errcheck
+		client := &http.Client{Timeout: 3 * time.Second}
+		resp, err := client.Get(endpoint + "/health") //nolint:noctx
+		if err != nil {
+			fmt.Fprintf(out, "  endpoint: %s  [WARNING: unreachable — %v]\n", endpoint, err) //nolint:errcheck
+		} else {
+			_ = resp.Body.Close()
+			fmt.Fprintf(out, "  endpoint: %s  [OK]\n", endpoint) //nolint:errcheck
+		}
+		if viper.GetString("cleaner.model") == "" {
+			fmt.Fprintln(out, "  model:    (not set) — required for Ollama; leave empty for llama-server") //nolint:errcheck
+		}
+	}
+
 	// Summary
 	if len(errs) > 0 {
 		fmt.Fprintln(out) //nolint:errcheck
@@ -235,9 +265,9 @@ func validateTTSBaseURL(rawURL string) error {
 }
 
 func runConfigInitTo(stdin *os.File, dest string, global, interactive, force bool) error {
-	if !force {
+	if !force && !interactive {
 		if _, err := os.Stat(dest); err == nil {
-			return fmt.Errorf("%s already exists (use --force to overwrite)", dest)
+			return fmt.Errorf("%s already exists (use --force to overwrite, or -i to update interactively)", dest)
 		}
 	}
 
@@ -247,8 +277,17 @@ func runConfigInitTo(stdin *os.File, dest string, global, interactive, force boo
 
 	var content string
 	if interactive {
+		// Load existing config as defaults so the user can update individual
+		// fields without losing values that are not prompted for.
+		var existing *podcastConfig
+		if data, err := os.ReadFile(dest); err == nil {
+			var cfg podcastConfig
+			if yaml.Unmarshal(data, &cfg) == nil {
+				existing = &cfg
+			}
+		}
 		var err error
-		content, err = buildConfigInteractive(stdin, global)
+		content, err = buildConfigInteractive(stdin, global, existing)
 		if err != nil {
 			return err
 		}
@@ -295,11 +334,26 @@ func configInitDest(global bool) (string, error) {
 // the file interactively. Each prompt writes to an isolated struct field, so
 // no answer can accidentally overwrite another field's value.
 type podcastConfig struct {
-	Podcast podcastFields `yaml:"podcast"`
-	TTS     ttsFields     `yaml:"tts"`
-	Output  outputFields  `yaml:"output"`
-	Publish publishFields `yaml:"publish"`
-	Joplin  joplinFields  `yaml:"joplin"`
+	Podcast podcastFields  `yaml:"podcast"`
+	TTS     ttsFields      `yaml:"tts"`
+	Output  outputFields   `yaml:"output"`
+	Publish publishFields  `yaml:"publish"`
+	Joplin  joplinFields   `yaml:"joplin"`
+	Cleaner *cleanerFields `yaml:"cleaner,omitempty"`
+	Fetcher *fetcherFields `yaml:"fetcher,omitempty"`
+}
+
+type fetcherFields struct {
+	Enabled     bool   `yaml:"enabled"`
+	TimeoutSecs int    `yaml:"timeout_secs,omitempty"`
+	UserAgent   string `yaml:"user_agent,omitempty"`
+}
+
+type cleanerFields struct {
+	Endpoint      string `yaml:"endpoint"`
+	Model         string `yaml:"model,omitempty"`
+	TimeoutSecs   int    `yaml:"timeout_secs,omitempty"`
+	MaxInputChars int    `yaml:"max_input_chars,omitempty"`
 }
 
 type podcastFields struct {
@@ -431,11 +485,18 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 
 // buildConfigInteractive prompts for each field and marshals the result to YAML.
 // Using a typed struct means each answer writes to a dedicated field — no answer
-// can collide with a later field's default value.
-func buildConfigInteractive(stdin *os.File, global bool) (string, error) {
-	cfg, err := defaultPodcastConfig(global)
-	if err != nil {
-		return "", err
+// can collide with a later field's default value. When existing is non-nil its
+// values are used as prompt defaults, allowing in-place config updates.
+func buildConfigInteractive(stdin *os.File, global bool, existing *podcastConfig) (string, error) {
+	var cfg podcastConfig
+	if existing != nil {
+		cfg = *existing
+	} else {
+		var err error
+		cfg, err = defaultPodcastConfig(global)
+		if err != nil {
+			return "", err
+		}
 	}
 	scanner := bufio.NewScanner(stdin)
 	interrupted := false
@@ -449,7 +510,7 @@ outer:
 			}
 			v := strings.TrimSpace(scanner.Text())
 			if v == "" {
-				break // keep default
+				break // keep default (existing or built-in)
 			}
 			if p.validate != nil {
 				if err := p.validate(v); err != nil {
@@ -467,7 +528,96 @@ outer:
 	if interrupted {
 		return "", fmt.Errorf("interactive init cancelled before all prompts were answered")
 	}
+	// Cleaner prompts are optional; EOF here means "skip" rather than an error.
+	cfg.Cleaner = promptCleanerConfig(scanner, cfg.Cleaner)
+	// Fetcher prompts are optional; EOF means "keep existing / skip".
+	cfg.Fetcher = promptFetcherConfig(scanner, cfg.Fetcher)
 	return marshalConfig(cfg)
+}
+
+// promptCleanerConfig asks for the optional LLM cleaner endpoint and model.
+// existing is shown as the default when non-nil. EOF during these prompts is
+// treated as "keep existing / skip" so that callers who pipe in exactly enough
+// input for the required prompts do not see an error.
+func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *cleanerFields {
+	defaultEndpoint := ""
+	if existing != nil {
+		defaultEndpoint = existing.Endpoint
+	}
+	fmt.Printf("LLM cleaner endpoint [%s]: ", defaultEndpoint)
+	if !scanner.Scan() {
+		return existing // EOF → keep existing
+	}
+	endpoint := strings.TrimSpace(scanner.Text())
+	if endpoint == "" {
+		endpoint = defaultEndpoint
+	}
+	if endpoint == "" {
+		return nil // no endpoint — disable cleaner
+	}
+	for {
+		if err := validateHTTPURL(endpoint); err == nil {
+			break
+		} else {
+			fmt.Fprintf(os.Stderr, "  %v — enter a valid URL or press Enter to keep/skip\n", err)
+		}
+		fmt.Printf("LLM cleaner endpoint: ")
+		if !scanner.Scan() {
+			return existing
+		}
+		endpoint = strings.TrimSpace(scanner.Text())
+		if endpoint == "" {
+			endpoint = defaultEndpoint
+		}
+		if endpoint == "" {
+			return nil
+		}
+	}
+	defaultModel := ""
+	if existing != nil {
+		defaultModel = existing.Model
+	}
+	fmt.Printf("LLM cleaner model [%s] (leave empty for llama-server, required for Ollama): ", defaultModel)
+	model := defaultModel
+	if scanner.Scan() {
+		if v := strings.TrimSpace(scanner.Text()); v != "" {
+			model = v
+		}
+	}
+	f := &cleanerFields{Endpoint: endpoint, Model: model}
+	if existing != nil {
+		f.TimeoutSecs = existing.TimeoutSecs
+		f.MaxInputChars = existing.MaxInputChars
+	}
+	return f
+}
+
+// promptFetcherConfig asks whether to enable source-URL fetching.
+// existing is shown as the default when non-nil. EOF is treated as "keep
+// existing / skip" so callers that pipe only enough input for earlier prompts
+// do not see an error.
+func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetcherFields {
+	defaultVal := "N"
+	if existing != nil && existing.Enabled {
+		defaultVal = "y"
+	}
+	fmt.Printf("Enable source URL fetching? (y/N) [%s]: ", defaultVal)
+	if !scanner.Scan() {
+		return existing // EOF → keep existing
+	}
+	answer := strings.ToLower(strings.TrimSpace(scanner.Text()))
+	if answer == "" {
+		answer = strings.ToLower(defaultVal)
+	}
+	if answer == "y" {
+		f := &fetcherFields{Enabled: true}
+		if existing != nil {
+			f.TimeoutSecs = existing.TimeoutSecs
+			f.UserAgent = existing.UserAgent
+		}
+		return f
+	}
+	return nil
 }
 
 func marshalConfig(cfg podcastConfig) (string, error) {

@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/episode"
 	"github.com/user/podcast-creator/internal/feed"
+	"github.com/user/podcast-creator/internal/fetcher"
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
@@ -105,7 +106,7 @@ func TestGenerateCmd_WritesMeta(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nGreat article."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -135,7 +136,7 @@ func TestGenerateCmd_OnlyProcessesQueuedNotes(t *testing.T) {
 		},
 	}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -155,7 +156,7 @@ func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
 		{ID: "n1", Title: "Test Article", Body: "# Test Article\n\nBody text."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -181,7 +182,7 @@ func TestGenerateCmd_ProcessesAllQueuedNotes(t *testing.T) {
 		}
 	}
 
-	if err := runGenerate(context.Background(), &fakeClient{queuedNotes: notes}, &fakeTTS{}, dir); err != nil {
+	if err := runGenerate(context.Background(), &fakeClient{queuedNotes: notes}, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -205,7 +206,7 @@ func TestGenerateCmd_FailsIfMP3AlreadyExists(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when slug.mp3 already exists, got nil")
 	}
@@ -225,7 +226,7 @@ func TestGenerateCmd_FailsIfMetaAlreadyExists(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when slug.meta.yaml already exists, got nil")
 	}
@@ -242,7 +243,7 @@ func TestGenerateCmd_DuplicateSlugFails(t *testing.T) {
 		{ID: "n2", Title: "Rust Wins", Body: "# Rust Wins\n\nSecond."},
 	}}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error for duplicate slug, got nil")
 	}
@@ -258,7 +259,7 @@ func TestGenerateCmd_DuplicateSlugLeavesNoFiles(t *testing.T) {
 		{ID: "n2", Title: "Rust Wins", Body: "# Rust Wins\n\nSecond."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err == nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err == nil {
 		t.Fatal("expected error for duplicate slug, got nil")
 	}
 
@@ -343,7 +344,7 @@ func TestGenerateCmd_RollsBackOnLaterNoteFailure(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir); err == nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err == nil {
 		t.Fatal("expected error from synthesis failure, got nil")
 	}
 
@@ -358,7 +359,7 @@ func TestGenerateCmd_RollsBackOnLaterNoteFailure(t *testing.T) {
 
 	// Retry with only n1 must succeed cleanly — no stale files to block it.
 	fakeJoplin.queuedNotes = fakeJoplin.queuedNotes[:1]
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
 		t.Errorf("expected successful retry after rollback, got: %v", err)
 	}
 }
@@ -407,7 +408,7 @@ func TestGenerateCmd_PreservesCurrentNoteFilesWhenAddTagFails(t *testing.T) {
 		addTagFailAfter: 0, // fail immediately — server may still have applied the tag
 	}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error from AddTag failure, got nil")
 	}
@@ -435,7 +436,7 @@ func TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure(t *testing.T) {
 		addTagFailAfter: 1, // succeed for n1, fail for n2
 	}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error from partial AddTag failure, got nil")
 	}
@@ -470,7 +471,7 @@ func TestGenerateCmd_RollsBackSubsequentNotesOnAddTagError(t *testing.T) {
 		addTagFailAfter: 1, // n1 succeeds, n2 fails
 	}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error from AddTag failure, got nil")
 	}
@@ -531,7 +532,7 @@ func TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	ids, noteFiles, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	ids, noteFiles, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err != nil {
 		t.Fatalf("expected no error for resumed note, got: %v", err)
 	}
@@ -558,7 +559,7 @@ func TestGenerateAssets_FailsIfMetaHasDifferentNoteID(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected conflict error when meta JoplinID does not match queued note, got nil")
 	}
@@ -578,7 +579,7 @@ func TestGenerateAssets_FailsIfBodyHashMismatches(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nNew content."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when note body changed since last synthesis, got nil")
 	}
@@ -610,7 +611,7 @@ func TestGenerateAssets_FailsIfBodyHashMissing(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when body_hash is missing from meta, got nil")
 	}
@@ -634,7 +635,7 @@ func TestGenerateAssets_FailsIfTitleChangedWithoutMarkdownHeading(t *testing.T) 
 		{ID: "n1", Title: "My Article!", Body: body},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when Joplin title changed but body unchanged (no markdown heading), got nil")
 	}
@@ -659,7 +660,7 @@ func TestGenerateAssets_FailsIfNoteHasOldSlugFiles(t *testing.T) {
 		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when queued note has existing files under a different slug, got nil")
 	}
@@ -703,7 +704,7 @@ func TestGenerateAssets_FailsOnCorruptMeta(t *testing.T) {
 		{ID: "n1", Title: "Some Article", Body: "# Some Article\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when output dir contains a corrupt .meta.yaml, got nil")
 	}
@@ -746,7 +747,7 @@ func TestGenerateAssets_FailsOnDuplicateMetasForSameNote(t *testing.T) {
 		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error when output dir contains duplicate metas for the same JoplinID, got nil")
 	}
@@ -766,7 +767,7 @@ func TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
 		t.Fatalf("retry after publish-success/tag-failure must succeed, got: %v", err)
 	}
 	if !fakeJoplin.taggedPublished["n2"] {
