@@ -278,12 +278,25 @@ type Input struct {
     Markdown  string // always present (Joplin body)
 }
 
+// Path identifies which branch of HeuristicCleaner produced Output.
+// The command layer uses this to decide whether backup is forced
+// (PathMarkdownOnly) or whether to skip the Joplin write entirely
+// (PathPassthrough).
+type Path string
+
+const (
+    PathHTML         Path = "html"          // HTML keep/strip then HTML->Markdown
+    PathMarkdownOnly Path = "markdown_only" // markdown_only rules applied
+    PathPassthrough  Path = "passthrough"   // no rule / no source URL / keep_no_match / validation failed: Output == Input.Markdown
+)
+
 type Result struct {
-    Output       string
-    UsedFallback bool   // true when no rule matched or validation failed
-    FailureReason string // "no_rule", "fetch_failed", "validation_failed", ""
-    RuleApplied  string // domain key of the rule used, or ""
-    Duration     time.Duration
+    Output        string
+    Path          Path          // which branch ran; always set
+    UsedFallback  bool          // true iff Path == PathPassthrough
+    FailureReason string        // "no_rule", "no_source_url", "keep_no_match", "validation_failed", ""
+    RuleApplied   string        // domain key of the rule used, or ""
+    Duration      time.Duration
 }
 
 type ArticleCleaner interface {
@@ -697,7 +710,9 @@ live in Joplin.
 
 ### Phase 2 — HTML heuristic cleaner core
 - Create `internal/articlecleaner` package with `ArticleCleaner`
-  interface, `Input`, `Result`, and `NoOpCleaner`.
+  interface, `Input`, `Result` (including the `Path` enum:
+  `PathHTML`, `PathMarkdownOnly`, `PathPassthrough`), and
+  `NoOpCleaner` (always returns `Path: PathPassthrough`).
 - `internal/articlecleaner/rules`: schema, loader, host matcher, tests.
 - `internal/fetcher`: add `FetchHTML` (raw HTML, no Readability), tests
   with fixture server. Existing `Fetch` (text via Readability) stays for
@@ -784,10 +799,13 @@ live in Joplin.
   added in Phase 2 — they are not a `markdown_only` case because no
   host means no rule.
 - **Force backup on the markdown-only path** in `cmd/clean.go`. The
-  cleaner's `Result` carries which path was taken (HTML vs
-  markdown-only) so the command layer can promote `--backup` to true
-  for that note even when the user did not pass it. Behaviour
-  documented in Decision 7 and the user-guide.
+  cleaner's `Result.Path` (set in Phase 2 to `PathHTML`,
+  `PathMarkdownOnly`, or `PathPassthrough`) tells the command layer
+  exactly which branch ran; on `Result.Path == PathMarkdownOnly` the
+  command layer promotes `--backup` to true for that note even when
+  the user did not pass it. `PathPassthrough` short-circuits to
+  no-write/no-tag. Behaviour documented in Decision 7 and the
+  user-guide.
 - **`--force` raw-input safety** in `cmd/clean.go`. Implement the
   step-3 logic from the Cleaning pipeline: on a forced re-clean,
   empty `Input.Markdown` when re-fetch succeeds; restore from the
