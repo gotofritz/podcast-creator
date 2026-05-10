@@ -727,8 +727,21 @@ podcast clean --interactive [--ui=lines|tui|editor] [--queued | <note-id>]
 Workflow regardless of UI:
 
 1. Resolve target notes (single ID, or all notes carrying the queued tag).
-2. For each note:
-   a. Fetch HTML when `SourceURL` is set; else operate on Joplin body.
+2. **Reject source-less notes up front.** A note with empty
+   `SourceURL` has no host, so no host-keyed rule can ever match
+   it. Authoring a rule from such a note would either need a
+   user-typed hostname that does not correspond to anything the
+   cleaner can resolve, or a magic "applies-to-anything" rule that
+   the loader does not support. Both options invite confusion. The
+   interactive flow skips source-less targets with a clear log line
+   (`note <id>: no SourceURL; cannot author a host rule. Set the
+   note's source_url field in Joplin and retry.`) and continues
+   with the next target. `clean` exits 0 if the entire set was
+   source-less; otherwise it proceeds with the survivors. The
+   non-interactive `clean` path keeps the `no_source_url`
+   pass-through behaviour from Decision 1.
+3. For each remaining (source-bearing) note:
+   a. Fetch HTML via `FetchHTML(ctx, note.SourceURL)`.
    b. Render via the selected UI.
    c. Capture user-marked regions to strip.
    d. For HTML mode: walk the goquery tree to derive the smallest selector
@@ -1125,6 +1138,13 @@ live in Joplin.
 - `internal/articlecleaner/interactive` with three UI strategies behind
   one interface.
 - Selector derivation from marked DOM regions.
+- **Source-less note rejection.** The interactive flow skips notes
+  with empty `SourceURL` up front (per the Interactive command
+  workflow) with the documented log line and proceeds to the next
+  target. `clean --interactive --queued` with an entirely
+  source-less queue exits 0 with a per-note skip log; mixed queues
+  process only the source-bearing notes. Tests cover the all-skip,
+  all-process, and mixed cases.
 - **Scope-at-save prompt.** After the UI captures regions and the
   resolver derives selectors, prompt the user for the rule's match
   scope before writing:
