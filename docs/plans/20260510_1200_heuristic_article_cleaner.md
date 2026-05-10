@@ -426,10 +426,31 @@ Workflow regardless of UI:
       selectors; allow edits.
    e. For markdown mode: derive `strip_blocks` anchors from the first/last
       line of each marked range, escaped as regex.
-   f. Resolve the **rule write target** (see below). Merge user-derived
-      selectors into any rule for that host that already lives at the
-      write target; create a new file there if none exists. The
-      shipped repo `rules/` directory and any read-only layers are
+   f. Resolve the **rule write target** (see below). Determine the
+      **base rule** for the host, in this order:
+        i.  An existing file at the write target for that host, if
+            present (the user is iterating on their own rule).
+        ii. Otherwise the **effective merged rule** for that host as
+            seen by the loader at this moment (i.e. the result of
+            walking the full layer list and applying wholesale override
+            up to but not including the write target). This captures
+            every field a shipped or lower-layer rule already provides
+            (`html.keep`, `match.hosts`, etc.).
+        iii. Otherwise an empty `Rule{domain: <host>}` skeleton when
+             no rule exists anywhere yet.
+
+      Apply the user-derived selectors and `strip_blocks` to the base
+      rule (additive merge into `html.strip` / `markdown_post.strip_*`
+      / `markdown_only.strip_*`; replacement merge into anything the
+      user explicitly edited in the UI). Write the resulting rule —
+      complete with all fields — to the write target.
+
+      This preserves the wholesale-override loader contract (the file
+      at the write target is still the one that wins, no per-field
+      merging at load time) while ensuring an authored rule is never a
+      broken stub that drops required fields like `html.keep`.
+
+      The shipped repo `rules/` directory and any read-only layers are
       never written to.
    g. Re-run `HeuristicCleaner` against the note with the updated rule;
       print a unified diff before/after.
@@ -657,10 +678,18 @@ live in Joplin.
   is shared with any future `podcast rules write` ergonomics command.
   Tests cover all four resolution outcomes plus the unwritable-dir
   error case.
-- YAML writer that merges into an existing rule file at the write
-  target without losing comments (use `yaml.v3` Node API). When no
-  file exists at the write target for the host, a fresh one is
-  created.
+- **Base-rule seeding** before the YAML write, per the Interactive
+  command section: existing file at write target → effective merged
+  rule from lower layers → empty skeleton. The seed step uses the
+  rule loader's `Set` to read the effective rule for the host without
+  re-implementing merge logic. Tests cover all three seed sources
+  plus a regression test that confirms a shipped `html.keep` field
+  survives an interactive write that only adds new `html.strip`
+  selectors.
+- YAML writer that merges the seeded base + user edits into the file
+  at the write target without losing comments (use `yaml.v3` Node
+  API). When no file exists at the write target for the host, a
+  fresh one is created from the seed.
 - `--interactive` on `clean` triggers the UI when no rule matches the
   host. After the user authors a rule, the cleaner re-runs against the
   same note with the new rule, prints a diff, and (on accept) proceeds
