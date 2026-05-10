@@ -126,15 +126,21 @@ it requires a transcript fetcher, not selector-based cleaning.
      backup.
 8. **`generate` cleaned-mode selector**: a new flag `--cleaned-mode`
    (config key `generate.cleaned_mode`) controls how `generate` treats
-   notes that lack the `podcast:cleaned` tag. Three values:
+   notes that lack the `podcast:cleaned` tag. Two values:
    - `lenient` (**default**): use the note body as-is and emit a
      warning ("note X has no podcast:cleaned tag; using raw body").
    - `strict`: skip the note and exit non-zero at the end of the run,
      listing every uncleaned queued note.
-   - `auto`: invoke the cleaning pipeline inline (same code path as
-     `podcast clean`, including Joplin write-back) before continuing.
-     This rebuilds the previous all-in-one behaviour for users who want
-     it; opt-in only.
+
+   `generate` is a pure consumer of Joplin notes. It **never** cleans,
+   fetches, or invokes the article cleaner — even indirectly. Mixed
+   queues (some cleaned, some not) are normal; `generate` just reports
+   per-note status and proceeds under the chosen mode. Users wanting an
+   inline clean+generate flow run `podcast all` (which chains
+   `clean → generate → feed → publish`) or script
+   `podcast clean --queued && podcast generate`. There is deliberately
+   no `auto` mode: keeping cleaning out of `generate` is a structural
+   property, not a configuration choice.
 
    `generate` no longer accepts `--noclean` at all. Scripts using it
    break in this release; this is intentional and documented in
@@ -280,9 +286,8 @@ each rule.
 
 ### Cleaning pipeline (`podcast clean`)
 
-`cmd/clean.go` is the only place cleaning runs (plus the inline reuse from
-`generate --cleaned-mode=auto`, which calls the same internal function).
-For each target note:
+`cmd/clean.go` is the only place cleaning runs. `generate` never invokes
+the cleaner. For each target note:
 
 1. **Skip-if-cleaned check.** If the note carries the `podcast:cleaned`
    tag and `--force` is not set, skip with an info-level log line.
@@ -328,21 +333,32 @@ For each target note:
 
 ### Generate pipeline (`podcast generate`)
 
-`cmd/generate.go` no longer calls the cleaner. For each queued note:
+`cmd/generate.go` is a pure consumer of Joplin notes. It does **not**
+fetch, **not** clean, and **not** invoke any code path that does
+either. The set of queued notes may contain any mix of cleaned and
+uncleaned notes; `generate` reports per-note status and proceeds under
+the chosen mode. For each queued note:
 
 1. Read the note from Joplin (body, tags).
 2. Look at `--cleaned-mode` (default from `generate.cleaned_mode`,
    default value `lenient`):
-   - `lenient`: if note lacks `podcast:cleaned`, log a warning and
-     continue using `note.Body` as-is.
+   - `lenient`: if note lacks `podcast:cleaned`, log a warning naming
+     the note and continue using `note.Body` as-is.
    - `strict`: if note lacks `podcast:cleaned`, record the note ID for
-     the run summary and skip it; exit non-zero at the end of the run
-     with the list of skipped notes.
-   - `auto`: if note lacks `podcast:cleaned`, invoke the same cleaning
-     function used by `cmd/clean.go` (steps 2–9 above) inline; then
-     proceed.
-3. `markdown.Parse(note.Body)` → article struct.
+     the run summary and skip the note; exit non-zero at the end of the
+     run with the list of skipped notes.
+3. `markdown.Parse(note.Body)` → article struct. The body is whatever
+   Joplin currently holds — already-cleaned body for tagged notes, the
+   original clipped body for untagged ones in `lenient` mode.
 4. TTS as before.
+
+There is intentionally no `auto` mode that cleans inline. Keeping
+cleaning out of `generate` is a structural decision: it removes the
+class of bug where `generate` writes a cleaned body to Joplin but then
+generates audio from the stale pre-clean body it already loaded into
+memory. Users wanting the previous all-in-one behaviour run
+`podcast all` (which chains `clean → generate → feed → publish`) or
+script `podcast clean --queued && podcast generate`.
 
 The fetcher is no longer called from `generate`. Fetch happens only
 inside `clean`, since the result is already persisted in Joplin.
@@ -398,7 +414,7 @@ cleaner:
   raw_backup_tag: "podcast:raw-backup" # tag set on the duplicate Joplin note when --backup is used
 
 generate:
-  cleaned_mode: "lenient"     # one of lenient | strict | auto; CLI --cleaned-mode wins per-invocation
+  cleaned_mode: "lenient"     # one of lenient | strict; CLI --cleaned-mode wins per-invocation
 ```
 
 The full rule-directory search list is built unconditionally;
@@ -500,15 +516,16 @@ live in Joplin.
   "Cleaning pipeline (`podcast clean`)" section: skip-if-cleaned, fetch,
   heuristic clean, validate, optional backup, Joplin write-back, tag,
   optional local artifacts.
-- Reuse the same internal function for `generate --cleaned-mode=auto`.
 - Tests: end-to-end against the Joplin fake covering: first clean,
   re-clean without `--force` (no-op), `--force` (re-fetches), `--backup`
   (duplicate created), `--dry-run` (no writes), no-rule (no tag).
 
 ### Phase 4 — `podcast generate` rewired around cleaned bodies
-- Add `--cleaned-mode=lenient|strict|auto` flag plus
-  `generate.cleaned_mode` config key (default `lenient`).
-- Implement the three modes per the "Generate pipeline" section.
+- Add `--cleaned-mode=lenient|strict` flag plus `generate.cleaned_mode`
+  config key (default `lenient`).
+- Implement the two modes per the "Generate pipeline" section.
+- `generate` does not import `internal/articlecleaner` at all; the
+  package boundary enforces the "no inline cleaning" rule.
 - **Remove the fetcher call from `runGenerateAssets`.** Fetch is now
   exclusively a `clean` concern; once a note is cleaned, its body in
   Joplin is the input. Drop the `f fetcher.Fetcher` parameter from
@@ -609,10 +626,10 @@ Config changes:
   region-summarisation feature wires it back in.
 
 Workflow recommendation in the user-guide post-Phase-4: run
-`podcast clean --queued` once before each `podcast generate` (or use
-`podcast all`, which now does both). Users wanting one-shot behaviour
-can set `generate.cleaned_mode: auto` to restore inline cleaning at
-generate time.
+`podcast clean --queued` once before each `podcast generate`, or use
+`podcast all`, which chains both. There is no one-shot setting on
+`generate` itself — `generate` is intentionally a pure consumer with
+no cleaning knobs, no fetcher, and no inline write-backs.
 
 ## Open items
 
