@@ -118,21 +118,24 @@ it requires a transcript fetcher, not selector-based cleaning.
    — e.g. compressing code blocks that TTS reads poorly). To avoid touching
    working code, the heuristic cleaner uses its own dedicated interface and
    types rather than migrating the existing `Cleaner` interface.
-6. **Shipped rules**: the repo carries a single illustrative rule,
-   committed as `rules/_example.com.yaml`. The leading underscore
-   means the loader skips it by default (per Decision 2). Users
-   read it as documentation of the schema, then either copy it into
-   their own rules directory and rename without the underscore, or
-   leave it disabled. Tests use fixtures under
+6. **No shipped rules.** The repo does not include any rule files,
+   active or disabled. Users author every rule themselves via
+   `podcast clean --interactive` or by editing YAML directly. Schema
+   examples live inline in the user-guide and as fixtures under
    `internal/articlecleaner/testdata/`, never under top-level
    `rules/`.
 
-   The earlier idea of shipping `en.wikipedia.org.yaml` as an
-   active default rule is dropped: live default rules go stale when
-   target sites redesign, and a mismatch between the shipped
-   selectors and the live DOM looks like a tooling bug rather than
-   a rule edit. The disabled-by-prefix convention keeps the
-   illustration available without that risk.
+   The earlier "ship one disabled illustrative rule" idea is
+   dropped: a committed `rules/` directory in the repo creates an
+   `<dir-of-loaded-config>/rules/` layer collision in checkouts, and
+   any committed selectors go stale when target sites redesign. The
+   user-guide's inline schema doc covers the documentation need
+   without either risk.
+
+   The `_`-prefix-disables-a-file convention from Decision 2 still
+   applies in user directories; users can park a draft rule by
+   renaming with a leading `_` and re-enable it by removing the
+   prefix.
 7. **Command split + persistence**: cleaning is its own subcommand,
    `podcast clean`. It is **not** invoked from inside `podcast generate`.
    Cleaned content is persisted by **overwriting the source note body in
@@ -333,7 +336,6 @@ stays untouched and available for future summarisation work.
 | `internal/articlecleaner/validate.go`      | minimal validators if needed (NonEmpty)           |
 | `internal/fetcher/fetcher.go`              | adds `FetchHTML(ctx, url) (string, error)`        |
 | `cmd/clean.go`                             | new `podcast clean --interactive` command         |
-| `rules/_example.com.yaml`                  | shipped disabled illustrative rule (`_` prefix)   |
 
 Untouched, dormant: `internal/cleaner/*` (LLM cleaner, `Cleaner` interface,
 NoOp, Stats, validators). No imports from the new pipeline. Available for a
@@ -888,11 +890,12 @@ live in Joplin.
   exactly once. Plus a test that supplying a body to
   `CreateBackupNote` always wins over the source's body (i.e. the
   caller cannot accidentally inherit the source's current body).
-- Ship `rules/_example.com.yaml` as a single disabled illustrative
-  rule (per Decision 6). The leading `_` keeps the loader from
-  picking it up at runtime.
-- The rules loader scans each directory and skips files whose
-  basename starts with `_`. Tests cover an enabled file
+- No shipped rules (per Decision 6). Repo intentionally does not
+  include a `rules/` directory. User-guide schema examples are
+  inline; tests use fixtures under
+  `internal/articlecleaner/testdata/`.
+- The rules loader scans each user-supplied directory and skips
+  files whose basename starts with `_`. Tests cover an enabled file
   (`example.com.yaml`), a disabled sibling (`_example.com.yaml`)
   and a disabled file with no enabled counterpart — the disabled
   file never contributes a rule. `config doctor` lists disabled
