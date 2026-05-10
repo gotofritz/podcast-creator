@@ -173,10 +173,19 @@ it requires a transcript fetcher, not selector-based cleaning.
            the cleaned body"`. No Joplin write, no tag change. The user
            can retry later when the source URL is reachable, or supply
            a fresh raw body manually.
-     `--force --backup` creates a new backup duplicate each time the
-     forced clean actually overwrites — i.e. when the re-fetch
-     succeeds, or when the marker-restored body is then run through
-     the markdown-only path.
+     `--force --backup` behaviour by branch (matches Cleaning
+     pipeline step 8):
+     - Re-fetch succeeded → HTML branch ran against fresh fetched
+       HTML; a **new** duplicate is created from the live cleaned
+       body (the live body is the most recent successful clean and
+       is the right snapshot to preserve).
+     - Re-fetch failed and marker-restored body was used → markdown-
+       only branch ran against the existing backup's body; the
+       existing duplicate is **reused**, no new duplicate is
+       created. The marker on the freshly cleaned body is rewritten
+       to the same backup ID so the link survives.
+     - Re-fetch failed and no marker → clean aborts (see ii above);
+       no backup activity either way.
    - The `podcast:cleaned` tag is the source-of-truth signal that
      `generate` reads.
    - Dry-run mode (`--dry-run`) prints the unified diff between current
