@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/fetcher"
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
@@ -68,7 +69,7 @@ func TestGenerateAssets_CleanerIsInvokedPerNote(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nBody text."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, spy)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, spy, fetcher.NoOpFetcher{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -88,7 +89,7 @@ func TestGenerateAssets_SaveArtifacts_WritesRawAndCleanedFiles(t *testing.T) {
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: rawBody},
 	}}
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, c)
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, c, fetcher.NoOpFetcher{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -122,7 +123,7 @@ func TestGenerateAssets_NoSaveArtifacts_NoArtifactFiles(t *testing.T) {
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: "# Article One\n\nBody text."},
 	}}
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{})
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -145,7 +146,7 @@ func TestGenerateAssets_SaveArtifacts_RolledBackOnFailure(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nBody two."},
 	}}
 	// Fails on second synthesis — first note's files (including artifacts) must be removed.
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir, passThroughCleaner{})
+	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
 	if err == nil {
 		t.Fatal("expected error from failing TTS, got nil")
 	}
