@@ -39,8 +39,12 @@ it requires a transcript fetcher, not selector-based cleaning.
 ## Decisions
 
 1. **Stage**: HTML primary (refetch + goquery selectors → HTML→Markdown
-   conversion), Markdown fallback when `note.SourceURL` is empty or the fetch
-   fails.
+   conversion). Markdown fallback runs only when `note.SourceURL` is set
+   but the fetch failed — the host is still known, so the rule still
+   matches. Source-less notes (no `SourceURL`) cannot match any
+   host-keyed rule and are passed through unchanged with a warning;
+   the clean command leaves them untagged so a later run can pick them
+   up if a `SourceURL` is added.
 2. **Rules location**: per-domain YAML files, **merged across multiple
    directories** (not single-dir precedence). Each rule file is keyed by its
    `domain` field. The loader scans every directory in the search list and
@@ -244,7 +248,7 @@ markdown_post:                  # applied after HTML→Markdown conversion
     - "^Click here to download.*"
   strip_blocks:
     - between: ["^## Related Posts", "^## "]   # heading-anchored ranges
-markdown_only:                  # used when SourceURL absent or fetch failed
+markdown_only:                  # used when SourceURL is set but the fetch failed; rule selection still uses the host
   strip_lines:
     - "^Share this:.*"
   strip_blocks:
@@ -303,19 +307,24 @@ the cleaner. For each target note:
    markdown-only path runs against `note.Body`.
 3. **Build input.** `Input{SourceURL, HTML, Markdown: note.Body}`.
 4. **Heuristic clean.** `HeuristicCleaner.Clean(ctx, in)`:
-   - `rule := ruleSet.Match(in.SourceURL)`
-   - If `in.HTML != ""` and `rule != nil`:
-     a. Parse with goquery.
-     b. Reduce document to the first matching `html.keep` selector.
-     c. Remove all `html.strip` selectors within.
-     d. Convert to markdown via `JohannesKaufmann/html-to-markdown`.
-     e. Apply `markdown_post` rules.
-   - Else if `in.HTML == ""` and `rule != nil`:
-     Apply `markdown_only` rules to `in.Markdown`.
-   - Else (no rule): `UsedFallback=true`, `FailureReason="no_rule"`,
-     output = `in.Markdown`. Log a warning naming the host and pointing
-     at `podcast clean --interactive`. **No Joplin write, no tag set** —
-     the note is left exactly as it was.
+   - If `in.SourceURL == ""`: source-less note. No host to match.
+     `UsedFallback=true`, `FailureReason="no_source_url"`, output =
+     `in.Markdown`. Log a warning. **No Joplin write, no tag set.**
+   - Otherwise `rule := ruleSet.Match(in.SourceURL)`:
+     - If `in.HTML != ""` and `rule != nil`:
+       a. Parse with goquery.
+       b. Reduce document to the first matching `html.keep` selector.
+       c. Remove all `html.strip` selectors within.
+       d. Convert to markdown via `JohannesKaufmann/html-to-markdown`.
+       e. Apply `markdown_post` rules.
+     - Else if `in.HTML == ""` and `rule != nil` (fetch failed but the
+       host is known via `SourceURL`): apply `markdown_only` rules to
+       `in.Markdown`.
+     - Else (no rule for this host): `UsedFallback=true`,
+       `FailureReason="no_rule"`, output = `in.Markdown`. Log a warning
+       naming the host and pointing at `podcast clean --interactive`.
+       **No Joplin write, no tag set** — the note is left exactly as
+       it was.
 5. **Validate.** Run validators (NonEmpty, MinWords, Unchanged where
    appropriate). On validator failure, fall back to original markdown
    and record reason. As in step 4 (no-rule case), validation failure
@@ -582,9 +591,15 @@ live in Joplin.
 - Update `docs/user-guide.md` workflow diagrams.
 
 ### Phase 5 — Markdown-only fallback
-- `markdown_only` rule application in `HeuristicCleaner` for the path
-  where `SourceURL` is empty or `FetchHTML` errors.
-- Tests for both branches.
+- `markdown_only` rule application in `HeuristicCleaner` for the
+  fetch-failed path: `SourceURL` is set (so `ruleSet.Match` resolves a
+  rule by host) but `FetchHTML` returned an error and `HTML` is empty.
+- Source-less notes (`SourceURL == ""`) keep the pass-through path
+  added in Phase 2 — they are not a `markdown_only` case because no
+  host means no rule.
+- Tests: rule found + fetch failed → `markdown_only` applied; no rule
+  for host + fetch failed → pass-through with `no_rule`; source-less
+  note → pass-through with `no_source_url`.
 
 ### Phase 6 — Reddit handling
 - Rule for `www.reddit.com`: keep OP body + top comment. Likely needs
