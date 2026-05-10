@@ -189,11 +189,35 @@ it requires a transcript fetcher, not selector-based cleaning.
    `generate` no longer accepts `--noclean` at all. Scripts using it
    break in this release; this is intentional and documented in
    `docs/user-guide.md` and the changelog.
-9. **`all` keeps `--noclean`**: in `podcast all` the flag now means
-   "skip the `clean` step in the chain"; `generate` still runs, picking
-   up whatever is already cleaned (lenient by default). `--noclean`
-   is preserved on `all` to preserve the existing CLI contract for that
-   command.
+9. **`podcast all` chain semantics**: the chain is
+   `clean → generate → feed → publish`. By default, `all` invokes
+   `generate` with `--cleaned-only=true` so audio is produced **only**
+   for notes the cleaner actually wrote back. Notes that the cleaner
+   left untouched (`no_rule`, `no_source_url`, `keep_no_match`,
+   validation failure, forced-re-clean abort, fetch failure with no
+   rule, etc.) are silently skipped by `generate` for that run; the
+   user fixes them with `podcast clean --interactive` (or by adding a
+   rule, or by re-running once the source URL is reachable) and
+   re-runs `all`.
+
+   Two flags on `podcast all` adjust the chain:
+   - `--noclean`: skip the `clean` step entirely. `generate` still
+     runs in cleaned-only mode by default, so notes already tagged
+     `podcast:cleaned` from earlier runs are processed and the rest
+     are skipped.
+   - `--include-uncleaned`: invert generate's selection so that every
+     `podcast:queued` note is processed (cleaned + uncleaned mix),
+     reproducing the old all-in-one behaviour for users who want
+     audio out of every queued note even when cleaning failed. The
+     warning per uncleaned note from `lenient`-style behaviour is
+     emitted as before.
+
+   The two flags compose: `all --noclean --include-uncleaned` skips
+   cleaning and feeds every queued note to TTS. `--noclean` alone
+   skips cleaning but still filters to already-cleaned notes.
+
+   `--noclean` is preserved on `all` to honour the existing CLI
+   contract for that command.
 
 ## Architecture
 
@@ -699,11 +723,26 @@ live in Joplin.
   `runGenerateAssets` and `runGenerate`. Keep `internal/fetcher` itself
   (still used by `cmd/clean.go`) and its config keys (no breaking
   config changes).
-- Update `cmd/all.go`: chain becomes `clean → generate → feed → publish`;
-  `--noclean` skips the `clean` step (semantics now meaningful).
+- Update `cmd/all.go`:
+  - Chain becomes `clean → generate → feed → publish`.
+  - **`generate` is invoked with `--cleaned-only=true` by default**,
+    so notes the cleaner left uncleaned for any reason (`no_rule`,
+    `no_source_url`, `keep_no_match`, validation failure, forced-
+    re-clean abort) do not produce audio in the same run.
+  - `--noclean`: skip the `clean` step. Selection stays cleaned-only
+    by default.
+  - `--include-uncleaned`: pass `--cleaned-only=false` to `generate`.
+    Reproduces the pre-rewire behaviour of taking every queued note
+    through TTS regardless of cleaning state.
+  - The two flags compose; both are pure selection knobs on the
+    chain, never on the cleaner itself.
 - Update tests: remove fetcher assertions from generate tests; add
   selection-flag coverage (mix mode warns; cleaned-only mode skips
-  uncleaned silently); add `all --noclean` end-to-end test.
+  uncleaned silently); add `all` end-to-end tests for each of
+  `[default]`, `--noclean`, `--include-uncleaned`,
+  `--noclean --include-uncleaned`. The default test asserts that a
+  note left uncleaned by `clean` (e.g. `no_rule`) does not appear in
+  the generated episode list.
 - Update `docs/user-guide.md` workflow diagrams.
 
 ### Phase 5 — Markdown-only fallback
@@ -824,14 +863,24 @@ User-visible CLI changes, in the order they land:
   user-guide makes this prominent and documents `--backup` and
   `cleaner.save_artifacts` as the two backup options.
 - **Phase 4**: `podcast generate` no longer fetches source URLs. The
-  new `--cleaned-only` flag (default `false`) selects which notes feed
-  the run: default processes every `podcast:queued` note (mix of
-  cleaned and uncleaned, warning per uncleaned note); `--cleaned-only`
-  filters to notes tagged both `podcast:queued` and `podcast:cleaned`.
+  new `--cleaned-only` flag (default `false` for the standalone
+  command) selects which notes feed the run: default processes every
+  `podcast:queued` note (mix of cleaned and uncleaned, warning per
+  uncleaned note); `--cleaned-only` filters to notes tagged both
+  `podcast:queued` and `podcast:cleaned`.
+
   `podcast all` semantics change to `clean → generate → feed →
-  publish`; `--noclean` skips the `clean` step. This is the largest
-  behavioural shift; the changelog and user-guide flag it as a breaking
-  change.
+  publish`. The chain invokes `generate --cleaned-only=true` **by
+  default** so audio is produced only for notes the cleaner actually
+  wrote back; notes the cleaner left uncleaned (no rule, no source
+  URL, keep_no_match, validation failure, forced-re-clean abort) are
+  silently skipped for that run. `--noclean` on `all` skips the clean
+  step (selection stays cleaned-only by default). New on `all`:
+  `--include-uncleaned` flips generate's selection to take every
+  queued note, restoring the pre-rewire behaviour for users who want
+  audio out of every queued note regardless of cleaning state. The
+  two flags compose. This is the largest behavioural shift; the
+  changelog and user-guide flag it as a breaking change.
 
 Config changes:
 
@@ -845,11 +894,19 @@ Config changes:
 - The LLM endpoint, if set, is simply unused until the future
   region-summarisation feature wires it back in.
 
-Workflow recommendation in the user-guide post-Phase-4: run
-`podcast clean --queued` once before each `podcast generate`, or use
-`podcast all`, which chains both. There is no one-shot setting on
-`generate` itself — `generate` is intentionally a pure consumer with
-no cleaning knobs, no fetcher, and no inline write-backs.
+Workflow recommendation in the user-guide post-Phase-4: use
+`podcast all`. By default it cleans the queue, then generates audio
+only for notes the cleaner actually wrote back; uncleaned notes
+(`no_rule`, `no_source_url`, `keep_no_match`, validation failure,
+forced-re-clean abort) are surfaced in the clean log and skipped by
+`generate`. The user fixes them via `podcast clean --interactive` or
+by adding a rule, then re-runs `all`. To produce audio for every
+queued note regardless of cleaning state, run
+`podcast all --include-uncleaned` (the closest equivalent to the
+pre-rewire behaviour). To run the steps separately, the equivalent
+is `podcast clean --queued && podcast generate --cleaned-only`.
+`generate` itself remains a pure consumer with no cleaning knobs,
+no fetcher, and no inline write-backs.
 
 ## Open items
 
