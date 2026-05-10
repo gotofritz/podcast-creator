@@ -97,9 +97,23 @@ it requires a transcript fetcher, not selector-based cleaning.
    handles cross-device sync; no local cache layer.
 
    Backup behaviour:
-   - **Default: no backup.** The original clipped body is overwritten in
-     place. This matches the user's intent that the cleaned note is the
-     working copy from then on.
+   - **Default: no backup.** For HTML cleans (fetch succeeded, rule
+     applied to fetched HTML), the original clipped body is overwritten
+     in place. The original is recoverable via re-clean (`--force` will
+     re-fetch the source URL).
+   - **Mandatory backup on the markdown-only path.** When the cleaner
+     applies `markdown_only` rules (fetch failed but the host has a
+     rule), `--backup` is **forced on** regardless of CLI flags or
+     config. Reason: the input to a markdown-only clean is the current
+     Joplin body, and overwriting it destroys the only copy of the raw
+     content — `--force` on a later run would re-fetch, but the fetch
+     already failed once and may keep failing, and the user cannot
+     refine the rule against the original input. Forcing the backup
+     keeps the raw body recoverable in Joplin (synced across devices)
+     for free. The backup is named, tagged, and linked exactly as for
+     opt-in backups (see next bullet). The user is informed in the
+     log line that a backup was created because the path was
+     markdown-only.
    - **`--backup` flag** on `podcast clean`: before the overwrite, the
      cleaner creates a duplicate Joplin note in the same notebook with
      the original body verbatim, the title prefixed `[raw] `, and tagged
@@ -124,7 +138,9 @@ it requires a transcript fetcher, not selector-based cleaning.
      `--force` is passed. With `--force`, the cleaner re-fetches the
      source URL fresh (the current Joplin body is already cleaned and not
      suitable as input). `--force --backup` creates a new backup duplicate
-     each time.
+     each time. If a re-clean falls back to the markdown-only path
+     (re-fetch failed), the mandatory backup rule still applies, so the
+     pre-clean body is preserved before overwrite.
    - The `podcast:cleaned` tag is the source-of-truth signal that
      `generate` reads.
    - Dry-run mode (`--dry-run`) prints the unified diff between current
@@ -333,10 +349,20 @@ the cleaner. For each target note:
    and stop. Without `--dry-run`, no per-note prompt — the run is
    non-interactive by default; `--interactive` only triggers the rule
    bootstrap UI when no rule matches.
-7. **Backup (opt-in).** When `--backup` is set, create a duplicate Joplin
-   note with the original body, title `[raw] <original title>`,
-   notebook = original notebook, tag `podcast:raw-backup`. Record the
-   backup note ID on the cleaned note (mechanism per Decision 7).
+7. **Backup (opt-in or forced).** Create a duplicate Joplin note with
+   the original body, title `[raw] <original title>`, notebook = original
+   notebook, tag `podcast:raw-backup`. Record the backup note ID on the
+   cleaned note (mechanism per Decision 7). The duplicate is created
+   when **either** of these holds:
+   - `--backup` is set (or `cleaner.backup_default: true`), **or**
+   - the cleaner used the markdown-only path in step 4 (rule matched
+     by host but `HTML` was empty because the fetch failed). This is
+     mandatory because overwriting consumes the only copy of the raw
+     body the cleaner had — `--force` cannot recover it on a later run
+     if the fetch keeps failing.
+
+   The log line for a forced backup states the reason
+   (`backup forced: markdown-only path`).
 8. **Write back to Joplin.** PUT the cleaned body to the source note via
    the Joplin REST API. Add the `podcast:cleaned` tag. The note remains
    tagged `podcast:queued` (or whatever it had); this is purely additive.
@@ -597,9 +623,19 @@ live in Joplin.
 - Source-less notes (`SourceURL == ""`) keep the pass-through path
   added in Phase 2 — they are not a `markdown_only` case because no
   host means no rule.
-- Tests: rule found + fetch failed → `markdown_only` applied; no rule
-  for host + fetch failed → pass-through with `no_rule`; source-less
-  note → pass-through with `no_source_url`.
+- **Force backup on the markdown-only path** in `cmd/clean.go`. The
+  cleaner's `Result` carries which path was taken (HTML vs
+  markdown-only) so the command layer can promote `--backup` to true
+  for that note even when the user did not pass it. Behaviour
+  documented in Decision 7 and the user-guide.
+- Tests: rule found + fetch failed → `markdown_only` applied **and**
+  Joplin duplicate created (regardless of `--backup`); rule found +
+  fetch failed + `--backup` already true → still one duplicate, log
+  notes the path; no rule for host + fetch failed → pass-through with
+  `no_rule`, no overwrite, no backup; source-less note → pass-through
+  with `no_source_url`, no overwrite, no backup;
+  `--force` re-clean falling back to markdown-only → backup still
+  forced, second duplicate created.
 
 ### Phase 6 — Reddit handling
 - Rule for `www.reddit.com`: keep OP body + top comment. Likely needs
