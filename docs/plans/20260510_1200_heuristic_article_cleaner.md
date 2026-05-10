@@ -41,14 +41,28 @@ it requires a transcript fetcher, not selector-based cleaning.
 1. **Stage**: HTML primary (refetch + goquery selectors → HTML→Markdown
    conversion), Markdown fallback when `note.SourceURL` is empty or the fetch
    fails.
-2. **Rules location**: per-domain YAML files. Rule directory resolved by
-   precedence:
-   1. `cleaner.rules_dir` config key (explicit override)
-   2. Directory containing the loaded `config.local.yaml` (or `config.yaml`)
-      under a `rules/` subdir
-   3. `$XDG_CONFIG_HOME/podcast-creator/rules/` (fallback to
-      `~/.config/podcast-creator/rules/`)
-   4. `rules/` shipped in the repo (illustrative example only)
+2. **Rules location**: per-domain YAML files, **merged across multiple
+   directories** (not single-dir precedence). Each rule file is keyed by its
+   `domain` field. The loader scans every directory in the search list and
+   builds one combined rule set; when the same `domain` key appears in
+   multiple directories, the entry from the **higher-precedence** directory
+   wins (full override of the rule, not a per-field merge — keeps semantics
+   simple and predictable). Search list, lowest precedence first:
+
+   1. **Shipped repo** `rules/` (illustrative examples; lowest precedence so
+      a user can always override)
+   2. **`$XDG_CONFIG_HOME/podcast-creator/rules/`** (fallback to
+      `~/.config/podcast-creator/rules/` when `XDG_CONFIG_HOME` unset)
+   3. **Directory beside the loaded user config** (`config.local.yaml` or
+      `config.yaml`) under a `rules/` subdir
+   4. **`cleaner.rules_dir`** config key, when set (highest precedence;
+      *prepended* to the list, never replaces it)
+
+   Effect: shipped examples ship; user-local rules override them; project
+   config sits between, and `cleaner.rules_dir` is the explicit "I want
+   these to win" hatch. Missing directories are skipped silently;
+   malformed YAML files are skipped with a logged warning. `config doctor`
+   prints the resolved list and the rule count contributed by each layer.
 3. **Unknown domain**: do not auto-clean. Log a warning suggesting
    `podcast clean --interactive <note>`. Generate proceeds with the original
    markdown so the run is never blocked.
@@ -169,16 +183,30 @@ Go regex (`regexp.MustCompile`), anchored as written.
 ```go
 type Rule struct { ... }                  // mirror of YAML schema
 type Set struct {
-    rules   []Rule
-    byHost  map[string]*Rule              // exact host → rule
+    rules    []Rule
+    byHost   map[string]*Rule             // exact host → effective rule
+    sources  map[string]string            // domain key → directory it came from
 }
-func Load(dir string) (*Set, error)       // reads *.yaml
-func (s *Set) Match(rawURL string) *Rule  // host + optional path_regex
+
+// Load reads *.yaml from each directory in dirs and merges into one Set.
+// dirs is ordered low → high precedence: when the same `domain` key
+// appears in multiple directories, the entry from the higher-precedence
+// directory replaces the earlier one wholesale (no per-field merging).
+// Missing directories are skipped. Malformed YAML files are skipped with
+// a logged warning so a single bad user rule cannot block generate.
+func Load(dirs []string) (*Set, error)
+
+// Match returns the effective rule for rawURL, or nil if no rule matches.
+// Resolution: exact host match first, then any rule whose match.hosts
+// contains the host, with optional path_regex narrowing.
+func (s *Set) Match(rawURL string) *Rule
 ```
 
-Multiple rule directories are merged in precedence order; later directories
-override by domain key. `Load` ignores files that fail to parse and logs
-the reason (cleaner must not block generate on a malformed user rule).
+The caller (`cmd/cleaner.go` factory) builds `dirs` in the precedence order
+defined in the Decisions section: shipped → XDG → config-adjacent →
+`cleaner.rules_dir`. The factory drops empty / unset entries before the
+call. `Set.sources` lets `config doctor` report which layer contributed
+each rule.
 
 ### Cleaning pipeline
 
@@ -247,15 +275,22 @@ type UI interface {
 
 ```yaml
 cleaner:
-  enabled: true               # master switch (default true if rules_dir resolvable)
-  rules_dir: ""               # explicit override; empty = auto-resolve
+  enabled: true               # master switch (default true when at least one rule layer is non-empty)
+  rules_dir: ""               # optional; when set, prepended to the search list as the highest-precedence layer (does not replace it)
   save_artifacts: false       # unchanged behaviour
 ```
 
+The full search list is built unconditionally; `cleaner.rules_dir` only
+adds a layer on top. `--noclean` short-circuits the cleaner regardless of
+how many rules loaded.
+
 `config doctor` reports:
-- which rules directory was resolved
-- how many rules loaded
-- per-queued-note: rule matched / "no rule" warning with host
+- the ordered list of rule directories (skipping ones that don't exist)
+- per directory: rule count and which `domain` keys it contributed
+- effective rule count after merge, plus any `domain` keys overridden by a
+  higher-precedence layer
+- per-queued-note: rule matched (and which layer) / "no rule" warning with
+  host
 
 ## Phases (TDD per AGENTS.md)
 
