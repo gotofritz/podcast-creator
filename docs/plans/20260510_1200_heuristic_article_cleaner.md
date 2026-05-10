@@ -265,9 +265,22 @@ heuristic work, the LLM cleaner is removed from the active path so the
 codebase reflects the new direction and `generate` no longer attempts a
 cleaning step that does not work in practice.
 
+The fetcher path (`fetcher.enabled`, `note.SourceURL` refetch) is **not**
+touched in this phase. It stays exactly as shipped; only the LLM cleaning
+step that runs after fetch is removed. After Phase 1 the pipeline is:
+
+```
+note → (fetcher.Fetch when SourceURL set) → markdown.Parse → TTS
+```
+
+i.e. the same as today minus the cleaner step. Phase 2 then attaches the
+heuristic cleaner between fetch and `markdown.Parse`.
+
 - Remove the LLM cleaner construction and `cleanerAdapter` wiring from
-  `cmd/generate.go`, `cmd/all.go`, and `cmd/cleaner.go`. The pipeline
-  reverts to "Joplin body → markdown.Parse → TTS" (the pre-#29 behaviour).
+  `cmd/generate.go`, `cmd/all.go`, and `cmd/cleaner.go`. Keep the fetcher
+  parameter and call site in `runGenerateAssets` unchanged — fetched HTML
+  is still used as the body input. The output of `fetcher.Fetch` flows
+  straight into `markdown.Parse` (no cleaner in between).
 - Leave `internal/cleaner/*` (`cleaner.go`, `llm.go`, `llm_test.go`,
   `noop.go`, `stats.go`, `validate.go` and their tests) intact and
   unreferenced by `cmd/`. The package is dormant, reserved for future
@@ -277,13 +290,17 @@ cleaning step that does not work in practice.
   config keys defined; `config doctor` either skips them or reports them as
   "reserved (not currently used)". `--noclean` flag is removed (it has no
   cleaner to disable until Phase 2 lands; reintroduced in Phase 2).
+- Leave `fetcher.*` config keys and behaviour untouched. No regression
+  in source-URL fetching.
 - Update `internal/markdown.ParseWithCleaner` callers to use plain
   `markdown.Parse` again. The helper itself is kept (still exercises the
   fallback path for tests) but no longer invoked from `cmd/`.
 - Update tests in `cmd/` and `internal/markdown` that asserted cleaner
-  invocation; coverage stays ≥ 85%.
-- Update `docs/user-guide.md` and `docs/developer-guide.md`: the cleaner
-  step is now absent; mark the LLM cleaner as a planned future feature.
+  invocation; coverage stays ≥ 85%. Fetcher tests stay as-is.
+- Update `docs/user-guide.md` and `docs/developer-guide.md`: drop the
+  cleaner step from pipeline diagrams and prose; the fetcher description
+  stays. Mark the LLM cleaner as a planned future feature
+  (region-summarisation).
 
 ### Phase 2 — HTML heuristic cleaner core
 - Create `internal/articlecleaner` package with `ArticleCleaner` interface,
