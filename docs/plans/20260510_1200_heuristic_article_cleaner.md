@@ -75,18 +75,41 @@ it requires a transcript fetcher, not selector-based cleaning.
    override an app rule, the user puts a file with the same `domain`
    in their `--rules-dir` directory.
 
-   Inside each directory, **a filename starting with `_` disables
-   the rule.** The loader skips `_*.yaml` entirely. This is the
-   standard "drop the underscore to enable" idiom and applies in
-   every layer, including the shipped one. Disabling is a rename,
-   no separate flag.
+   Inside each directory, **a filename starting with `_` is a
+   tombstone** that disables a rule for a given domain. The
+   tombstone's `domain:` field (or, if the file is empty/unreadable,
+   its basename minus the leading `_` and trailing `.yaml`) names
+   the domain it suppresses. Effects across the layered merge:
+
+   - The tombstone file itself never contributes a rule (no
+     selectors are read from it; an empty body is fine).
+   - During the low→high merge, encountering a tombstone for domain
+     `D` **removes any rule for `D`** that earlier (lower-precedence)
+     layers contributed and **prevents later layers from
+     contributing** their `D` rule unless that later layer carries
+     its own non-tombstone `D.yaml`. In other words: a tombstone
+     masks `D` at its own layer and below; a higher layer can
+     re-enable by shipping a regular `D.yaml`.
+   - This makes the standard "drop the underscore to enable" idiom
+     work both within a directory (rename `_D.yaml` → `D.yaml`) and
+     across layers (a `_D.yaml` in `~/.podcast/rules/` suppresses a
+     `D.yaml` shipped in `<dir-of-loaded-config>/rules/`).
 
    Loader behaviour: build one combined rule set by walking the
-   list from lowest to highest, replacing on conflict. Malformed
-   YAML files are skipped with a logged warning so a single bad
+   list from lowest to highest. For each layer, first apply that
+   layer's tombstones (drop suppressed domains from the in-progress
+   set and mark them masked), then merge that layer's regular files
+   (overriding earlier layers' rules per Decision 2). A regular
+   rule for a previously-masked domain at the **current or higher**
+   layer clears the mask and contributes normally; a regular rule
+   at a lower layer that the merge already passed has no second
+   chance.
+
+   Malformed YAML is skipped with a logged warning so a single bad
    file cannot block `clean`. `config doctor` prints the resolved
-   list and the rule count contributed by each layer, plus any
-   `_`-disabled files it ignored.
+   list and per-layer rule count, plus any tombstones and which
+   domain each one masks (and which layer's rule it suppressed, if
+   any).
 3. **Repairable rule failures**: do not auto-clean. The cleaner
    leaves the note unmodified (no `podcast:cleaned` tag, no body
    overwrite) and logs a warning that names the failure reason and
@@ -906,13 +929,28 @@ live in Joplin.
   include a `rules/` directory. User-guide schema examples are
   inline; tests use fixtures under
   `internal/articlecleaner/testdata/`.
-- The rules loader scans each user-supplied directory and skips
-  files whose basename starts with `_`. Tests cover an enabled file
-  (`example.com.yaml`), a disabled sibling (`_example.com.yaml`)
-  and a disabled file with no enabled counterpart — the disabled
-  file never contributes a rule. `config doctor` lists disabled
-  files separately so the user can see what is parked but not
-  active.
+- The rules loader treats `_<name>.yaml` as a **tombstone** that
+  masks the named domain across the layered merge (per Decision 2).
+  The tombstone file itself never contributes selectors (an empty
+  body is acceptable). Tests cover:
+  - enabled-only file (`example.com.yaml`) → loads normally;
+  - tombstone with no other layer carrying that domain → no
+    contribution; `config doctor` lists the tombstone;
+  - tombstone in higher layer + enabled in lower layer →
+    lower-layer rule is masked, no rule for that domain in the
+    effective set;
+  - tombstone in lower layer + enabled in higher layer →
+    higher-layer rule clears the mask and contributes;
+  - tombstone in same directory as enabled-with-the-same-domain
+    file → the tombstone wins for that layer (the enabled
+    sibling is treated as if removed; users wanting to keep both
+    must pick one), with a logged warning so the conflict is not
+    silent;
+  - tombstone whose `domain:` field disagrees with the basename →
+    the `domain:` field wins (basename is only used as a fallback
+    when the file is empty/unreadable).
+  `config doctor` lists tombstones with the domain each one masks
+  and the layer that produced the now-suppressed rule, if any.
 - The rules-directory factory builds `dirs` in the canonical order
   (`~/.podcast/rules/` → `<dir-of-loaded-config>/rules/` →
   `--rules-dir` / `cleaner.rules_dir`), reading the loaded config
