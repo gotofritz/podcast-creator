@@ -116,10 +116,25 @@ it requires a transcript fetcher, not selector-based cleaning.
      markdown-only.
    - **`--backup` flag** on `podcast clean`: before the overwrite, the
      cleaner creates a duplicate Joplin note in the same notebook with
-     the original body verbatim, the title prefixed `[raw] `, and tagged
-     `podcast:raw-backup`. The link from cleaned → backup is recorded
-     as a single-line **HTML comment appended at the end of the cleaned
-     body**, of the exact form:
+     the original body verbatim, the title prefixed `[raw] `, and a
+     **scrubbed tag set**. The duplicate carries exactly one tag,
+     `podcast:raw-backup`. All workflow tags are stripped from the
+     duplicate so it never re-enters any pipeline:
+     - `podcast:queued` is stripped — backups must not be re-cleaned.
+     - `podcast:cleaned` is stripped — backups must not be picked up
+       by `generate`.
+     - `podcast:published` is stripped — backups must not appear in
+       feed or publish runs.
+     - Any other configured workflow tag (the values of
+       `cleaner.cleaned_tag`, `cleaner.raw_backup_tag`, plus the
+       existing select/queued/published tag names from the Joplin
+       client config) is stripped.
+     - **Non-workflow tags on the source are preserved** verbatim
+       (user-organisation tags, notebooks, etc.).
+
+     The link from cleaned → backup is recorded as a single-line
+     **HTML comment appended at the end of the cleaned body**, of the
+     exact form:
 
      ```
      <!-- podcast:raw-backup-id=<backup-note-id> -->
@@ -429,10 +444,16 @@ the cleaner. For each target note:
    non-interactive by default; `--interactive` only triggers the rule
    bootstrap UI when no rule matches.
 8. **Backup (opt-in or forced).** Create a duplicate Joplin note with
-   the original body, title `[raw] <original title>`, notebook = original
-   notebook, tag `podcast:raw-backup`. Record the backup note ID on the
-   cleaned note (mechanism per Decision 7). The duplicate is created
-   when **either** of these holds:
+   the original body, title `[raw] <original title>`, notebook =
+   original notebook, and a scrubbed tag set: every workflow tag
+   (`podcast:queued`, the configured `cleaner.cleaned_tag`, the
+   configured `cleaner.raw_backup_tag` itself, `podcast:published`,
+   plus the select/published tag names from the Joplin client config)
+   is stripped; non-workflow tags from the source are preserved; then
+   `podcast:raw-backup` (the configured `cleaner.raw_backup_tag`) is
+   added. Record the backup note ID on the cleaned note (mechanism
+   per Decision 7). The duplicate is created when **either** of these
+   holds:
    - `--backup` is set (or `cleaner.backup_default: true`), **or**
    - the cleaner used the markdown-only path in step 5 against a fresh
      raw body — i.e. a non-forced clean whose fetch failed but the host
@@ -693,9 +714,19 @@ live in Joplin.
   fallback for hosts without a precise root selector).
 - Add Joplin client methods needed by `clean`:
   `UpdateNoteBody(ctx, id, body string) error`,
-  `DuplicateNote(ctx, id, titlePrefix string) (newID string, err error)`
-  (used by `--backup`). Tests against the existing `httptest`-based
-  Joplin fake.
+  `DuplicateNote(ctx, id string, opts DuplicateOpts) (newID string, err error)`
+  where `DuplicateOpts` carries `TitlePrefix string`,
+  `StripTags []string` (workflow tag names to remove from the copy),
+  and `AddTags []string` (tags to add — typically just
+  `cleaner.raw_backup_tag`). Implementation copies body, parent
+  notebook, and source tags, then applies strip + add. Tests against
+  the existing `httptest`-based Joplin fake cover: source carrying
+  `podcast:queued`, `podcast:cleaned`, `podcast:published`, plus a
+  user tag → duplicate ends up with only the user tag plus
+  `podcast:raw-backup`; source carrying no workflow tags → duplicate
+  ends up with the user tags plus `podcast:raw-backup`; source
+  already tagged `podcast:raw-backup` (defensive) → duplicate has it
+  exactly once.
 - Ship `rules/en.wikipedia.org.yaml` as the shipped example.
 
 ### Phase 3 — `podcast clean` command
