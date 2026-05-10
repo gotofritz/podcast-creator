@@ -1279,3 +1279,118 @@ func TestRunConfigInit_NonInteractiveStillRefusesExistingFile(t *testing.T) {
 		t.Fatal("non-interactive mode must refuse existing file without --force")
 	}
 }
+
+// ── config init fetcher prompts ──────────────────────────────────────────────
+
+func TestRunConfigInit_NonInteractive_HasCommentedFetcherBlock(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	data, _ := os.ReadFile(dest)
+	if !strings.Contains(string(data), "# fetcher:") {
+		t.Errorf("non-interactive config should include commented fetcher block, got:\n%s", string(data))
+	}
+}
+
+func TestRunConfigInit_Interactive_PreservesFetcherWhenEnabled(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Write existing config with fetcher enabled.
+	existing := "podcast:\n  title: T\n  description: D\n  author: A\n  email: e@e.com\n  language: en\n  base_url: http://x.com\n  image_url: http://x.com/img.png\ntts:\n  provider: pocket-tts\n  url: http://localhost:8000\noutput:\n  dir: .\npublish:\n  branch: main\njoplin:\n  api_url: http://localhost:41184\n  api_token: \"\"\n  tag_queued: podcast:queued\n  tag_published: podcast:published\nfetcher:\n  enabled: true\n  timeout_secs: 45\n"
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Blanks for all prompts + cleaner (skip) + fetcher (EOF).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Fetcher == nil {
+		t.Fatal("fetcher section should be preserved when it existed in config")
+	}
+	if !cfg.Fetcher.Enabled {
+		t.Error("fetcher.enabled should be preserved as true")
+	}
+	if cfg.Fetcher.TimeoutSecs != 45 {
+		t.Errorf("fetcher.timeout_secs = %d, want 45", cfg.Fetcher.TimeoutSecs)
+	}
+}
+
+func TestRunConfigInit_Interactive_FetcherEnabled_WritesSection(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Blanks for main prompts, blank for cleaner endpoint, "y" for fetcher.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\ny\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Fetcher == nil {
+		t.Fatal("fetcher section should be present when user enabled it")
+	}
+	if !cfg.Fetcher.Enabled {
+		t.Error("fetcher.enabled should be true")
+	}
+}
+
+func TestRunConfigInit_Interactive_FetcherSkipped_OmitsSection(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Blanks for main prompts, blank for cleaner endpoint, "n" for fetcher.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\nn\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	if strings.Contains(string(data), "fetcher:") {
+		t.Errorf("fetcher section should be absent when user skipped it, got:\n%s", string(data))
+	}
+}

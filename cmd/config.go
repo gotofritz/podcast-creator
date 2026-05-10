@@ -52,6 +52,11 @@ joplin:
 #   model: ""                           # leave empty for llama-server; required for Ollama
 #   timeout_secs: 60
 #   max_input_chars: 120000             # 0 or omit to use the built-in default
+
+# fetcher:
+#   enabled: false                      # set to true to fetch HTML from note source URL
+#   timeout_secs: 30                    # HTTP fetch timeout; 0 = use built-in default (30s)
+#   user_agent: ""                      # "" = "podcast-creator/1.0"
 `
 
 // scaffoldGlobalOutputDir returns the absolute output path to embed in a global
@@ -335,6 +340,13 @@ type podcastConfig struct {
 	Publish publishFields  `yaml:"publish"`
 	Joplin  joplinFields   `yaml:"joplin"`
 	Cleaner *cleanerFields `yaml:"cleaner,omitempty"`
+	Fetcher *fetcherFields `yaml:"fetcher,omitempty"`
+}
+
+type fetcherFields struct {
+	Enabled     bool   `yaml:"enabled"`
+	TimeoutSecs int    `yaml:"timeout_secs,omitempty"`
+	UserAgent   string `yaml:"user_agent,omitempty"`
 }
 
 type cleanerFields struct {
@@ -516,6 +528,8 @@ outer:
 	}
 	// Cleaner prompts are optional; EOF here means "skip" rather than an error.
 	cfg.Cleaner = promptCleanerConfig(scanner, cfg.Cleaner)
+	// Fetcher prompts are optional; EOF means "keep existing / skip".
+	cfg.Fetcher = promptFetcherConfig(scanner, cfg.Fetcher)
 	return marshalConfig(cfg)
 }
 
@@ -569,6 +583,34 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 		}
 	}
 	return &cleanerFields{Endpoint: endpoint, Model: model}
+}
+
+// promptFetcherConfig asks whether to enable source-URL fetching.
+// existing is shown as the default when non-nil. EOF is treated as "keep
+// existing / skip" so callers that pipe only enough input for earlier prompts
+// do not see an error.
+func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetcherFields {
+	defaultVal := "N"
+	if existing != nil && existing.Enabled {
+		defaultVal = "y"
+	}
+	fmt.Printf("Enable source URL fetching? (y/N) [%s]: ", defaultVal)
+	if !scanner.Scan() {
+		return existing // EOF → keep existing
+	}
+	answer := strings.ToLower(strings.TrimSpace(scanner.Text()))
+	if answer == "" {
+		answer = strings.ToLower(defaultVal)
+	}
+	if answer == "y" {
+		f := &fetcherFields{Enabled: true}
+		if existing != nil {
+			f.TimeoutSecs = existing.TimeoutSecs
+			f.UserAgent = existing.UserAgent
+		}
+		return f
+	}
+	return nil
 }
 
 func marshalConfig(cfg podcastConfig) (string, error) {
