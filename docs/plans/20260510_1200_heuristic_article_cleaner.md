@@ -231,12 +231,16 @@ type ArticleCleaner interface {
 }
 ```
 
-Naming differs from `internal/cleaner.Cleaner` deliberately to keep the two
-worlds isolated. `cmd/generate.go` calls only `ArticleCleaner`; the LLM
-`Cleaner` is no longer constructed in this command. The
-`internal/markdown.ParseWithCleaner` helper is replaced by either inlining
-the cleaner call in `cmd/generate.go` or adding a similar helper that takes
-an `ArticleCleaner`.
+Naming differs from `internal/cleaner.Cleaner` deliberately to keep the
+two worlds isolated. `ArticleCleaner` is called only from `cmd/clean.go`;
+`cmd/generate.go` does not import `internal/articlecleaner` at all and
+does not invoke any cleaner. The LLM `Cleaner` is no longer constructed
+in either command. `internal/markdown.ParseWithCleaner` is dropped from
+the call path: `cmd/clean.go` invokes `ArticleCleaner` directly and
+writes the result to Joplin; `cmd/generate.go` reads the persisted note
+body and calls plain `markdown.Parse`. The helper itself remains in the
+package only to keep the dormant test scaffolding compiling and is not
+referenced from any command.
 
 ### Rule schema
 
