@@ -274,7 +274,10 @@ match:
     - www.pyimagesearch.com
   path_regex: ""               # optional; matches URL path
 html:
-  keep:                         # first selector that matches becomes the root
+  keep:                         # first selector that matches becomes the root.
+                                # If keep is empty: whole document is kept.
+                                # If keep is non-empty and NONE match:
+                                # explicit failure (no write, no tag).
     - "article.entry-content"
     - "main article"
   strip:                        # applied within the kept root
@@ -371,6 +374,16 @@ the cleaner. For each target note:
      - If `in.HTML != ""` and `rule != nil`:
        a. Parse with goquery.
        b. Reduce document to the first matching `html.keep` selector.
+          - When `rule.html.keep` is empty, the whole document is kept.
+          - When `rule.html.keep` is non-empty but **no selector matches**,
+            this is an explicit cleaner failure: `UsedFallback=true`,
+            `FailureReason="keep_no_match"`, output = `in.Markdown`.
+            Log a warning naming the host and listing the
+            non-matching selectors so the user can refine the rule.
+            **No Joplin write, no tag set, no backup, no MD-fallback
+            attempt** — falling through to `markdown_only` against the
+            full HTML-derived text would be just as wrong as keeping
+            the entire page.
        c. Remove all `html.strip` selectors within.
        d. Convert to markdown via `JohannesKaufmann/html-to-markdown`.
        e. Apply `markdown_post` rules.
@@ -647,7 +660,13 @@ live in Joplin.
 - `internal/articlecleaner/heuristic.go`: HTML keep/strip + HTML→Markdown
   + `markdown_post`. Unit tests against captured fixtures for the top
   three article hosts (`pyimagesearch.com`, `simonwillison.net`,
-  `dev.to`).
+  `dev.to`). Additional unit tests cover the
+  `html.keep`-no-match failure path: a fixture whose DOM does not
+  contain any of the rule's `keep` selectors must produce
+  `UsedFallback=true`, `FailureReason="keep_no_match"`, no Joplin
+  write, no tag, and no backup. A second test confirms the
+  `keep`-empty case still keeps the whole document (intentional
+  fallback for hosts without a precise root selector).
 - Add Joplin client methods needed by `clean`:
   `UpdateNoteBody(ctx, id, body string) error`,
   `DuplicateNote(ctx, id, titlePrefix string) (newID string, err error)`
