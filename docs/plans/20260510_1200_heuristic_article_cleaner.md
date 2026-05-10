@@ -64,8 +64,10 @@ it requires a transcript fetcher, not selector-based cleaning.
    malformed YAML files are skipped with a logged warning. `config doctor`
    prints the resolved list and the rule count contributed by each layer.
 3. **Unknown domain**: do not auto-clean. Log a warning suggesting
-   `podcast clean --interactive <note>`. Generate proceeds with the original
-   markdown so the run is never blocked.
+   `podcast clean --interactive <note>`. The cleaner leaves the note
+   unmodified (no `podcast:cleaned` tag set, no body overwrite). Generate's
+   behaviour against an uncleaned note is governed by the cleaned-mode
+   selector (decision 7).
 4. **Interactive UI**: three modes selectable per invocation:
    `--ui=lines` (numbered ranges), `--ui=tui` (Bubble Tea), `--ui=editor`
    (`$EDITOR` + diff). Default `lines` (no extra deps).
@@ -78,11 +80,61 @@ it requires a transcript fetcher, not selector-based cleaning.
    block for a future use case (summarising selected regions of an article
    — e.g. compressing code blocks that TTS reads poorly). To avoid touching
    working code, the heuristic cleaner uses its own dedicated interface and
-   types rather than migrating the existing `Cleaner` interface. `--noclean`
-   flag is kept; it now suppresses heuristic cleaning.
+   types rather than migrating the existing `Cleaner` interface.
 6. **Shipped rules**: a single illustrative rule file in `rules/` (e.g.
    `en.wikipedia.org.yaml`). User-specific rules live in user dirs and are
    not committed.
+7. **Command split + persistence**: cleaning is its own subcommand,
+   `podcast clean`. It is **not** invoked from inside `podcast generate`.
+   Cleaned content is persisted by **overwriting the source note body in
+   Joplin** via the REST API and tagging the note `podcast:cleaned`. Joplin
+   handles cross-device sync; no local cache layer.
+
+   Backup behaviour:
+   - **Default: no backup.** The original clipped body is overwritten in
+     place. This matches the user's intent that the cleaned note is the
+     working copy from then on.
+   - **`--backup` flag** on `podcast clean`: before the overwrite, the
+     cleaner creates a duplicate Joplin note in the same notebook with
+     the original body verbatim, the title prefixed `[raw] `, and tagged
+     `podcast:raw-backup`. The link from cleaned → backup is recorded by
+     storing the backup note's ID in a small marker line at the bottom
+     of the cleaned body's metadata block (or as an additional tag like
+     `podcast:raw-backup-id-<id>` — exact form decided in Phase 2). This
+     keeps the source-of-truth in Joplin and inherits Joplin sync.
+   - `cleaner.save_artifacts` (existing local-FS behaviour) is unchanged
+     and orthogonal to `--backup`; either, both, or neither may be in
+     effect on a given run.
+   - Re-cleaning a note already tagged `podcast:cleaned` is a no-op unless
+     `--force` is passed. With `--force`, the cleaner re-fetches the
+     source URL fresh (the current Joplin body is already cleaned and not
+     suitable as input). `--force --backup` creates a new backup duplicate
+     each time.
+   - The `podcast:cleaned` tag is the source-of-truth signal that
+     `generate` reads.
+   - Dry-run mode (`--dry-run`) prints the unified diff between current
+     body and proposed cleaned body; no Joplin write, no tag change, no
+     backup.
+8. **`generate` cleaned-mode selector**: a new flag `--cleaned-mode`
+   (config key `generate.cleaned_mode`) controls how `generate` treats
+   notes that lack the `podcast:cleaned` tag. Three values:
+   - `lenient` (**default**): use the note body as-is and emit a
+     warning ("note X has no podcast:cleaned tag; using raw body").
+   - `strict`: skip the note and exit non-zero at the end of the run,
+     listing every uncleaned queued note.
+   - `auto`: invoke the cleaning pipeline inline (same code path as
+     `podcast clean`, including Joplin write-back) before continuing.
+     This rebuilds the previous all-in-one behaviour for users who want
+     it; opt-in only.
+
+   `generate` no longer accepts `--noclean` at all. Scripts using it
+   break in this release; this is intentional and documented in
+   `docs/user-guide.md` and the changelog.
+9. **`all` keeps `--noclean`**: in `podcast all` the flag now means
+   "skip the `clean` step in the chain"; `generate` still runs, picking
+   up whatever is already cleaned (lenient by default). `--noclean`
+   is preserved on `all` to preserve the existing CLI contract for that
+   command.
 
 ## Architecture
 
@@ -208,14 +260,21 @@ defined in the Decisions section: shipped → XDG → config-adjacent →
 call. `Set.sources` lets `config doctor` report which layer contributed
 each rule.
 
-### Cleaning pipeline
+### Cleaning pipeline (`podcast clean`)
 
-For each note in `cmd/generate.go`:
+`cmd/clean.go` is the only place cleaning runs (plus the inline reuse from
+`generate --cleaned-mode=auto`, which calls the same internal function).
+For each target note:
 
-1. If `note.SourceURL` is set, call `fetcher.FetchHTML(ctx, url)` — returns
-   raw HTML, no Readability stripping.
-2. Build `Input{SourceURL, HTML, Markdown: note.Body}`.
-3. `HeuristicCleaner.Clean(ctx, in)`:
+1. **Skip-if-cleaned check.** If the note carries the `podcast:cleaned`
+   tag and `--force` is not set, skip with an info-level log line.
+2. **Fetch.** If `note.SourceURL` is set, call
+   `fetcher.FetchHTML(ctx, url)` — raw HTML, no Readability. On
+   `--force`, fetch is mandatory (the existing body is already cleaned).
+   On a non-forced first clean, fetch is best-effort: failure means the
+   markdown-only path runs against `note.Body`.
+3. **Build input.** `Input{SourceURL, HTML, Markdown: note.Body}`.
+4. **Heuristic clean.** `HeuristicCleaner.Clean(ctx, in)`:
    - `rule := ruleSet.Match(in.SourceURL)`
    - If `in.HTML != ""` and `rule != nil`:
      a. Parse with goquery.
@@ -225,12 +284,50 @@ For each note in `cmd/generate.go`:
      e. Apply `markdown_post` rules.
    - Else if `in.HTML == ""` and `rule != nil`:
      Apply `markdown_only` rules to `in.Markdown`.
-   - Else (no rule): `UsedFallback=true`, `FailureReason="no_rule"`, output =
-     `in.Markdown`. Log a warning naming the host and pointing at
-     `podcast clean --interactive`.
-4. Run validators (NonEmpty, MinWords, Unchanged where appropriate). On
-   validator failure, fall back to original markdown and record reason.
-5. Save artifacts (`{slug}.raw.md`, `{slug}.cleaned.md`) when configured.
+   - Else (no rule): `UsedFallback=true`, `FailureReason="no_rule"`,
+     output = `in.Markdown`. Log a warning naming the host and pointing
+     at `podcast clean --interactive`. **No Joplin write, no tag set** —
+     the note is left exactly as it was.
+5. **Validate.** Run validators (NonEmpty, MinWords, Unchanged where
+   appropriate). On validator failure, fall back to original markdown
+   and record reason. As in step 4 (no-rule case), validation failure
+   means **no write, no tag**.
+6. **Diff and confirm.** When `--dry-run` is set, print the unified diff
+   and stop. Without `--dry-run`, no per-note prompt — the run is
+   non-interactive by default; `--interactive` only triggers the rule
+   bootstrap UI when no rule matches.
+7. **Backup (opt-in).** When `--backup` is set, create a duplicate Joplin
+   note with the original body, title `[raw] <original title>`,
+   notebook = original notebook, tag `podcast:raw-backup`. Record the
+   backup note ID on the cleaned note (mechanism per Decision 7).
+8. **Write back to Joplin.** PUT the cleaned body to the source note via
+   the Joplin REST API. Add the `podcast:cleaned` tag. The note remains
+   tagged `podcast:queued` (or whatever it had); this is purely additive.
+9. **Save local artifacts.** When `cleaner.save_artifacts` is true,
+   write `<output.dir>/raw/<note-id>.md` (pre-clean body) and
+   `<output.dir>/cleaned/<note-id>.md` (post-clean body) for offline
+   inspection. Independent of `--backup`.
+
+### Generate pipeline (`podcast generate`)
+
+`cmd/generate.go` no longer calls the cleaner. For each queued note:
+
+1. Read the note from Joplin (body, tags).
+2. Look at `--cleaned-mode` (default from `generate.cleaned_mode`,
+   default value `lenient`):
+   - `lenient`: if note lacks `podcast:cleaned`, log a warning and
+     continue using `note.Body` as-is.
+   - `strict`: if note lacks `podcast:cleaned`, record the note ID for
+     the run summary and skip it; exit non-zero at the end of the run
+     with the list of skipped notes.
+   - `auto`: if note lacks `podcast:cleaned`, invoke the same cleaning
+     function used by `cmd/clean.go` (steps 2–9 above) inline; then
+     proceed.
+3. `markdown.Parse(note.Body)` → article struct.
+4. TTS as before.
+
+The fetcher is no longer called from `generate`. Fetch happens only
+inside `clean`, since the result is already persisted in Joplin.
 
 ### Interactive command
 
@@ -277,12 +374,21 @@ type UI interface {
 cleaner:
   enabled: true               # master switch (default true when at least one rule layer is non-empty)
   rules_dir: ""               # optional; when set, prepended to the search list as the highest-precedence layer (does not replace it)
-  save_artifacts: false       # unchanged behaviour
+  save_artifacts: false       # write <output.dir>/raw/<id>.md and cleaned/<id>.md alongside the run; orthogonal to --backup
+  backup_default: false       # default value of --backup on `podcast clean`; CLI flag still wins per-invocation
+  cleaned_tag: "podcast:cleaned"      # tag set on the source note after a successful clean
+  raw_backup_tag: "podcast:raw-backup" # tag set on the duplicate Joplin note when --backup is used
+
+generate:
+  cleaned_mode: "lenient"     # one of lenient | strict | auto; CLI --cleaned-mode wins per-invocation
 ```
 
-The full search list is built unconditionally; `cleaner.rules_dir` only
-adds a layer on top. `--noclean` short-circuits the cleaner regardless of
-how many rules loaded.
+The full rule-directory search list is built unconditionally;
+`cleaner.rules_dir` only adds a layer on top of it.
+
+Tag names are configurable so users with conflicting tag schemes can adapt;
+defaults match the existing `podcast:queued` / `podcast:published`
+convention.
 
 `config doctor` reports:
 - the ordered list of rule directories (skipping ones that don't exist)
@@ -291,25 +397,29 @@ how many rules loaded.
   higher-precedence layer
 - per-queued-note: rule matched (and which layer) / "no rule" warning with
   host
+- per-queued-note: whether `podcast:cleaned` is set, so the user can see
+  what `generate` will do under each `cleaned_mode`
 
 ## Phases (TDD per AGENTS.md)
 
-### Phase 1 — Unwire the LLM cleaner from the pipeline (first commit)
-The LLM article cleaner branch has already been merged to `main`. Before any
-heuristic work, the LLM cleaner is removed from the active path so the
-codebase reflects the new direction and `generate` no longer attempts a
-cleaning step that does not work in practice.
+### Phase 1 — Unwire the LLM cleaner from `generate` and `all` (first commit)
+The LLM article cleaner branch has already been merged to `main`. Before
+introducing the new architecture, the LLM cleaner is removed from
+`generate` and `all`. This is purely subtractive: the fetcher path and
+all `internal/cleaner/*` code stay in tree.
 
 The fetcher path (`fetcher.enabled`, `note.SourceURL` refetch) is **not**
-touched in this phase. It stays exactly as shipped; only the LLM cleaning
-step that runs after fetch is removed. After Phase 1 the pipeline is:
+touched in this phase. Fetcher behaviour in `generate` is preserved
+exactly as shipped; only the LLM cleaning step that runs after fetch is
+removed. After Phase 1 the `generate` pipeline is:
 
 ```
 note → (fetcher.Fetch when SourceURL set) → markdown.Parse → TTS
 ```
 
-i.e. the same as today minus the cleaner step. Phase 2 then attaches the
-heuristic cleaner between fetch and `markdown.Parse`.
+i.e. the same as today minus the cleaner step. Phase 2 introduces the
+`clean` command and shifts fetch out of `generate` once cleaned bodies
+live in Joplin.
 
 - Remove the LLM cleaner construction and `cleanerAdapter` wiring from
   `cmd/generate.go`, `cmd/all.go`, and `cmd/cleaner.go`. Keep the fetcher
@@ -323,8 +433,17 @@ heuristic cleaner between fetch and `markdown.Parse`.
 - Keep `cleaner.endpoint` / `cleaner.model` / `cleaner.timeout_secs` /
   `cleaner.max_input_chars` / `cleaner.system_prompt` / `cleaner.save_artifacts`
   config keys defined; `config doctor` either skips them or reports them as
-  "reserved (not currently used)". `--noclean` flag is removed (it has no
-  cleaner to disable until Phase 2 lands; reintroduced in Phase 2).
+  "reserved (not currently used)".
+- **`--noclean` on `generate`**: removed in this phase. This is a
+  deliberate CLI break. Without a cleaner step in `generate`, the flag
+  has nothing to disable, and Phase 2 re-shapes `generate` around a
+  different concept (`--cleaned-mode`). Document the break in the
+  changelog and `docs/user-guide.md`.
+- **`--noclean` on `all`**: kept and remains a no-op in this phase
+  (there is no clean step to skip yet). The flag's semantics are
+  redefined in Phase 2 ("skip the `clean` step in the chain"). Keeping
+  it registered avoids a transient CLI break that would otherwise be
+  re-paved one commit later.
 - Leave `fetcher.*` config keys and behaviour untouched. No regression
   in source-URL fetching.
 - Update `internal/markdown.ParseWithCleaner` callers to use plain
@@ -334,54 +453,94 @@ heuristic cleaner between fetch and `markdown.Parse`.
   invocation; coverage stays ≥ 85%. Fetcher tests stay as-is.
 - Update `docs/user-guide.md` and `docs/developer-guide.md`: drop the
   cleaner step from pipeline diagrams and prose; the fetcher description
-  stays. Mark the LLM cleaner as a planned future feature
-  (region-summarisation).
+  stays. Note the `generate --noclean` removal. Mark the LLM cleaner as a
+  planned future feature (region-summarisation).
 
 ### Phase 2 — HTML heuristic cleaner core
-- Create `internal/articlecleaner` package with `ArticleCleaner` interface,
-  `Input`, `Result`, and `NoOpCleaner`.
+- Create `internal/articlecleaner` package with `ArticleCleaner`
+  interface, `Input`, `Result`, and `NoOpCleaner`.
 - `internal/articlecleaner/rules`: schema, loader, host matcher, tests.
-- `internal/fetcher`: add `FetchHTML`, tests with fixture server.
-- `internal/articlecleaner/heuristic.go`: HTML keep/strip + HTML→Markdown +
-  `markdown_post`. Unit tests against captured fixtures for the top three
-  article hosts (`pyimagesearch.com`, `simonwillison.net`, `dev.to`).
-- Wire the `ArticleCleaner` call into `cmd/generate.go` and `cmd/all.go`.
-- Reintroduce `--noclean` flag, now suppressing the heuristic cleaner.
+- `internal/fetcher`: add `FetchHTML` (raw HTML, no Readability), tests
+  with fixture server. Existing `Fetch` (text via Readability) stays for
+  any callers; this phase introduces the new method only.
+- `internal/articlecleaner/heuristic.go`: HTML keep/strip + HTML→Markdown
+  + `markdown_post`. Unit tests against captured fixtures for the top
+  three article hosts (`pyimagesearch.com`, `simonwillison.net`,
+  `dev.to`).
+- Add Joplin client methods needed by `clean`:
+  `UpdateNoteBody(ctx, id, body string) error`,
+  `DuplicateNote(ctx, id, titlePrefix string) (newID string, err error)`
+  (used by `--backup`). Tests against the existing `httptest`-based
+  Joplin fake.
 - Ship `rules/en.wikipedia.org.yaml` as the shipped example.
 
-### Phase 3 — Markdown fallback
-- `markdown_only` rule application.
-- Path when `SourceURL` empty or `FetchHTML` errors.
+### Phase 3 — `podcast clean` command
+- New `cmd/clean.go` Cobra command. Flags: `--queued | <note-id>`,
+  `--force`, `--backup`, `--dry-run`, `--save-artifacts` (overrides
+  config), `--interactive`, `--ui=lines|tui|editor`.
+- Implement the cleaning pipeline as described in the
+  "Cleaning pipeline (`podcast clean`)" section: skip-if-cleaned, fetch,
+  heuristic clean, validate, optional backup, Joplin write-back, tag,
+  optional local artifacts.
+- Reuse the same internal function for `generate --cleaned-mode=auto`.
+- Tests: end-to-end against the Joplin fake covering: first clean,
+  re-clean without `--force` (no-op), `--force` (re-fetches), `--backup`
+  (duplicate created), `--dry-run` (no writes), no-rule (no tag).
+
+### Phase 4 — `podcast generate` rewired around cleaned bodies
+- Add `--cleaned-mode=lenient|strict|auto` flag plus
+  `generate.cleaned_mode` config key (default `lenient`).
+- Implement the three modes per the "Generate pipeline" section.
+- **Remove the fetcher call from `runGenerateAssets`.** Fetch is now
+  exclusively a `clean` concern; once a note is cleaned, its body in
+  Joplin is the input. Drop the `f fetcher.Fetcher` parameter from
+  `runGenerateAssets` and `runGenerate`. Keep `internal/fetcher` itself
+  (still used by `cmd/clean.go`) and its config keys (no breaking
+  config changes).
+- Update `cmd/all.go`: chain becomes `clean → generate → feed → publish`;
+  `--noclean` skips the `clean` step (semantics now meaningful).
+- Update tests: remove fetcher assertions from generate tests; add
+  cleaned-mode coverage; add `all --noclean` end-to-end test.
+- Update `docs/user-guide.md` workflow diagrams.
+
+### Phase 5 — Markdown-only fallback
+- `markdown_only` rule application in `HeuristicCleaner` for the path
+  where `SourceURL` is empty or `FetchHTML` errors.
 - Tests for both branches.
 
-### Phase 4 — Reddit handling
-- Rule for `www.reddit.com`: keep OP body + top comment. Likely needs the
-  JSON endpoint (`<url>.json`) rather than HTML; if so, add a small
-  Reddit-specific fetcher path.
+### Phase 6 — Reddit handling
+- Rule for `www.reddit.com`: keep OP body + top comment. Likely needs
+  the JSON endpoint (`<url>.json`) rather than HTML; if so, add a small
+  Reddit-specific fetcher path inside `clean` (does not affect the
+  generic `FetchHTML`).
 
-### Phase 5 — Interactive bootstrap
-- `cmd/clean.go` Cobra command.
-- `internal/cleaner/interactive` with three UI strategies behind one
-  interface.
+### Phase 7 — Interactive bootstrap
+- `internal/articlecleaner/interactive` with three UI strategies behind
+  one interface.
 - Selector derivation from marked DOM regions.
-- YAML writer that merges into existing rule file without losing comments
-  (use `yaml.v3` Node API).
+- YAML writer that merges into existing rule file without losing
+  comments (use `yaml.v3` Node API).
+- `--interactive` on `clean` triggers the UI when no rule matches the
+  host. After the user authors a rule, the cleaner re-runs against the
+  same note with the new rule, prints a diff, and (on accept) proceeds
+  with the normal write-back path.
 
-### Phase 6 — Polish
+### Phase 8 — Polish
 - Keep `internal/cleaner/*` as-is. Mark the package with a doc comment
-  noting it is reserved for future summarisation work and not part of the
-  default article-cleaning pipeline.
-- Keep `cleaner.endpoint` etc. config keys; document their current dormant
-  status in `docs/user-guide.md` and `config init --interactive`.
-- `config doctor`: rule-set summary and per-queued-note rule status. Drop
-  the previous "endpoint reachability" check from the default report (or
-  hide behind a flag).
+  noting it is reserved for future summarisation work and not part of
+  the default article-cleaning pipeline.
+- Keep `cleaner.endpoint` etc. config keys; document their current
+  dormant status in `docs/user-guide.md` and `config init --interactive`.
+- `config doctor`: rule-set summary, per-queued-note rule status,
+  `podcast:cleaned` tag status per queued note. Drop the previous
+  "endpoint reachability" check from the default report (or hide behind
+  a flag).
 - Per-domain stats in `articlecleaner`: hit count, bytes removed.
 - Update `docs/user-guide.md` and `docs/developer-guide.md`.
 
-### Phase 7 — YouTube (deferred)
-Out of scope for this plan. Tracked as a follow-up. Likely path: separate
-fetcher returning transcript text, no goquery stage.
+### Phase 9 — YouTube (deferred)
+Out of scope for this plan. Tracked as a follow-up. Likely path:
+separate fetcher returning transcript text, no goquery stage.
 
 ## Tests and fixtures
 
@@ -398,15 +557,41 @@ fetcher returning transcript text, no goquery stage.
 
 ## Migration
 
-- All existing `cleaner.*` config keys remain valid; the LLM cleaner code
-  stays in the tree but is no longer invoked from `generate` / `all`.
-- New keys (`cleaner.rules_dir`, `cleaner.enabled`) added; defaults make
-  the heuristic cleaner active when a rule directory is resolvable.
-- `cleaner.save_artifacts` and `--noclean` continue to work; `--noclean`
-  now short-circuits the heuristic cleaner to `NoOpCleaner`.
-- No existing config files need to be edited to keep working; the LLM
-  endpoint, if set, is simply unused until a future feature wires it back
-  in for summarisation.
+User-visible CLI changes, in the order they land:
+
+- **Phase 1**: `podcast generate --noclean` is removed. Any script using
+  it must drop the flag. `podcast all --noclean` keeps working (no-op in
+  Phase 1, meaningful from Phase 4 onward).
+- **Phase 2**: no user-visible behaviour change; new types and Joplin
+  client methods land but nothing new is wired in.
+- **Phase 3**: new command `podcast clean` ships. `--backup` is opt-in.
+  Running `clean` on a note **overwrites the Joplin body** by design; the
+  user-guide makes this prominent and documents `--backup` and
+  `cleaner.save_artifacts` as the two backup options.
+- **Phase 4**: `podcast generate` no longer fetches source URLs. Notes
+  not previously cleaned fall through to whatever `--cleaned-mode` says
+  (default `lenient` = use raw body + warning). `podcast all` semantics
+  change to `clean → generate → feed → publish`; `--noclean` skips the
+  `clean` step. This is the largest behavioural shift; the changelog and
+  user-guide flag it as a breaking change.
+
+Config changes:
+
+- All existing `cleaner.*` config keys (`endpoint`, `model`, `timeout_secs`,
+  `max_input_chars`, `system_prompt`, `save_artifacts`) remain valid and
+  parsed; the LLM cleaner code stays in tree but is no longer invoked.
+- New keys: `cleaner.rules_dir`, `cleaner.enabled`, `cleaner.backup_default`,
+  `cleaner.cleaned_tag`, `cleaner.raw_backup_tag`, `generate.cleaned_mode`.
+  Defaults are chosen so existing config files continue to work without
+  edits.
+- The LLM endpoint, if set, is simply unused until the future
+  region-summarisation feature wires it back in.
+
+Workflow recommendation in the user-guide post-Phase-4: run
+`podcast clean --queued` once before each `podcast generate` (or use
+`podcast all`, which now does both). Users wanting one-shot behaviour
+can set `generate.cleaned_mode: auto` to restore inline cleaning at
+generate time.
 
 ## Open items
 
