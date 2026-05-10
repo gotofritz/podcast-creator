@@ -134,13 +134,34 @@ it requires a transcript fetcher, not selector-based cleaning.
    - `cleaner.save_artifacts` (existing local-FS behaviour) is unchanged
      and orthogonal to `--backup`; either, both, or neither may be in
      effect on a given run.
-   - Re-cleaning a note already tagged `podcast:cleaned` is a no-op unless
-     `--force` is passed. With `--force`, the cleaner re-fetches the
-     source URL fresh (the current Joplin body is already cleaned and not
-     suitable as input). `--force --backup` creates a new backup duplicate
-     each time. If a re-clean falls back to the markdown-only path
-     (re-fetch failed), the mandatory backup rule still applies, so the
-     pre-clean body is preserved before overwrite.
+   - Re-cleaning a note already tagged `podcast:cleaned` is a no-op
+     unless `--force` is passed. With `--force`, the cleaner re-fetches
+     the source URL fresh — the current Joplin body is already cleaned
+     and **must not** be fed back into either the HTML or the
+     markdown-only path. Fail-closed rules for `--force` when the
+     re-fetch fails:
+       i.  If the cleaned body carries a raw-backup marker
+           (`<!-- podcast:raw-backup-id=<id> -->` from a previous
+           `--backup` or forced markdown-only clean), the cleaner
+           **resolves the marker, loads the backup note's body**, and
+           uses that as the input to the markdown-only path. The
+           freshly cleaned body is written back to the original
+           cleaned note and the backup duplicate is left untouched
+           (re-cleaning does not consume the backup; it stays available
+           for any future restore).
+       ii. If no marker is present, the cleaner has no safe input to
+           operate on (the live body is already cleaned and feeding it
+           through `markdown_only` would double-strip and corrupt the
+           note). The forced re-clean **fails with a clear error**:
+           `"forced re-clean: fetch failed and no raw-backup marker on
+           note; original body is unrecoverable, will not double-strip
+           the cleaned body"`. No Joplin write, no tag change. The user
+           can retry later when the source URL is reachable, or supply
+           a fresh raw body manually.
+     `--force --backup` creates a new backup duplicate each time the
+     forced clean actually overwrites — i.e. when the re-fetch
+     succeeds, or when the marker-restored body is then run through
+     the markdown-only path.
    - The `podcast:cleaned` tag is the source-of-truth signal that
      `generate` reads.
    - Dry-run mode (`--dry-run`) prints the unified diff between current
@@ -321,12 +342,28 @@ the cleaner. For each target note:
 1. **Skip-if-cleaned check.** If the note carries the `podcast:cleaned`
    tag and `--force` is not set, skip with an info-level log line.
 2. **Fetch.** If `note.SourceURL` is set, call
-   `fetcher.FetchHTML(ctx, url)` — raw HTML, no Readability. On
-   `--force`, fetch is mandatory (the existing body is already cleaned).
-   On a non-forced first clean, fetch is best-effort: failure means the
-   markdown-only path runs against `note.Body`.
-3. **Build input.** `Input{SourceURL, HTML, Markdown: note.Body}`.
-4. **Heuristic clean.** `HeuristicCleaner.Clean(ctx, in)`:
+   `fetcher.FetchHTML(ctx, url)` — raw HTML, no Readability.
+3. **Resolve markdown input.** This step decides what feeds the
+   markdown-only path if HTML is empty. Behaviour depends on whether
+   the run is forced:
+   - **Non-forced first clean.** `note.Body` is the original clipped
+     content; use it as `Input.Markdown`. Fetch is best-effort: failure
+     simply routes through the markdown-only branch in step 5.
+   - **`--force` re-clean.** `note.Body` is already cleaned and **must
+     not** be used as markdown input. Behaviour:
+     - If the re-fetch in step 2 succeeded, `Input.Markdown` is left
+       empty for safety; only the HTML branch can run.
+     - If the re-fetch failed and the cleaned body carries a
+       `<!-- podcast:raw-backup-id=<id> -->` marker, fetch the backup
+       note via the Joplin client and use **its** body as
+       `Input.Markdown`. Log the recovery
+       (`forced re-clean: restored raw body from backup <id>`).
+     - If the re-fetch failed and there is no marker, abort the clean
+       for this note with the error described in Decision 7
+       (no double-strip, no overwrite, no tag change). Continue with
+       the next target note; record the failure in the run summary.
+4. **Build input.** `Input{SourceURL, HTML, Markdown: <resolved above>}`.
+5. **Heuristic clean.** `HeuristicCleaner.Clean(ctx, in)`:
    - If `in.SourceURL == ""`: source-less note. No host to match.
      `UsedFallback=true`, `FailureReason="no_source_url"`, output =
      `in.Markdown`. Log a warning. **No Joplin write, no tag set.**
@@ -337,43 +374,52 @@ the cleaner. For each target note:
        c. Remove all `html.strip` selectors within.
        d. Convert to markdown via `JohannesKaufmann/html-to-markdown`.
        e. Apply `markdown_post` rules.
-     - Else if `in.HTML == ""` and `rule != nil` (fetch failed but the
-       host is known via `SourceURL`): apply `markdown_only` rules to
-       `in.Markdown`.
-     - Else (no rule for this host): `UsedFallback=true`,
-       `FailureReason="no_rule"`, output = `in.Markdown`. Log a warning
-       naming the host and pointing at `podcast clean --interactive`.
-       **No Joplin write, no tag set** — the note is left exactly as
-       it was.
-5. **Validate.** Run validators (NonEmpty, MinWords, Unchanged where
+     - Else if `in.HTML == ""`, `rule != nil`, and `in.Markdown != ""`
+       (non-forced fetch failure with a known host, or a forced
+       re-clean where step 3 restored the raw body from a backup
+       marker): apply `markdown_only` rules to `in.Markdown`.
+     - Else (no rule for this host, or forced re-clean with no HTML
+       and no restored markdown — already aborted in step 3):
+       `UsedFallback=true`, `FailureReason="no_rule"`, output =
+       `in.Markdown`. Log a warning naming the host and pointing at
+       `podcast clean --interactive`. **No Joplin write, no tag set** —
+       the note is left exactly as it was.
+6. **Validate.** Run validators (NonEmpty, MinWords, Unchanged where
    appropriate). On validator failure, fall back to original markdown
-   and record reason. As in step 4 (no-rule case), validation failure
-   means **no write, no tag**.
-6. **Diff and confirm.** When `--dry-run` is set, print the unified diff
+   and record reason. Validation failure means **no write, no tag**.
+7. **Diff and confirm.** When `--dry-run` is set, print the unified diff
    and stop. Without `--dry-run`, no per-note prompt — the run is
    non-interactive by default; `--interactive` only triggers the rule
    bootstrap UI when no rule matches.
-7. **Backup (opt-in or forced).** Create a duplicate Joplin note with
+8. **Backup (opt-in or forced).** Create a duplicate Joplin note with
    the original body, title `[raw] <original title>`, notebook = original
    notebook, tag `podcast:raw-backup`. Record the backup note ID on the
    cleaned note (mechanism per Decision 7). The duplicate is created
    when **either** of these holds:
    - `--backup` is set (or `cleaner.backup_default: true`), **or**
-   - the cleaner used the markdown-only path in step 4 (rule matched
-     by host but `HTML` was empty because the fetch failed). This is
-     mandatory because overwriting consumes the only copy of the raw
-     body the cleaner had — `--force` cannot recover it on a later run
-     if the fetch keeps failing.
+   - the cleaner used the markdown-only path in step 5 against a fresh
+     raw body — i.e. a non-forced clean whose fetch failed but the host
+     had a rule. This is mandatory because overwriting consumes the
+     only copy of the raw body the cleaner had — `--force` cannot
+     recover it on a later run if the fetch keeps failing.
+
+   On a forced re-clean that restored the raw body from a backup
+   marker (step 3, second sub-bullet), the existing backup duplicate is
+   **reused** — no new duplicate is created. The marker is rewritten
+   on the freshly cleaned body so the link survives. `--force --backup`
+   only creates a new duplicate when step 3 fed the cleaner via the
+   re-fetched HTML (no marker reuse possible because the input did not
+   come from the backup).
 
    The log line for a forced backup states the reason
    (`backup forced: markdown-only path`).
-8. **Write back to Joplin.** PUT the cleaned body to the source note via
+9. **Write back to Joplin.** PUT the cleaned body to the source note via
    the Joplin REST API. Add the `podcast:cleaned` tag. The note remains
    tagged `podcast:queued` (or whatever it had); this is purely additive.
-9. **Save local artifacts.** When `cleaner.save_artifacts` is true,
-   write `<output.dir>/raw/<note-id>.md` (pre-clean body) and
-   `<output.dir>/cleaned/<note-id>.md` (post-clean body) for offline
-   inspection. Independent of `--backup`.
+10. **Save local artifacts.** When `cleaner.save_artifacts` is true,
+    write `<output.dir>/raw/<note-id>.md` (pre-clean body) and
+    `<output.dir>/cleaned/<note-id>.md` (post-clean body) for offline
+    inspection. Independent of `--backup`.
 
 ### Generate pipeline (`podcast generate`)
 
@@ -653,14 +699,31 @@ live in Joplin.
   markdown-only) so the command layer can promote `--backup` to true
   for that note even when the user did not pass it. Behaviour
   documented in Decision 7 and the user-guide.
-- Tests: rule found + fetch failed → `markdown_only` applied **and**
-  Joplin duplicate created (regardless of `--backup`); rule found +
-  fetch failed + `--backup` already true → still one duplicate, log
-  notes the path; no rule for host + fetch failed → pass-through with
-  `no_rule`, no overwrite, no backup; source-less note → pass-through
-  with `no_source_url`, no overwrite, no backup;
-  `--force` re-clean falling back to markdown-only → backup still
-  forced, second duplicate created.
+- **`--force` raw-input safety** in `cmd/clean.go`. Implement the
+  step-3 logic from the Cleaning pipeline: on a forced re-clean,
+  empty `Input.Markdown` when re-fetch succeeds; restore from the
+  raw-backup marker when re-fetch fails and a marker exists; abort
+  the clean for that note with a clear error when re-fetch fails and
+  no marker exists. Add `BackupNoteID(body string) (id string, ok bool)`
+  helper next to the marker constant.
+- Tests:
+  - rule found + fetch failed (non-forced) → `markdown_only` applied
+    **and** a Joplin duplicate created (regardless of `--backup`);
+  - rule found + fetch failed + `--backup` already true → still one
+    duplicate, log notes the path;
+  - no rule for host + fetch failed → pass-through with `no_rule`, no
+    overwrite, no backup;
+  - source-less note → pass-through with `no_source_url`, no
+    overwrite, no backup;
+  - `--force` + re-fetch succeeded → HTML path runs, `Input.Markdown`
+    is empty, no double-strip can occur;
+  - `--force` + re-fetch failed + marker present → backup body
+    fetched and used as `Input.Markdown`, `markdown_only` applied,
+    cleaned body written back, marker rewritten, **no new duplicate
+    created** (existing backup reused);
+  - `--force` + re-fetch failed + no marker → clean aborts for that
+    note with the documented error, no PUT, no tag change, the
+    cleaned body is left as it was.
 
 ### Phase 6 — Reddit handling
 - Rule for `www.reddit.com`: keep OP body + top comment. Likely needs
