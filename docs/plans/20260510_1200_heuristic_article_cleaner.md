@@ -358,7 +358,13 @@ New, in `internal/articlecleaner`:
 type Input struct {
     SourceURL string // empty if note has no source URL
     HTML      string // empty if not fetched
-    Markdown  string // always present (Joplin body)
+    Markdown  string // raw markdown for the cleaner to consume; empty when
+                     // there is no safe markdown input (e.g. a forced re-clean
+                     // with a successful re-fetch — only the HTML branch may run)
+    LiveBody  string // current Joplin body of the source note, captured
+                     // before any cleaning. Output on every passthrough /
+                     // failure path equals LiveBody, so a failed clean
+                     // never proposes an empty body or alters the note.
 }
 
 // Path identifies which branch of HeuristicCleaner produced Output.
@@ -370,7 +376,7 @@ type Path string
 const (
     PathHTML         Path = "html"          // HTML keep/strip then HTML->Markdown
     PathMarkdownOnly Path = "markdown_only" // markdown_only rules applied
-    PathPassthrough  Path = "passthrough"   // no rule / no source URL / keep_no_match / validation failed: Output == Input.Markdown
+    PathPassthrough  Path = "passthrough"   // no rule / no source URL / keep_no_match / validation failed: Output == Input.LiveBody (note left unchanged)
 )
 
 type Result struct {
@@ -501,11 +507,16 @@ the cleaner. For each target note:
        for this note with the error described in Decision 7
        (no double-strip, no overwrite, no tag change). Continue with
        the next target note; record the failure in the run summary.
-4. **Build input.** `Input{SourceURL, HTML, Markdown: <resolved above>}`.
+4. **Build input.** `Input{SourceURL, HTML, Markdown: <resolved above>, LiveBody: note.Body}`.
+   `LiveBody` is the current Joplin body of the source note, always
+   set, independent of `Markdown`. Failure paths return
+   `Output = LiveBody` so the note never gets proposed as empty even
+   when `Markdown` was deliberately blanked in step 3.
 5. **Heuristic clean.** `HeuristicCleaner.Clean(ctx, in)`:
    - If `in.SourceURL == ""`: source-less note. No host to match.
-     `UsedFallback=true`, `FailureReason="no_source_url"`, output =
-     `in.Markdown`. Log a warning. **No Joplin write, no tag set.**
+     `UsedFallback=true`, `FailureReason="no_source_url"`,
+     `Output=in.LiveBody`. Log a warning. **No Joplin write, no
+     tag set.**
    - Otherwise `rule := ruleSet.Match(in.SourceURL)`:
      - If `in.HTML != ""` and `rule != nil`:
        a. Parse with goquery.
@@ -513,7 +524,7 @@ the cleaner. For each target note:
           - When `rule.html.keep` is empty, the whole document is kept.
           - When `rule.html.keep` is non-empty but **no selector matches**,
             this is an explicit cleaner failure: `UsedFallback=true`,
-            `FailureReason="keep_no_match"`, output = `in.Markdown`.
+            `FailureReason="keep_no_match"`, `Output=in.LiveBody`.
             Log a warning naming the host, listing the non-matching
             selectors, and pointing at `podcast clean --interactive`
             (which seeds the UI from this rule, per Decision 3).
@@ -530,13 +541,14 @@ the cleaner. For each target note:
        marker): apply `markdown_only` rules to `in.Markdown`.
      - Else (no rule for this host, or forced re-clean with no HTML
        and no restored markdown — already aborted in step 3):
-       `UsedFallback=true`, `FailureReason="no_rule"`, output =
-       `in.Markdown`. Log a warning naming the host and pointing at
-       `podcast clean --interactive`. **No Joplin write, no tag set** —
-       the note is left exactly as it was.
+       `UsedFallback=true`, `FailureReason="no_rule"`,
+       `Output=in.LiveBody`. Log a warning naming the host and
+       pointing at `podcast clean --interactive`. **No Joplin write,
+       no tag set** — the note is left exactly as it was.
 6. **Validate.** Run validators (NonEmpty, MinWords, Unchanged where
-   appropriate). On validator failure, fall back to original markdown
-   and record reason. Validation failure means **no write, no tag**.
+   appropriate). On validator failure, set `UsedFallback=true`,
+   `FailureReason="validation_failed"`, `Output=in.LiveBody`, and
+   record the failing validator's name. **No write, no tag.**
 7. **Diff and confirm.** When `--dry-run` is set, print the unified diff
    and stop. Without `--dry-run`, no per-note prompt — the run is
    non-interactive by default; `--interactive` only triggers the rule
@@ -1031,6 +1043,16 @@ live in Joplin.
   - **no-marker preservation**: source note has never had a backup;
     successful `clean` (no `--backup`) writes the cleaned body
     without appending any marker. No spurious marker leaks in.
+  - **failure path Output equals LiveBody, not Markdown**: a
+    forced re-clean with a successful re-fetch that subsequently
+    fails the HTML branch (e.g. `keep_no_match` on the freshly
+    fetched DOM) returns `Result.Output == in.LiveBody`, not the
+    empty `in.Markdown` that step 3 deliberately blanked.
+    `--dry-run` against the same note shows an empty diff (live
+    body == proposed body); the note is not overwritten. Same
+    assertion for `validation_failed` after a forced HTML-branch
+    success (Output is the live body, not the validator-rejected
+    cleaned candidate).
 
 ### Phase 6 — Reddit handling
 - Rule for `www.reddit.com`: keep OP body + top comment. Likely needs
