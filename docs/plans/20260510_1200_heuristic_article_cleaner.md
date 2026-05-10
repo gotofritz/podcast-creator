@@ -45,59 +45,48 @@ it requires a transcript fetcher, not selector-based cleaning.
    host-keyed rule and are passed through unchanged with a warning;
    the clean command leaves them untagged so a later run can pick them
    up if a `SourceURL` is added.
-2. **Rules location**: per-domain YAML files, **merged across multiple
-   directories** (not single-dir precedence). Each rule file is keyed by its
-   `domain` field. The loader scans every directory in the search list and
-   builds one combined rule set; when the same `domain` key appears in
-   multiple directories, the entry from the **higher-precedence** directory
-   wins (full override of the rule, not a per-field merge — keeps semantics
-   simple and predictable).
+2. **Rules location**: per-domain YAML files, merged across three
+   directories. Each file is keyed by its `domain` field; when the
+   same `domain` appears in more than one directory, the
+   higher-precedence layer's file wins wholesale (no per-field
+   merging at load time).
 
-   **No rules ship with the binary.** All rules are user-authored,
-   either interactively via `podcast clean --interactive` or by a
-   power user editing YAML directly. Removing the shipped layer
-   sidesteps the previously identified ambiguity where a checkout's
-   "config-adjacent `rules/`" collapsed into the same directory as
-   the committed repo's `rules/` and forced the interactive writer
-   to target committed files. The repo no longer carries a `rules/`
-   directory at all (or, equivalently, ships it empty for clarity);
-   the layer is effectively absent.
+   Search list, **highest precedence first**:
 
-   Search list, lowest precedence first:
+   1. `--rules-dir <path>` CLI flag, or `cleaner.rules_dir` config
+      key when no flag is set.
+   2. The `rules/` directory beside the loaded `config.yaml` (the
+      "app rules" layer). For the committed repo `config.yaml` this
+      is `<repo>/rules/`; for the global config at
+      `~/.podcast/config.yaml` it is `~/.podcast/rules/`; for a
+      file passed via `--config <path>`, it is `<dir-of-path>/rules/`.
+   3. `~/.podcast/rules/` (the user's home rules, always included
+      regardless of which config got loaded — handy when the user
+      runs from a checkout but still wants their personal rules
+      visible).
 
-   1. **`$XDG_CONFIG_HOME/podcast-creator/rules/`** (fallback to
-      `~/.config/podcast-creator/rules/` when `XDG_CONFIG_HOME` unset)
-   2. **Directory beside the loaded user config** (`config.local.yaml`,
-      `~/.podcast-creator/config.yaml`, or the file passed to
-      `--config`) under a `rules/` subdir. The repo-local `config.yaml`
-      that ships with the binary is **not** treated as a user config
-      for this purpose — see "User-config detection" below.
-   3. **`cleaner.rules_dir`** config key, when set (highest precedence;
-      appended to the end of the list — under the low→high ordering,
-      the last entry wins on conflict — and never replaces the rest of
-      the list).
+   This is the same shape Claude Code uses for layered settings/skills:
+   one explicit override at the top, one project-or-app layer in the
+   middle, one user-home layer at the bottom. Missing directories
+   are skipped silently. The order is intentional — the app's own
+   rules layer sits above the user's home layer, so a user
+   experimenting in `~/.podcast/rules/` cannot accidentally shadow
+   the rules a project-scoped checkout has chosen to commit. To
+   override an app rule, the user puts a file with the same `domain`
+   in their `--rules-dir` directory.
 
-   Effect: user-local rules in XDG win against shipped defaults
-   (none); project-scoped rules in a checked-in user config dir
-   override XDG; `cleaner.rules_dir` is the explicit "I want these
-   to win" hatch. Missing directories are skipped silently; malformed
-   YAML files are skipped with a logged warning. `config doctor`
-   prints the resolved list and the rule count contributed by each
-   layer.
+   Inside each directory, **a filename starting with `_` disables
+   the rule.** The loader skips `_*.yaml` entirely. This is the
+   standard "drop the underscore to enable" idiom and applies in
+   every layer, including the shipped one. Disabling is a rename,
+   no separate flag.
 
-   **User-config detection.** The repo-local `config.yaml` (the one
-   committed in the repo, used for tests and as a template) is
-   excluded from the "config-adjacent" layer. The layer activates
-   only when the loaded config is one of:
-   - a path passed explicitly via `--config <path>`;
-   - `config.local.yaml` (already gitignored by convention);
-   - `~/.podcast-creator/config.yaml` or
-     `$XDG_CONFIG_HOME/podcast-creator/config.yaml`.
-
-   This rule keeps the layer meaningful in a checkout (where the
-   committed `config.yaml` happens to be loaded) without dragging
-   the repo's `rules/` (if a user creates one locally) into the
-   shipped artefact.
+   Loader behaviour: build one combined rule set by walking the
+   list from lowest to highest, replacing on conflict. Malformed
+   YAML files are skipped with a logged warning so a single bad
+   file cannot block `clean`. `config doctor` prints the resolved
+   list and the rule count contributed by each layer, plus any
+   `_`-disabled files it ignored.
 3. **Repairable rule failures**: do not auto-clean. The cleaner
    leaves the note unmodified (no `podcast:cleaned` tag, no body
    overwrite) and logs a warning that names the failure reason and
@@ -129,16 +118,21 @@ it requires a transcript fetcher, not selector-based cleaning.
    — e.g. compressing code blocks that TTS reads poorly). To avoid touching
    working code, the heuristic cleaner uses its own dedicated interface and
    types rather than migrating the existing `Cleaner` interface.
-6. **No shipped rules.** The repo carries no `rules/` directory and
-   no example rule files; users author every rule themselves. This
-   removes the precedence-collapse risk in checkouts (where a
-   committed `rules/` would otherwise be visible as both the shipped
-   layer and the config-adjacent layer) and avoids accidentally
-   nudging users toward stale rules for sites that may have
-   redesigned. Documentation and tests use captured fixtures under
+6. **Shipped rules**: the repo carries a single illustrative rule,
+   committed as `rules/_example.com.yaml`. The leading underscore
+   means the loader skips it by default (per Decision 2). Users
+   read it as documentation of the schema, then either copy it into
+   their own rules directory and rename without the underscore, or
+   leave it disabled. Tests use fixtures under
    `internal/articlecleaner/testdata/`, never under top-level
-   `rules/`. Rule examples in the user-guide are inline code blocks,
-   not files in the repo.
+   `rules/`.
+
+   The earlier idea of shipping `en.wikipedia.org.yaml` as an
+   active default rule is dropped: live default rules go stale when
+   target sites redesign, and a mismatch between the shipped
+   selectors and the live DOM looks like a tooling bug rather than
+   a rule edit. The disabled-by-prefix convention keeps the
+   illustration available without that risk.
 7. **Command split + persistence**: cleaning is its own subcommand,
    `podcast clean`. It is **not** invoked from inside `podcast generate`.
    Cleaned content is persisted by **overwriting the source note body in
@@ -339,6 +333,7 @@ stays untouched and available for future summarisation work.
 | `internal/articlecleaner/validate.go`      | minimal validators if needed (NonEmpty)           |
 | `internal/fetcher/fetcher.go`              | adds `FetchHTML(ctx, url) (string, error)`        |
 | `cmd/clean.go`                             | new `podcast clean --interactive` command         |
+| `rules/_example.com.yaml`                  | shipped disabled illustrative rule (`_` prefix)   |
 
 Untouched, dormant: `internal/cleaner/*` (LLM cleaner, `Cleaner` interface,
 NoOp, Stats, validators). No imports from the new pipeline. Available for a
@@ -468,8 +463,9 @@ func (s *Set) Match(rawURL string) *Rule
 ```
 
 The caller (`cmd/cleaner.go` factory) builds `dirs` in low→high
-precedence order, matching the loader contract: XDG →
-config-adjacent → `cleaner.rules_dir`. The arrow direction reads as
+precedence order, matching the loader contract: `~/.podcast/rules/`
+→ `<dir-of-loaded-config>/rules/` → `--rules-dir` /
+`cleaner.rules_dir`. The arrow direction reads as
 "earlier entries are overridden by later entries"; the last entry on
 the list (`cleaner.rules_dir` when set) wins on conflict. The factory
 drops empty / unset entries before the call. `Set.sources` lets
@@ -721,35 +717,28 @@ Workflow regardless of UI:
       print a unified diff before/after.
    h. Prompt to accept; on accept, write the YAML.
 
-**Rule write target.** A single directory is chosen for every
-interactive write, picked once per run from the read layer set, in
-this order (first existing or creatable wins):
+**Rule write target.** Reuses the three read layers from Decision 2,
+picked in highest-precedence order (first existing or creatable
+wins):
 
-1. `cleaner.rules_dir` config key, when set. The user has explicitly
-   nominated this directory; writes go there.
-2. Otherwise, the **config-adjacent** `rules/` directory beside the
-   loaded user config — but only when the loaded config qualifies as
-   a user config under the "User-config detection" rule in Decision 2
-   (i.e. `--config <path>`, `config.local.yaml`,
-   `~/.podcast-creator/config.yaml`, or
-   `$XDG_CONFIG_HOME/podcast-creator/config.yaml`). The repo-local
-   committed `config.yaml` does not qualify. Created on first write.
-3. Otherwise, `$XDG_CONFIG_HOME/podcast-creator/rules/` (fallback to
-   `~/.config/podcast-creator/rules/`). Created on first write.
+1. `--rules-dir <path>` flag or `cleaner.rules_dir` config key,
+   when set.
+2. Otherwise, `<dir-of-loaded-config>/rules/` (the app rules layer).
+3. Otherwise, `~/.podcast/rules/`.
 
-The write target is logged once at startup of the interactive flow so
-the user can see where authored rules will land. Because the chosen
-write target sits at the highest available precedence among read
-layers (subject to the unwritable-dir edge case below), a freshly
+The chosen target is created on first write if absent. It is logged
+once at startup of the interactive flow so the user can see where
+authored rules will land. Because the chosen target sits at the
+highest available precedence among the read layers, a freshly
 authored rule always takes effect on the next run: under the low→high
-merge order, the same `domain` key appearing at the write target
-overrides any matching rule that lives in a lower-precedence layer.
+merge order, the same `domain` key at the write target overrides any
+matching rule lower down.
 
-Edge case: if `cleaner.rules_dir` is set but unwritable (permission
-denied, read-only mount), the interactive flow stops with a clear
-error rather than silently falling through to a lower layer — falling
-through would author a rule the user thinks is in their nominated
-directory but isn't.
+Edge case: if `cleaner.rules_dir` (or `--rules-dir`) is set but
+unwritable (permission denied, read-only mount), the interactive
+flow stops with a clear error rather than silently falling through
+to a lower layer — falling through would author a rule the user
+thinks is in their nominated directory but isn't.
 
 UI implementations behind a small interface:
 
@@ -772,7 +761,7 @@ type UI interface {
 ```yaml
 cleaner:
   enabled: true               # master switch (default true when at least one rule layer is non-empty)
-  rules_dir: ""               # optional; when set, appended to the end of the search list. Under the low→high ordering, the last entry wins on conflict, so this layer overrides all others. Does not replace the rest of the list.
+  rules_dir: ""               # optional explicit override directory; same effect as --rules-dir. Sits at the top of the three-layer merge (highest precedence). Does not replace the lower layers; CLI flag wins per-invocation.
   save_artifacts: false       # write <output.dir>/raw/<id>.md and cleaned/<id>.md alongside the run; orthogonal to --backup
   backup_default: false       # default value of --backup on `podcast clean`; CLI flag still wins per-invocation
   cleaned_tag: "podcast:cleaned"      # tag set on the source note after a successful clean
@@ -899,21 +888,34 @@ live in Joplin.
   exactly once. Plus a test that supplying a body to
   `CreateBackupNote` always wins over the source's body (i.e. the
   caller cannot accidentally inherit the source's current body).
-- No shipped rules. The repo intentionally does not include a
-  `rules/` directory. User-guide examples are inline; tests use
-  fixtures under `internal/articlecleaner/testdata/`.
-- Implement the **user-config detection** helper used by the rules
-  loader and the interactive write-target resolver. Tests cover all
-  five qualifying paths (`--config <path>`, `config.local.yaml`,
-  `~/.podcast-creator/config.yaml`, `$XDG_CONFIG_HOME/podcast-creator/config.yaml`,
-  none-of-those = repo-local committed `config.yaml`). The last case
-  must report "no user config" so the config-adjacent layer is
-  skipped.
+- Ship `rules/_example.com.yaml` as a single disabled illustrative
+  rule (per Decision 6). The leading `_` keeps the loader from
+  picking it up at runtime.
+- The rules loader scans each directory and skips files whose
+  basename starts with `_`. Tests cover an enabled file
+  (`example.com.yaml`), a disabled sibling (`_example.com.yaml`)
+  and a disabled file with no enabled counterpart — the disabled
+  file never contributes a rule. `config doctor` lists disabled
+  files separately so the user can see what is parked but not
+  active.
+- The rules-directory factory builds `dirs` in the canonical order
+  (`~/.podcast/rules/` → `<dir-of-loaded-config>/rules/` →
+  `--rules-dir` / `cleaner.rules_dir`), reading the loaded config
+  path from Viper's `ConfigFileUsed()`. Tests cover four scenarios:
+  no `--rules-dir`, no global config, no app rules → only the
+  user-home layer present (skipped if missing); repo checkout with
+  `./config.yaml` loaded → app layer = `./rules/`; global config
+  loaded from `~/.podcast/config.yaml` → app layer collapses with
+  the user-home layer (the loader detects identical paths and
+  walks the directory once); `--rules-dir <path>` → top layer
+  added.
 
 ### Phase 3 — `podcast clean` command
 - New `cmd/clean.go` Cobra command. Flags: `--queued | <note-id>`,
   `--force`, `--backup`, `--dry-run`, `--save-artifacts` (overrides
-  config), `--interactive`, `--ui=lines|tui|editor`.
+  config), `--interactive`, `--ui=lines|tui|editor`,
+  `--rules-dir <path>` (per-invocation override of
+  `cleaner.rules_dir`; sits at the top of the layer chain).
 - Implement the cleaning pipeline as described in the
   "Cleaning pipeline (`podcast clean`)" section: skip-if-cleaned, fetch,
   heuristic clean, validate, optional backup, Joplin write-back, tag,
@@ -1050,13 +1052,13 @@ live in Joplin.
   `editor` includes a header block in the temp file, `tui` renders
   inline). The user can also widen scope across runs by re-running
   `--interactive` on a different note.
-- Write-target resolver per the "Rule write target" rules in the
-  Interactive command section: `cleaner.rules_dir` → qualifying
-  config-adjacent `rules/` → XDG `rules/`. Resolver is shared with
-  any future `podcast rules write` ergonomics command. Tests cover
-  all three resolution outcomes plus the unwritable-dir error case
-  plus the case where the loaded config does not qualify (skip the
-  config-adjacent layer entirely).
+- Write-target resolver per the "Rule write target" section:
+  `--rules-dir` / `cleaner.rules_dir` → `<dir-of-loaded-config>/rules/`
+  → `~/.podcast/rules/`. Resolver is shared with any future
+  `podcast rules write` ergonomics command. Tests cover all three
+  resolution outcomes plus the unwritable-dir error case (when
+  `--rules-dir` is set but cannot be written, the flow stops;
+  no silent fallthrough).
 - **Base-rule seeding** before the YAML write, per the Interactive
   command section: existing file at write target → effective merged
   rule from lower layers → empty skeleton (with the user's chosen
