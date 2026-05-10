@@ -387,10 +387,45 @@ Workflow regardless of UI:
       selectors; allow edits.
    e. For markdown mode: derive `strip_blocks` anchors from the first/last
       line of each marked range, escaped as regex.
-   f. Merge into existing rule for the host (or create a new file).
+   f. Resolve the **rule write target** (see below). Merge user-derived
+      selectors into any rule for that host that already lives at the
+      write target; create a new file there if none exists. The
+      shipped repo `rules/` directory and any read-only layers are
+      never written to.
    g. Re-run `HeuristicCleaner` against the note with the updated rule;
       print a unified diff before/after.
    h. Prompt to accept; on accept, write the YAML.
+
+**Rule write target.** A single directory is chosen for every
+interactive write, picked once per run from the same layer set used
+for reads, in this order (first existing or creatable wins):
+
+1. `cleaner.rules_dir` config key, when set. The user has explicitly
+   nominated this directory; writes go there.
+2. Otherwise, the **config-adjacent** `rules/` directory beside the
+   loaded user config (`config.local.yaml` or `config.yaml`), when a
+   user config was loaded. Created on first write.
+3. Otherwise, `$XDG_CONFIG_HOME/podcast-creator/rules/` (fallback to
+   `~/.config/podcast-creator/rules/`). Created on first write.
+4. The shipped repo `rules/` directory is **never** a write target,
+   even when the binary is run from a checkout. Any rule landing
+   there must be added by hand and committed.
+
+The write target is logged once at startup of the interactive flow so
+the user can see where authored rules will land. Because the chosen
+write target is at higher-or-equal precedence than every read-only
+layer the user can't write to (shipped, plus any unwritable
+`cleaner.rules_dir`), a freshly authored rule always takes effect on
+the next run: under the low→high merge order, the same `domain` key
+appearing at the write target overrides any matching rule that lives
+in a lower-precedence layer (e.g. a shipped example with the same
+host).
+
+Edge case: if `cleaner.rules_dir` is set but unwritable (permission
+denied, read-only mount), the interactive flow stops with a clear
+error rather than silently falling through to a lower layer — falling
+through would author a rule the user thinks is in their nominated
+directory but isn't.
 
 UI implementations behind a small interface:
 
@@ -561,8 +596,16 @@ live in Joplin.
 - `internal/articlecleaner/interactive` with three UI strategies behind
   one interface.
 - Selector derivation from marked DOM regions.
-- YAML writer that merges into existing rule file without losing
-  comments (use `yaml.v3` Node API).
+- Write-target resolver per the "Rule write target" rules in the
+  Interactive command section: `cleaner.rules_dir` → config-adjacent
+  `rules/` → XDG `rules/`, with shipped repo never written to. Resolver
+  is shared with any future `podcast rules write` ergonomics command.
+  Tests cover all four resolution outcomes plus the unwritable-dir
+  error case.
+- YAML writer that merges into an existing rule file at the write
+  target without losing comments (use `yaml.v3` Node API). When no
+  file exists at the write target for the host, a fresh one is
+  created.
 - `--interactive` on `clean` triggers the UI when no rule matches the
   host. After the user authors a rule, the cleaner re-runs against the
   same note with the new rule, prints a diff, and (on accept) proceeds
