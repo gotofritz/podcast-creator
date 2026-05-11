@@ -908,8 +908,11 @@ func TestRunConfigInit_NonInteractive_HasCommentedCleanerBlock(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	data, _ := os.ReadFile(dest)
-	if !strings.Contains(string(data), "# cleaner:") {
-		t.Errorf("non-interactive config should include commented cleaner block, got:\n%s", string(data))
+	if !strings.Contains(string(data), "# cleaner (LLM — optional):") {
+		t.Errorf("non-interactive config should include commented LLM cleaner block, got:\n%s", string(data))
+	}
+	if !strings.Contains(string(data), "cleaned_tag:") {
+		t.Errorf("non-interactive config should include cleaner.cleaned_tag, got:\n%s", string(data))
 	}
 }
 
@@ -934,8 +937,12 @@ func TestRunConfigInit_InteractiveCleaner_EmptyEndpoint_OmitsSection(t *testing.
 	_ = r.Close()
 
 	data, _ := os.ReadFile(dest)
-	if strings.Contains(string(data), "cleaner:") {
-		t.Errorf("cleaner section should be absent when endpoint skipped, got:\n%s", string(data))
+	content := string(data)
+	if strings.Contains(content, "endpoint:") {
+		t.Errorf("cleaner.endpoint should be absent when skipped, got:\n%s", content)
+	}
+	if !strings.Contains(content, "cleaned_tag:") {
+		t.Errorf("cleaner.cleaned_tag should always be present, got:\n%s", content)
 	}
 }
 

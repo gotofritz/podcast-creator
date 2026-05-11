@@ -1,0 +1,1744 @@
+package cmd
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/articlecleaner"
+	articlecleaner_rules "github.com/user/podcast-creator/internal/articlecleaner/rules"
+	"github.com/user/podcast-creator/internal/joplin"
+)
+
+// cleanFakeClient extends fakeClient with UpdateNoteBody and CreateBackupNote.
+type cleanFakeClient struct {
+	fakeClient
+	tags               map[string][]string // noteID → tags list
+	bodies             map[string]string   // current body per noteID
+	backupNotes        map[string]string   // backupID → body
+	backupOpts         []joplin.BackupOpts // opts passed to each CreateBackupNote call
+	lastPutID          string
+	lastPutBody        string
+	backupErr          error    // non-nil causes CreateBackupNote to return this error
+	updateErr          error    // non-nil causes UpdateNoteBody to return this error
+	addTagErrFor       string   // when non-empty, AddTag returns an error for this tag name
+	deletedIDs         []string // note IDs passed to DeleteNote
+	rawBackupBodies    []string // FindRawBackupBodies return value
+	rawBackupBodiesErr error    // non-nil causes FindRawBackupBodies to return this error
+}
+
+func (c *cleanFakeClient) GetNote(_ context.Context, noteID string) (joplin.Note, error) {
+	for _, n := range c.queuedNotes {
+		if n.ID == noteID {
+			if body, ok := c.bodies[noteID]; ok {
+				n.Body = body
+			}
+			return n, nil
+		}
+	}
+	return joplin.Note{}, fmt.Errorf("note %s not found", noteID)
+}
+
+func (c *cleanFakeClient) GetNoteBody(_ context.Context, noteID string) (string, error) {
+	if b, ok := c.bodies[noteID]; ok {
+		return b, nil
+	}
+	return c.fakeClient.GetNoteBody(context.Background(), noteID)
+}
+
+func (c *cleanFakeClient) HasTag(_ context.Context, noteID, tag string) (bool, error) {
+	for _, t := range c.tags[noteID] {
+		if t == tag {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
+func (c *cleanFakeClient) DeleteNote(_ context.Context, noteID string) error {
+	c.deletedIDs = append(c.deletedIDs, noteID)
+	return nil
+}
+
+func (c *cleanFakeClient) FindRawBackupBodies(_ context.Context, _, _ string) ([]string, error) {
+	return c.rawBackupBodies, c.rawBackupBodiesErr
+}
+
+func (c *cleanFakeClient) UpdateNoteBody(_ context.Context, noteID, body string) error {
+	if c.updateErr != nil {
+		return c.updateErr
+	}
+	c.lastPutID = noteID
+	c.lastPutBody = body
+	if c.bodies == nil {
+		c.bodies = make(map[string]string)
+	}
+	c.bodies[noteID] = body
+	return nil
+}
+
+func (c *cleanFakeClient) CreateBackupNote(_ context.Context, _ string, body string, opts joplin.BackupOpts) (string, error) {
+	if c.backupErr != nil {
+		return "", c.backupErr
+	}
+	id := "backup-1"
+	if c.backupNotes == nil {
+		c.backupNotes = make(map[string]string)
+	}
+	c.backupNotes[id] = body
+	c.backupOpts = append(c.backupOpts, opts)
+	return id, nil
+}
+
+func (c *cleanFakeClient) AddTag(_ context.Context, noteID, tagName string) error {
+	if c.addTagErrFor != "" && tagName == c.addTagErrFor {
+		return fmt.Errorf("add tag %q: simulated failure", tagName)
+	}
+	if c.tags == nil {
+		c.tags = make(map[string][]string)
+	}
+	c.tags[noteID] = append(c.tags[noteID], tagName)
+	return nil
+}
+
+// fakeHTMLFetcher returns configurable HTML per URL.
+type fakeHTMLFetcher struct {
+	html string
+	err  error
+}
+
+func (f *fakeHTMLFetcher) FetchHTML(_ context.Context, _ string) (string, error) {
+	return f.html, f.err
+}
+
+func newCleanFakeClient(notes ...joplin.Note) *cleanFakeClient {
+	c := &cleanFakeClient{
+		bodies: make(map[string]string),
+		tags:   make(map[string][]string),
+	}
+	c.queuedNotes = notes
+	for _, n := range notes {
+		c.bodies[n.ID] = n.Body
+	}
+	return c
+}
+
+const simpleArticleHTML = `<html><body>
+<article class="post">
+<h1>Clean Article</h1>
+<p>This is a well-formed article body with useful content for testing.</p>
+</article>
+</body></html>`
+
+// TestCleanCmd_FlagsDefined verifies required flags exist.
+func TestCleanCmd_FlagsDefined(t *testing.T) {
+	for _, flag := range []string{"force", "backup", "dry-run", "rules-dir"} {
+		if f := cleanCmd.Flags().Lookup(flag); f == nil {
+			t.Errorf("--%s flag not registered on clean command", flag)
+		}
+	}
+}
+
+// TestCleanCmd_QueuedFlagDefined verifies --queued flag exists.
+func TestCleanCmd_QueuedFlagDefined(t *testing.T) {
+	if f := cleanCmd.Flags().Lookup("queued"); f == nil {
+		t.Error("--queued flag not registered on clean command")
+	}
+}
+
+// TestRunClean_NoTargets_ReturnsError verifies that runClean returns an error
+// when called with an empty noteIDs slice. In automation a targeting mistake
+// (wrong flag, empty queue) must not look like a successful clean run.
+func TestRunClean_NoTargets_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	client := newCleanFakeClient()
+	err := runClean(context.Background(), client, articlecleaner.NoOpCleaner{}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: nil,
+	})
+	if err == nil {
+		t.Fatal("runClean must return error when noteIDs is empty")
+	}
+}
+
+// TestRunClean_SkipsAlreadyCleanedNotes verifies no-op when podcast:cleaned present.
+func TestRunClean_SkipsAlreadyCleanedNotes(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Already Cleaned", Body: "clean body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.tags["n1"] = []string{"podcast:cleaned"}
+
+	c := articlecleaner.NoOpCleaner{}
+	ff := &fakeHTMLFetcher{}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// No PUT should have been issued.
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody called on already-cleaned note; got noteID=%q", client.lastPutID)
+	}
+}
+
+// TestRunClean_WritesCleanedBodyAndTag verifies a successful clean writes back.
+func TestRunClean_WritesCleanedBodyAndTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	// Use a real rule set so the cleaner processes the HTML.
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "n1" {
+		t.Errorf("UpdateNoteBody not called for n1; lastPutID=%q", client.lastPutID)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Errorf("podcast:cleaned tag not added; tags=%v", client.tags["n1"])
+	}
+	if strings.Contains(client.lastPutBody, "<html>") {
+		t.Errorf("written body should be markdown, not HTML; got: %q", client.lastPutBody)
+	}
+}
+
+// TestRunClean_NoRule_DoesNotWrite verifies no body write when no rule matches,
+// but podcast:cleaned IS added so the generate gate can pass the note through.
+func TestRunClean_NoRule_DoesNotWrite(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://unknown-host.io/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: "<html><body><p>content</p></body></html>"}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody must not be called when no rule matches; lastPutID=%q", client.lastPutID)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("podcast:cleaned must be added even when no rule matches so generate can process the note")
+	}
+}
+
+// TestRunClean_NoContent_ReturnsError verifies that when a rule matches the
+// source URL but both HTML and Markdown are empty (FailureReason "no_content"),
+// runClean surfaces an error and does NOT tag the note as cleaned. Silently
+// tagging it would let the note bypass the cleaning gate and fail during
+// generation with no useful content.
+func TestRunClean_NoContent_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_content"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error for no_content failure reason, got nil")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("podcast:cleaned must NOT be added when cleaner reports no_content")
+	}
+}
+
+// TestRunClean_DryRun_DoesNotWrite verifies --dry-run produces no Joplin writes.
+func TestRunClean_DryRun_DoesNotWrite(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+		dryRun:  true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Errorf("--dry-run must not call UpdateNoteBody; lastPutID=%q", client.lastPutID)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("--dry-run must not add podcast:cleaned tag")
+	}
+}
+
+// TestRunClean_DryRun_MarkdownOnly_ReportsBackupTagError verifies that a dry
+// run on a markdown-only path fails with the same preflight error as a real
+// run when cleaner.raw_backup_tag is unset. The dry run must not silently
+// succeed while the real run would immediately fail.
+func TestRunClean_DryRun_MarkdownOnly_ReportsBackupTagError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	// raw_backup_tag deliberately unset
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		dryRun:  true,
+	})
+	if err == nil {
+		t.Fatal("--dry-run on markdown-only path must fail when raw_backup_tag is unset")
+	}
+	if !strings.Contains(err.Error(), "raw_backup_tag") {
+		t.Errorf("error must mention raw_backup_tag; got: %v", err)
+	}
+}
+
+// TestRunClean_Force_ReCleansAlreadyCleaned verifies --force re-fetches and re-cleans.
+func TestRunClean_Force_ReCleansAlreadyCleaned(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "already cleaned body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.tags["n1"] = []string{"podcast:cleaned"}
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+		force:   true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "n1" {
+		t.Errorf("--force should re-clean and write; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// TestRunClean_Backup_CreatesBackupNote verifies --backup creates a duplicate.
+func TestRunClean_Backup_CreatesBackupNote(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) == 0 {
+		t.Error("--backup should create a backup note")
+	}
+	// Backup body must not equal the cleaned body.
+	for _, backupBody := range client.backupNotes {
+		if backupBody == client.lastPutBody {
+			t.Error("backup body must not equal the cleaned body (invariant: backup = raw input)")
+		}
+	}
+}
+
+// TestRunClean_NoSourceURL_DoesNotWrite verifies that a note without a source
+// URL is not rewritten but IS tagged cleaned so the generate gate can pass it.
+func TestRunClean_NoSourceURL_DoesNotWrite(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Sourceless", Body: "body without url"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Errorf("sourceless note must not trigger a write; lastPutID=%q", client.lastPutID)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("sourceless note must get podcast:cleaned so generate can process it")
+	}
+}
+
+// loadTestRuleSet loads the rules from internal/articlecleaner/testdata/rules.
+// Note: this path is relative to the cmd package; we need to navigate up.
+func loadTestRuleSet(t *testing.T) *articlecleaner_rules.Set {
+	t.Helper()
+	set, err := articlecleaner_rules.Load([]string{"../internal/articlecleaner/testdata/rules"})
+	if err != nil {
+		t.Fatalf("load test rules: %v", err)
+	}
+	return set
+}
+
+// errorCleanClient wraps cleanFakeClient and injects GetNote errors for specific IDs.
+type errorCleanClient struct {
+	*cleanFakeClient
+	failIDs map[string]bool
+}
+
+func (c *errorCleanClient) GetNote(ctx context.Context, noteID string) (joplin.Note, error) {
+	if c.failIDs[noteID] {
+		return joplin.Note{}, fmt.Errorf("injected GetNote failure for %s", noteID)
+	}
+	return c.cleanFakeClient.GetNote(ctx, noteID)
+}
+
+// TestRunClean_ReturnsErrorWhenAnyNoteFails verifies that per-note failures
+// are surfaced as a non-nil return value so automation can detect them.
+func TestRunClean_ReturnsErrorWhenAnyNoteFails(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	n1 := joplin.Note{ID: "n1", Title: "OK Note", Body: "body", SourceURL: "https://example.com/article"}
+	n2 := joplin.Note{ID: "n2", Title: "Bad Note", Body: "body", SourceURL: "https://example.com/article"}
+	base := newCleanFakeClient(n1, n2)
+	client := &errorCleanClient{
+		cleanFakeClient: base,
+		failIDs:         map[string]bool{"n2": true},
+	}
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1", "n2"},
+	})
+	if err == nil {
+		t.Fatal("runClean must return non-nil error when a note fails")
+	}
+}
+
+// TestRunClean_ProcessesAllNotesEvenOnPartialFailure verifies that a per-note
+// failure does not abort processing of the remaining notes.
+func TestRunClean_ProcessesAllNotesEvenOnPartialFailure(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	n1 := joplin.Note{ID: "n1", Title: "OK Note", Body: "body", SourceURL: "https://example.com/article"}
+	n2 := joplin.Note{ID: "n2", Title: "Bad Note", Body: "body", SourceURL: "https://example.com/article"}
+	base := newCleanFakeClient(n1, n2)
+	client := &errorCleanClient{
+		cleanFakeClient: base,
+		failIDs:         map[string]bool{"n2": true},
+	}
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	_ = runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n2", "n1"},
+	})
+	// n1 must still have been cleaned despite n2 failing first.
+	if client.lastPutID != "n1" {
+		t.Errorf("n1 must be cleaned even when n2 fails; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// TestRunClean_Backup_StripsAllWorkflowTags verifies that when --backup is used
+// all workflow tags (queued, published, cleaned, raw-backup) are stripped from
+// the backup note so it is never re-processed by clean or generate.
+func TestRunClean_Backup_StripsAllWorkflowTags(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+	viper.Set("joplin.tag_queued", "podcast:queued")
+	viper.Set("joplin.tag_published", "podcast:published")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupOpts) == 0 {
+		t.Fatal("CreateBackupNote was not called")
+	}
+
+	opts := client.backupOpts[0]
+	wantStripped := []string{"podcast:queued", "podcast:published", "podcast:cleaned", "podcast:raw-backup"}
+	stripped := make(map[string]bool, len(opts.StripTags))
+	for _, tag := range opts.StripTags {
+		stripped[tag] = true
+	}
+	for _, want := range wantStripped {
+		if !stripped[want] {
+			t.Errorf("StripTags must include %q; got %v", want, opts.StripTags)
+		}
+	}
+}
+
+// TestLoadRuleSet_LoadsRulesNextToConfigFile verifies that a rules/ dir
+// adjacent to the loaded config file is included at layer 2.
+func TestLoadRuleSet_LoadsRulesNextToConfigFile(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	// Create a temp config dir with a rules/ subdirectory containing a rule.
+	cfgDir := t.TempDir()
+	rulesDir := filepath.Join(cfgDir, "rules")
+	if err := os.MkdirAll(rulesDir, 0755); err != nil {
+		t.Fatal(err)
+	}
+	rule := "domain: cfg-site.com\nmatch:\n  hosts:\n    - cfg-site.com\n"
+	if err := os.WriteFile(filepath.Join(rulesDir, "cfg-site.com.yaml"), []byte(rule), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	cfgFile := filepath.Join(cfgDir, "config.yaml")
+	if err := os.WriteFile(cfgFile, []byte("output:\n  dir: .\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	viper.SetConfigFile(cfgFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+
+	set, err := loadRuleSet("")
+	if err != nil {
+		t.Fatalf("loadRuleSet: %v", err)
+	}
+	if set.Match("https://cfg-site.com/article") == nil {
+		t.Error("rule from config-adjacent rules/ dir must be loaded")
+	}
+}
+
+// TestLoadRuleSet_HonorsCleanerRulesDirKey verifies that cleaner.rules_dir
+// config key is included at layer 3 (above config-dir rules).
+func TestLoadRuleSet_HonorsCleanerRulesDirKey(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	rulesDir := t.TempDir()
+	rule := "domain: custom-site.com\nmatch:\n  hosts:\n    - custom-site.com\n"
+	if err := os.WriteFile(filepath.Join(rulesDir, "custom-site.com.yaml"), []byte(rule), 0644); err != nil {
+		t.Fatal(err)
+	}
+	viper.Set("cleaner.rules_dir", rulesDir)
+
+	set, err := loadRuleSet("")
+	if err != nil {
+		t.Fatalf("loadRuleSet: %v", err)
+	}
+	if set.Match("https://custom-site.com/article") == nil {
+		t.Error("rule from cleaner.rules_dir must be loaded")
+	}
+}
+
+// TestLoadRuleSet_CLIFlagTakesHighestPrecedence verifies --rules-dir (extraDir)
+// overrides same-domain rules from lower layers via tombstone or re-definition.
+func TestLoadRuleSet_CLIFlagTakesHighestPrecedence(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	rulesDir := t.TempDir()
+	rule := "domain: override-site.com\nmatch:\n  hosts:\n    - override-site.com\n"
+	if err := os.WriteFile(filepath.Join(rulesDir, "override-site.com.yaml"), []byte(rule), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	set, err := loadRuleSet(rulesDir)
+	if err != nil {
+		t.Fatalf("loadRuleSet: %v", err)
+	}
+	if set.Match("https://override-site.com/article") == nil {
+		t.Error("rule from --rules-dir (extraDir) must be loaded")
+	}
+}
+
+// TestLoadRuleSet_CLIFlag_MissingDir_ReturnsError verifies that loadRuleSet
+// returns an error when --rules-dir points to a nonexistent path, instead of
+// silently skipping it and applying the wrong (or empty) rule set.
+func TestLoadRuleSet_CLIFlag_MissingDir_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	_, err := loadRuleSet("/does/not/exist/rules")
+	if err == nil {
+		t.Fatal("loadRuleSet must return error for nonexistent --rules-dir")
+	}
+}
+
+// TestLoadRuleSet_CLIFlag_MalformedYAML_ReturnsError verifies that loadRuleSet
+// surfaces YAML parse errors from the --rules-dir instead of logging and
+// skipping them. Applying the wrong rule set to notes is a correctness bug.
+func TestLoadRuleSet_CLIFlag_MalformedYAML_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "bad.yaml"), []byte("domain: [not: valid"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := loadRuleSet(dir)
+	if err == nil {
+		t.Fatal("loadRuleSet must return error for malformed YAML in --rules-dir")
+	}
+}
+
+// TestRunClean_FetchFailure_FallsBackToMarkdownOnly verifies that on a non-forced
+// clean, a fetch error is treated as "no HTML" and the cleaner is given the
+// note body as Markdown so it can take the markdown-only path.
+func TestRunClean_FetchFailure_FallsBackToMarkdownOnly(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	// Fetcher always errors.
+	ff := &fakeHTMLFetcher{err: fmt.Errorf("connection refused")}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	// Non-forced fetch failure must not propagate as an error; cleaner decides.
+	if err != nil {
+		t.Fatalf("non-forced fetch failure must not be surfaced; got %v", err)
+	}
+}
+
+// TestRunClean_ForcedFetchFailure_ReturnsError verifies that on a forced clean,
+// a fetch error is hard and stops the note from being processed.
+func TestRunClean_ForcedFetchFailure_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{err: fmt.Errorf("connection refused")}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+		force:   true,
+	})
+	if err == nil {
+		t.Fatal("forced fetch failure must be returned as error")
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody must not be called on forced fetch failure; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// markdownOnlyCleaner returns PathMarkdownOnly with the configured output,
+// simulating a successful markdown-only clean (HTML unavailable, transforms applied).
+type markdownOnlyCleaner struct{ output string }
+
+func (c markdownOnlyCleaner) Clean(_ context.Context, _ articlecleaner.Input) (articlecleaner.Result, error) {
+	return articlecleaner.Result{
+		Output:      c.output,
+		Path:        articlecleaner.PathMarkdownOnly,
+		RuleApplied: "example.com",
+	}, nil
+}
+
+// emptyOutputCleaner returns a non-passthrough result with an empty body,
+// simulating a cleaner bug where the empty_output guard in the cleaner itself
+// fails to fire.
+type emptyOutputCleaner struct{}
+
+func (emptyOutputCleaner) Clean(_ context.Context, _ articlecleaner.Input) (articlecleaner.Result, error) {
+	return articlecleaner.Result{Output: "", Path: articlecleaner.PathHTML}, nil
+}
+
+// TestRunClean_ForceWithNoOpFetcher_ReturnsError verifies that --force fails when
+// FetchHTML returns empty HTML with no error (e.g. NoOpFetcher or fetcher.enabled=false).
+// --force promises fresh HTML; silently falling back to markdown-only contradicts that.
+func TestRunClean_ForceWithNoOpFetcher_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	// Fetcher returns ("", nil) — success but no HTML.
+	ff := &fakeHTMLFetcher{html: ""}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+		force:   true,
+	})
+	if err == nil {
+		t.Fatal("--force must return error when FetchHTML returns empty HTML")
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody must not be called when --force has no HTML; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// TestRunClean_NonForceWithNoHTML_DoesNotError verifies that without --force,
+// a fetcher returning ("", nil) is treated as "no HTML" and silently falls back
+// to the markdown-only path (no error surfaced to caller).
+func TestRunClean_NonForceWithNoHTML_DoesNotError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: ""}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("non-forced empty-HTML fetch must not surface as error; got %v", err)
+	}
+}
+
+// cleanNote: even if the cleaner returns empty output on a non-passthrough path,
+// cleanNote must return an error and must not call UpdateNoteBody.
+func TestRunClean_EmptyOutput_RefusesToWrite(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	ff := &fakeHTMLFetcher{}
+
+	err := runClean(context.Background(), client, emptyOutputCleaner{}, ff, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("runClean must return error when cleaner returns empty output on non-passthrough path")
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody must not be called on empty output; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// passthroughWithReasonCleaner returns PathPassthrough with a configurable FailureReason.
+type passthroughWithReasonCleaner struct{ reason string }
+
+func (c passthroughWithReasonCleaner) Clean(_ context.Context, in articlecleaner.Input) (articlecleaner.Result, error) {
+	return articlecleaner.Result{
+		Output:        in.LiveBody,
+		Path:          articlecleaner.PathPassthrough,
+		UsedFallback:  true,
+		FailureReason: c.reason,
+		RuleApplied:   "example.com",
+	}, nil
+}
+
+// bodyMappedCleaner returns a pre-configured Result based on the input Markdown
+// body, with a fallback result when no match is found.
+type bodyMappedCleaner struct {
+	byMarkdown map[string]articlecleaner.Result
+	fallback   articlecleaner.Result
+}
+
+func (c bodyMappedCleaner) Clean(_ context.Context, in articlecleaner.Input) (articlecleaner.Result, error) {
+	if r, ok := c.byMarkdown[in.Markdown]; ok {
+		return r, nil
+	}
+	return c.fallback, nil
+}
+
+// TestRunClean_KeepNoMatch_ReturnsError verifies that a keep_no_match passthrough
+// surfaces as an error. A broken CSS selector or site layout change must not
+// leave the note silently uncleaned while reporting success.
+func TestRunClean_KeepNoMatch_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"keep_no_match"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("keep_no_match must surface as an error, not silent skip")
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody must not be called on keep_no_match; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// TestRunClean_EmptyOutputReason_ReturnsError verifies that an empty_output
+// passthrough from the cleaner surfaces as an error.
+func TestRunClean_EmptyOutputReason_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"empty_output"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("empty_output must surface as an error, not silent skip")
+	}
+}
+
+// TestRunClean_NoRule_IsSilent verifies that no_rule passthrough is a benign skip.
+func TestRunClean_NoRule_IsSilent(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("no_rule must be silent skip, got error: %v", err)
+	}
+}
+
+// TestRunClean_MissingRawBackupTag_NoBackupFlag_DoesNotError verifies that
+// cleaner.raw_backup_tag is not required when --backup is not set. Configs
+// that intentionally omit the tag must not be blocked by the validation.
+func TestRunClean_MissingRawBackupTag_NoBackupFlag_DoesNotError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	// raw_backup_tag deliberately unset
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  false,
+	})
+	if err != nil {
+		t.Fatalf("missing raw_backup_tag must not error when --backup is false, got: %v", err)
+	}
+}
+
+// TestRunClean_MissingRawBackupTag_BackupFlagSet_ReturnsError verifies that
+// cleaner.raw_backup_tag IS required when --backup is enabled.
+func TestRunClean_MissingRawBackupTag_BackupFlagSet_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	// raw_backup_tag deliberately unset
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+	})
+	if err == nil {
+		t.Fatal("missing raw_backup_tag must error when --backup is true")
+	}
+}
+
+// TestRunClean_MissingCleanedTag_UsesDefault verifies that when
+// cleaner.cleaned_tag is absent from the config file, runClean still uses
+// the default ("podcast:cleaned") registered by initConfig. Legacy installs
+// that upgrade without adding the key must work without manual edits.
+func TestRunClean_MissingCleanedTag_UsesDefault(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	// Simulate initConfig: set the default without explicitly setting the key.
+	viper.SetDefault("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("missing cleaner.cleaned_tag must not error (should use default), got: %v", err)
+	}
+	// Must have tagged with the built-in default tag.
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Errorf("default cleaned tag 'podcast:cleaned' must be added when cleaner.cleaned_tag is unset; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_EmptyCleanedTag_ReturnsError verifies that runClean returns a
+// clear config error when cleaner.cleaned_tag is explicitly set to an empty
+// string. Without this guard, HasTag/AddTag would be called with an empty tag
+// name: the note body can be mutated and then AddTag("") fails, leaving the
+// note in a partially-updated but untagged state.
+func TestRunClean_EmptyCleanedTag_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "") // explicit empty — disables the tag
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	// Use no_rule passthrough — does not touch the body, so any error must
+	// come from the empty cleaned_tag guard, not from missing rawBackupTag.
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("runClean must return error when cleaner.cleaned_tag is empty")
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must not be called when cleaned_tag validation fails")
+	}
+}
+
+// TestRunClean_NoChange_IsSilent verifies that no_change passthrough is a benign skip.
+func TestRunClean_NoChange_IsSilent(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("no_change must be silent skip, got error: %v", err)
+	}
+}
+
+// TestRunClean_NoHTMLAndNoChange_LogsWarning verifies that when a rule was
+// matched but HTML fetching returned nothing and the markdown-only path was a
+// no-op (no_change), a warning is logged so the caller knows the note was not
+// cleaned. The command must still exit 0 so a disabled fetcher does not break
+// workflows that rely on markdown-only transforms.
+func TestRunClean_NoHTMLAndNoChange_LogsWarning(t *testing.T) {
+	var logBuf strings.Builder
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	// Fetcher returns empty HTML (simulates NoOpFetcher / fetcher.enabled=false).
+	// Cleaner returns no_change with a rule applied (rule matched, markdown-only no-op).
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("no_change must not error, got: %v", err)
+	}
+	if !strings.Contains(logBuf.String(), "fetcher") {
+		t.Errorf("expected warning mentioning fetcher; log = %q", logBuf.String())
+	}
+}
+
+// TestRunClean_NoChange_WithHTMLAndRule_AddsCleanedTag verifies the partial-
+// retry recovery path: a previous run wrote the cleaned body but failed to add
+// cleaned_tag. On retry the fetcher returns HTML and the cleaner returns
+// no_change (body already matches rule output). cleanNote must add cleaned_tag
+// so the note is not permanently stuck without it.
+func TestRunClean_NoChange_WithHTMLAndRule_AddsCleanedTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "already-cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: "<html>body</html>"}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("recovery path must not error, got: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Errorf("no_change with HTML and rule applied must add cleaned tag; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_NoChange_FetcherDisabled_DoesNotTag verifies that when HTML
+// fetching is disabled (empty HTML) and the cleaner returns no_change, the
+// note is not tagged as cleaned. Without HTML the cleaner cannot confirm the
+// body is in the correct post-clean state.
+func TestRunClean_NoChange_FetcherDisabled_DoesNotTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("no_change with disabled fetcher must not error, got: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Errorf("no_change without HTML must not add cleaned tag; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_NoChange_BackupLookupError_PropagatesError verifies that when
+// FindRawBackupBodies fails during the no_change recovery path, the error is
+// propagated rather than swallowed. Swallowing it returns success while leaving
+// the note untagged, which silently breaks scripts and later generate runs.
+func TestRunClean_NoChange_BackupLookupError_PropagatesError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodiesErr = errors.New("simulated backup lookup failure")
+
+	// no_change with a rule applied and no HTML — triggers the backup recovery path.
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error when FindRawBackupBodies fails in no_change recovery path, got nil")
+	}
+	if !strings.Contains(err.Error(), "simulated backup lookup failure") {
+		t.Errorf("error must include the underlying failure; got: %v", err)
+	}
+}
+
+// TestRunClean_NoChange_NoRuleApplied_DoesNotTag verifies that no_change with
+// no matched rule (no_rule path producing no_change-like result) is not
+// affected by the recovery logic.
+func TestRunClean_NoChange_NoRuleApplied_DoesNotTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	type noRuleCleaner struct{}
+	// Returns no_change but with empty RuleApplied — no rule matched.
+	// This is different from passthroughWithReasonCleaner which always sets
+	// RuleApplied to "example.com".
+	_ = noRuleCleaner{}
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	// Use a custom cleaner that returns no_change with empty RuleApplied.
+	var noRuleNoChangeCleaner articlecleaner.ArticleCleaner = noRuleNoChangeCleanerType{}
+
+	err := runClean(context.Background(), client, noRuleNoChangeCleaner, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("no_change without rule must not error, got: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Errorf("no_change without matched rule must not add cleaned tag; tags=%v", client.tags["n1"])
+	}
+}
+
+// noRuleNoChangeCleanerType returns no_change passthrough with empty RuleApplied,
+// simulating no matched rule scenario.
+type noRuleNoChangeCleanerType struct{}
+
+func (noRuleNoChangeCleanerType) Clean(_ context.Context, in articlecleaner.Input) (articlecleaner.Result, error) {
+	return articlecleaner.Result{
+		Output:        in.LiveBody,
+		Path:          articlecleaner.PathPassthrough,
+		UsedFallback:  true,
+		FailureReason: "no_change",
+		RuleApplied:   "", // no rule matched
+	}, nil
+}
+
+// TestRunClean_MarkdownOnly_AutoCreatesBackup verifies that a successful
+// markdown-only clean creates a backup note even when --backup was not set.
+// HTML was unavailable, so the raw body must be preserved before overwrite.
+func TestRunClean_MarkdownOnly_AutoCreatesBackup(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  false, // not explicitly requested
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) == 0 {
+		t.Error("markdown-only clean must create a backup note even without --backup")
+	}
+	if client.lastPutBody != "cleaned body" {
+		t.Errorf("overwrite did not happen; lastPutBody = %q", client.lastPutBody)
+	}
+}
+
+// TestRunClean_MarkdownOnly_NoBackupTag_ReturnsError verifies that when
+// cleaner.raw_backup_tag is unset a markdown-only clean returns an error
+// rather than overwriting without a backup.
+func TestRunClean_MarkdownOnly_NoBackupTag_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	// raw_backup_tag deliberately unset
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error when raw_backup_tag unset and markdown-only path taken")
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must not be called when backup is required but tag is unset")
+	}
+}
+
+// TestRunClean_MarkdownOnly_BackupFailure_AbortsOverwrite verifies that when
+// the automatic backup fails the note body is NOT overwritten so no data is lost.
+func TestRunClean_MarkdownOnly_BackupFailure_AbortsOverwrite(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.backupErr = fmt.Errorf("joplin unavailable")
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error when backup creation fails")
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must not be called when backup creation fails")
+	}
+}
+
+// TestRunClean_Backup_DoesNotTagSourceWithRawBackupTag verifies that the
+// source note does not receive raw_backup_tag after backup creation. Only the
+// backup note itself carries that tag; tagging the source would cause
+// SearchNotes to exclude the source from the select candidate list.
+func TestRunClean_Backup_DoesNotTagSourceWithRawBackupTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	for _, tag := range client.tags["n1"] {
+		if tag == "podcast:raw-backup" {
+			t.Errorf("source note must NOT be tagged with raw_backup_tag; tags=%v", client.tags["n1"])
+		}
+	}
+}
+
+// TestRunClean_Backup_SkipsWhenBackupExists verifies that when a backup note
+// already exists (detected via FindRawBackupBody), CreateBackupNote is not
+// called again so retries do not accumulate duplicate backup notes.
+func TestRunClean_Backup_SkipsWhenBackupExists(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{"raw body"} // backup matches current body → still skip, clean runs
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("CreateBackupNote must not be called when backup already exists; backupNotes=%v", client.backupNotes)
+	}
+	// Clean should still complete: body updated, cleaned tag added.
+	if client.lastPutBody != "cleaned body" {
+		t.Errorf("body must still be updated; lastPutBody=%q", client.lastPutBody)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Errorf("cleaned tag must still be added; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_Backup_SkipsWhenOneOfMultipleBackupsMatchesBody verifies that
+// when multiple backup notes exist and one of them matches the current note body,
+// CreateBackupNote is not called again. The dedup check must scan all bodies,
+// not stop at the first (possibly stale) one.
+func TestRunClean_Backup_SkipsWhenOneOfMultipleBackupsMatchesBody(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// First backup is stale; second matches current note body.
+	client.rawBackupBodies = []string{"old raw body", "raw body"}
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("CreateBackupNote must not be called when any backup body matches note.Body; backupNotes=%v", client.backupNotes)
+	}
+}
+
+// TestRunClean_Backup_RefusesWhenStaleBackupExistsAndBodyUnconfirmed verifies
+// that when a raw backup exists whose body differs from the current note body,
+// and no backup matches the current note body (i.e. we cannot prove the note is
+// still in its pre-clean state), the markdown-only path refuses to overwrite.
+// The stale backup may indicate a prior HTML-based clean succeeded but AddTag
+// failed; overwriting with a weaker markdown-only output would discard that
+// better version. The caller must re-run with HTML fetching enabled or --force.
+func TestRunClean_Backup_RefusesWhenStaleBackupExistsAndBodyUnconfirmed(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	// Note body differs from the backup — cannot confirm this is pre-clean state.
+	note := joplin.Note{ID: "n1", Body: "user-edited body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Stale backup — body does not match current note body.
+	client.rawBackupBodies = []string{"old raw body"}
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error when stale backup exists and current body unconfirmed, got nil")
+	}
+	if len(client.backupNotes) != 0 {
+		t.Error("CreateBackupNote must not be called when overwrite is refused")
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must not be called when overwrite is refused")
+	}
+}
+
+// TestRunClean_NoChange_MarkdownOnlyRecovery_AddsCleanedTag verifies the
+// partial-retry recovery path for markdown-only cleans with a disabled fetcher.
+// A previous run: created backup (raw body), wrote cleaned body, then failed
+// to add cleaned_tag. On retry: fetcher still disabled (html=""), cleaner
+// returns no_change for the current (cleaned) body, but re-running the cleaner
+// on the backup body produces the current note body — proving this backup was
+// created just before the body was overwritten. cleanNote must add cleaned_tag.
+func TestRunClean_NoChange_MarkdownOnlyRecovery_AddsCleanedTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	// Note body is the already-cleaned version (overwritten by prior run).
+	note := joplin.Note{ID: "n1", Body: "cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Backup exists with the original raw body — different from current note body.
+	client.rawBackupBodies = []string{"raw body"}
+
+	// Cleaner: "cleaned body" → no_change; "raw body" → PathMarkdownOnly output "cleaned body".
+	c := bodyMappedCleaner{
+		byMarkdown: map[string]articlecleaner.Result{
+			"raw body": {
+				Path:        articlecleaner.PathMarkdownOnly,
+				Output:      "cleaned body",
+				RuleApplied: "example.com",
+			},
+		},
+		fallback: articlecleaner.Result{
+			Path:          articlecleaner.PathPassthrough,
+			FailureReason: "no_change",
+			RuleApplied:   "example.com",
+			Output:        "cleaned body",
+		},
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: ""}, runCleanOpts{noteIDs: []string{"n1"}})
+	if err != nil {
+		t.Fatalf("recovery path must not error, got: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Errorf("no_change with backup→note body match must add cleaned_tag; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_NoChange_StaleBackupDoesNotTriggerRecovery verifies that a stale
+// backup from an older run does not cause a false-positive recovery. A backup
+// body that differs from the current note body is only sufficient for recovery
+// when cleaning the backup body actually produces the current note body. A stale
+// backup where clean(backupBody) != note.Body must not add cleaned_tag.
+func TestRunClean_NoChange_StaleBackupDoesNotTriggerRecovery(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	// User edited the note after a prior successful clean; note body is now "raw v2".
+	note := joplin.Note{ID: "n1", Body: "raw v2", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Stale backup from prior run — cleaning "raw v1" would produce "clean v1", not "raw v2".
+	client.rawBackupBodies = []string{"raw v1"}
+
+	// Cleaner: "raw v2" → no_change; "raw v1" → PathMarkdownOnly output "clean v1".
+	c := bodyMappedCleaner{
+		byMarkdown: map[string]articlecleaner.Result{
+			"raw v1": {
+				Path:        articlecleaner.PathMarkdownOnly,
+				Output:      "clean v1",
+				RuleApplied: "example.com",
+			},
+		},
+		fallback: articlecleaner.Result{
+			Path:          articlecleaner.PathPassthrough,
+			FailureReason: "no_change",
+			RuleApplied:   "example.com",
+			Output:        "raw v2",
+		},
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: ""}, runCleanOpts{noteIDs: []string{"n1"}})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Errorf("stale backup must not trigger recovery: clean(backupBody) != note.Body, got tagged")
+	}
+}
+
+// TestRunClean_HTMLPath_SkipsBackupWhenAlreadyCreated verifies that on an HTML-
+// path retry (UpdateNoteBody succeeded, AddTag failed), FindRawBackupBody finds
+// the existing backup and skips CreateBackupNote so the cleaned body is not
+// erroneously backed up as if it were the original raw content.
+func TestRunClean_HTMLPath_SkipsBackupWhenAlreadyCreated(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	// Note body is the already-cleaned version (overwritten by prior run).
+	note := joplin.Note{ID: "n1", Body: "cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Backup exists from first run (raw body preserved).
+	client.rawBackupBodies = []string{"raw body"}
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"},
+		&fakeHTMLFetcher{html: ""}, runCleanOpts{
+			noteIDs: []string{"n1"},
+			backup:  true,
+		})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("CreateBackupNote must not be called when backup already exists; backupNotes=%v", client.backupNotes)
+	}
+}
+
+// TestRunClean_UpdateBodyFailure_KeepsBackup verifies that when UpdateNoteBody
+// fails after a backup is created, the backup note is NOT deleted. The source
+// note may have been mutated even if the API returned an error, so deleting the
+// backup could destroy the only raw copy of the original body.
+func TestRunClean_UpdateBodyFailure_KeepsBackup(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.updateErr = fmt.Errorf("joplin write failed")
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error when UpdateNoteBody fails")
+	}
+	for _, id := range client.deletedIDs {
+		if id == "backup-1" {
+			t.Errorf("backup note must NOT be deleted after UpdateNoteBody failure; source note may be dirty")
+		}
+	}
+}
+
+// TestRunClean_AddCleanedTagFailure_KeepsBackup verifies that when tagging
+// fails after UpdateNoteBody succeeds, the backup note is NOT deleted. The
+// source note body is already overwritten; deleting the backup would destroy
+// the only raw copy of the original.
+func TestRunClean_AddCleanedTagFailure_KeepsBackup(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.addTagErrFor = "podcast:cleaned"
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error when AddTag(cleaned) fails")
+	}
+	for _, id := range client.deletedIDs {
+		if id == "backup-1" {
+			t.Errorf("backup note must NOT be deleted after AddTag failure; source note body is already overwritten")
+		}
+	}
+}
+
+// TestRunClean_NoSourceURL_AddsCleanedTag verifies that manually authored notes
+// (no SourceURL) are tagged cleaned so the generate gate can pass them through.
+func TestRunClean_NoSourceURL_AddsCleanedTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Manual Note", Body: "Handwritten content."}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, articlecleaner.NoOpCleaner{}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Errorf("manual note must not trigger body write; lastPutID=%q", client.lastPutID)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Errorf("manual note (no SourceURL) must get podcast:cleaned tag so generate can process it; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_NoRule_AddsCleanedTag verifies that notes from unsupported domains
+// (no matching cleaner rule) are tagged cleaned so generate can process them.
+func TestRunClean_NoRule_AddsCleanedTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://unsupported.example/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Errorf("no_rule passthrough must add podcast:cleaned so generate can process the note; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_MarkdownOnly_DetectsPartialSuccessViaBackup verifies that when a
+// raw backup exists whose cleaned output equals the current note body, the note
+// is in partial-success state (UpdateNoteBody succeeded, AddTag failed). The
+// retry must re-tag only and must NOT overwrite the note body.
+func TestRunClean_MarkdownOnly_DetectsPartialSuccessViaBackup(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: cleanedBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{rawBody}
+
+	// Cleaner: cleanedBody (note body) → "doubly-cleaned" (≠ cleanedBody, so short-circuit skipped);
+	// rawBody (backup) → cleanedBody == note.Body → partial-success detected.
+	c := bodyMappedCleaner{
+		byMarkdown: map[string]articlecleaner.Result{
+			cleanedBody: {Output: "doubly-cleaned", Path: articlecleaner.PathMarkdownOnly, RuleApplied: "example.com"},
+			rawBody:     {Output: cleanedBody, Path: articlecleaner.PathMarkdownOnly, RuleApplied: "example.com"},
+		},
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Must have added cleaned tag.
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("expected podcast:cleaned tag to be added")
+	}
+	// Must NOT have overwritten the note body.
+	if client.lastPutBody != "" {
+		t.Errorf("note body must not be overwritten; got lastPutBody=%q", client.lastPutBody)
+	}
+}
+
+// TestRunClean_MarkdownOnly_RefusesOverwriteWhenBackupUnconfirmed verifies
+// that when a backup exists but its markdown-only output does NOT match the
+// current note body, the overwrite is refused. The current body may have been
+// written by a prior HTML-based clean whose AddTag failed; a markdown-only
+// overwrite would replace the better HTML-cleaned version with a weaker one.
+// The caller must re-run with HTML fetching enabled or --force to proceed.
+func TestRunClean_MarkdownOnly_RefusesOverwriteWhenBackupUnconfirmed(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const currentBody = "original body"
+	const cleanedOutput = "cleaned output"
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: currentBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{rawBody}
+
+	// Cleaner: both rawBody and currentBody → cleanedOutput (≠ currentBody, so no confirmed partial success).
+	c := bodyMappedCleaner{
+		byMarkdown: map[string]articlecleaner.Result{
+			rawBody:     {Output: cleanedOutput, Path: articlecleaner.PathMarkdownOnly, RuleApplied: "example.com"},
+			currentBody: {Output: cleanedOutput, Path: articlecleaner.PathMarkdownOnly, RuleApplied: "example.com"},
+		},
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+	})
+	if err == nil {
+		t.Fatal("expected error when backup exists but cannot confirm markdown-only origin of current body, got nil")
+	}
+	// Note body must NOT have been overwritten.
+	if client.lastPutBody != "" {
+		t.Errorf("note body must not be overwritten; got lastPutBody=%q", client.lastPutBody)
+	}
+}
+
+// TestRunClean_NoSourceURL_DryRun_DoesNotTag verifies that dry-run mode skips
+// the cleaned_tag for safe-passthrough notes just as it does for normal cleans.
+func TestRunClean_NoSourceURL_DryRun_DoesNotTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Title: "Manual Note", Body: "Handwritten."}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, articlecleaner.NoOpCleaner{}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		dryRun:  true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Errorf("dry-run must not add podcast:cleaned tag; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_NoChange_Recovery_DryRun_DoesNotAddTag verifies that the
+// no_change recovery path (HTML confirmed) honours --dry-run: when shouldRecover
+// is true because fresh HTML was available, the recovered cleanedTag must NOT
+// be added during a dry run.
+func TestRunClean_NoChange_Recovery_DryRun_DoesNotAddTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "already-cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: "<html>body</html>"}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		dryRun:  true,
+	})
+	if err != nil {
+		t.Fatalf("dry-run recovery must not error, got: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Errorf("--dry-run must not add podcast:cleaned tag on no_change recovery; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_OutputEqualsBody_Backup_PriorBackupExists_Tags verifies that
+// when result.Output == note.Body (prior run already cleaned the body) and a
+// raw backup from that prior run already exists, cleanNote completes the
+// partial run by adding the cleaned tag without creating a second backup.
+func TestRunClean_OutputEqualsBody_Backup_PriorBackupExists_Tags(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Prior run created a backup of the original raw content.
+	client.rawBackupBodies = []string{"original raw body"}
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("CreateBackupNote must not be called when a prior backup already exists; backupNotes=%v", client.backupNotes)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("podcast:cleaned tag must be added to complete the partial run")
+	}
+}
+
+// TestRunClean_OutputEqualsBody_DryRun_DoesNotCreateBackupOrTag verifies that
+// --dry-run prevents both CreateBackupNote and AddTag even when needsBackup is
+// true in the result.Output == note.Body early-return path.
+func TestRunClean_OutputEqualsBody_DryRun_DoesNotCreateBackupOrTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{}
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+		dryRun:  true,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("--dry-run must not call CreateBackupNote; backupNotes=%v", client.backupNotes)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Errorf("--dry-run must not add podcast:cleaned tag; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestValidateRules_Empty_ReturnsError verifies that validateRules rejects an
+// empty rule set so runClean never silently tags every note as cleaned when the
+// operator has a misconfigured install and no rule files are loaded.
+func TestValidateRules_Empty_ReturnsError(t *testing.T) {
+	set, err := articlecleaner_rules.Load([]string{"/does/not/exist"})
+	if err != nil {
+		t.Fatalf("Load unexpected error: %v", err)
+	}
+	if got := validateRules(set); got == nil {
+		t.Fatal("validateRules must return error for empty rule set")
+	}
+}
+
+// TestValidateRules_NonEmpty_NoError verifies that validateRules accepts a set
+// that contains at least one rule.
+func TestValidateRules_NonEmpty_NoError(t *testing.T) {
+	set := loadTestRuleSet(t)
+	if err := validateRules(set); err != nil {
+		t.Fatalf("validateRules must not error for non-empty set: %v", err)
+	}
+}
+
+// TestRunClean_OutputEqualsBody_Backup_NoBackupExists_ReturnsError verifies
+// that when the cleaned output already matches the note body (prior run wrote it)
+// and --backup is set but no raw backup exists, cleanNote returns an error rather
+// than creating a misleading backup of the already-cleaned body. The original raw
+// content is permanently gone and a false raw backup would break future recovery.
+func TestRunClean_OutputEqualsBody_Backup_NoBackupExists_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{} // no prior backup
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+		backup:  true,
+	})
+	if err == nil {
+		t.Fatal("expected error when no raw backup exists and body is already cleaned")
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("CreateBackupNote must not be called; backupNotes=%v", client.backupNotes)
+	}
+}

@@ -233,6 +233,47 @@ func TestSearchNotes_ExcludesQueuedAndPublished(t *testing.T) {
 	}
 }
 
+func TestSearchNotes_ExcludesRawBackupNotes(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "n1", "title": "Keep me"},
+					{"id": "n2", "title": "Raw backup"},
+				},
+				"has_more": false,
+			})
+		case "/tags":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "tr", "title": "podcast:raw-backup"},
+				},
+				"has_more": false,
+			})
+		case "/tags/tr/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "n2"}}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c.SetRawBackupTag("podcast:raw-backup")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 {
+		t.Fatalf("want 1 note, got %d: %+v", len(notes), notes)
+	}
+	if notes[0].ID != "n1" {
+		t.Errorf("wrong note returned: got %q", notes[0].ID)
+	}
+}
+
 func TestSearchNotes_401ReturnsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -819,5 +860,408 @@ func TestListQueuedNotes_TagsEndpointErrorPropagates(t *testing.T) {
 	_, err := c.ListQueuedNotes(context.Background())
 	if err == nil {
 		t.Fatal("expected error when /tags returns 500, got nil")
+	}
+}
+
+func TestListQueuedNotes_UnionsAllDuplicateTagIDs(t *testing.T) {
+	// Joplin workspaces can have duplicate tag objects with the same title.
+	// ListQueuedNotes must union notes from all matching tag IDs and dedupe by note ID.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/tags":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "tq1", "title": "podcast:queued"},
+					{"id": "tq2", "title": "podcast:queued"},
+				},
+				"has_more": false,
+			})
+		case "/tags/tq1/notes":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "n1", "title": "A"}, {"id": "n2", "title": "B"}},
+				"has_more": false,
+			})
+		case "/tags/tq2/notes":
+			// n2 appears in both tag IDs — must be deduped.
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "n2", "title": "B"}, {"id": "n3", "title": "C"}},
+				"has_more": false,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	notes, err := c.ListQueuedNotes(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 3 {
+		t.Fatalf("want 3 unique queued notes (n1, n2, n3), got %d: %v", len(notes), notes)
+	}
+	seen := map[string]bool{}
+	for _, n := range notes {
+		if seen[n.ID] {
+			t.Errorf("duplicate note ID %q in result", n.ID)
+		}
+		seen[n.ID] = true
+	}
+	for _, id := range []string{"n1", "n2", "n3"} {
+		if !seen[id] {
+			t.Errorf("note %q missing from result", id)
+		}
+	}
+}
+
+func TestGetNote_ReturnsTitleAndSourceURL(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/notes/abc" {
+			json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+				"id": "abc", "title": "My Note", "body": "body text", "source_url": "https://example.com/article",
+			})
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	note, err := c.GetNote(context.Background(), "abc")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if note.Title != "My Note" {
+		t.Errorf("Title = %q, want My Note", note.Title)
+	}
+	if note.SourceURL != "https://example.com/article" {
+		t.Errorf("SourceURL = %q, want https://example.com/article", note.SourceURL)
+	}
+}
+
+func TestGetNote_EmptyIDReturnsError(t *testing.T) {
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	_, err := c.GetNote(context.Background(), "")
+	if err == nil {
+		t.Fatal("expected error for empty noteID, got nil")
+	}
+}
+
+func TestHasTag_ReturnsTrueWhenTagPresent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+			"items":    []map[string]string{{"id": "t1", "title": "podcast:cleaned"}},
+			"has_more": false,
+		})
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	got, err := c.HasTag(context.Background(), "note1", "podcast:cleaned")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got {
+		t.Error("HasTag = false, want true when tag present")
+	}
+}
+
+func TestHasTag_ReturnsFalseWhenTagAbsent(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+			"items":    []map[string]string{{"id": "t1", "title": "other-tag"}},
+			"has_more": false,
+		})
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	got, err := c.HasTag(context.Background(), "note1", "podcast:cleaned")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if got {
+		t.Error("HasTag = true, want false when tag absent")
+	}
+}
+
+// TestHasTag_PaginatesNoteTags verifies that HasTag fetches all pages of
+// /notes/<id>/tags and finds the tag even when it is on page 2.
+func TestHasTag_PaginatesNoteTags(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		page := r.URL.Query().Get("page")
+		if page == "2" {
+			encode(map[string]any{
+				"items":    []map[string]string{{"id": "t2", "title": "podcast:cleaned"}},
+				"has_more": false,
+			})
+		} else {
+			encode(map[string]any{
+				"items":    []map[string]string{{"id": "t1", "title": "other-tag"}},
+				"has_more": true,
+			})
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	got, err := c.HasTag(context.Background(), "note1", "podcast:cleaned")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !got {
+		t.Error("HasTag = false, want true when tag is on page 2 of /notes/<id>/tags")
+	}
+}
+
+// TestNoteTagTitles_RequestsExplicitFields verifies that /notes/<id>/tags is
+// called with fields=id,title so the response does not depend on the API's
+// default field set.
+func TestNoteTagTitles_RequestsExplicitFields(t *testing.T) {
+	var capturedQuery url.Values
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		capturedQuery = r.URL.Query()
+		json.NewEncoder(w).Encode(map[string]any{ //nolint:errcheck
+			"items":    []map[string]string{{"id": "t1", "title": "my-tag"}},
+			"has_more": false,
+		})
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	_, err := c.HasTag(context.Background(), "note1", "my-tag")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	fields := capturedQuery.Get("fields")
+	for _, want := range []string{"id", "title"} {
+		if !strings.Contains(fields, want) {
+			t.Errorf("/notes/<id>/tags fields param missing %q; got fields=%q", want, fields)
+		}
+	}
+}
+
+func TestFindRawBackupBodies_ReturnsBodyWhenFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tr", "title": "podcast:raw-backup"}},
+				"has_more": false,
+			})
+		case "/tags/tr/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "b1", "title": "[raw:src1] Article"},
+				},
+				"has_more": false,
+			})
+		case "/notes/b1":
+			encode(map[string]any{"id": "b1", "body": "raw article body"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 1 {
+		t.Fatalf("expected 1 body, got %d: %v", len(bodies), bodies)
+	}
+	if bodies[0] != "raw article body" {
+		t.Errorf("expected body %q, got %q", "raw article body", bodies[0])
+	}
+}
+
+func TestFindRawBackupBodies_ReturnsEmptyWhenNoteIDDiffers(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tr", "title": "podcast:raw-backup"}},
+				"has_more": false,
+			})
+		case "/tags/tr/notes":
+			// Backup belongs to src2, not src1.
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "b1", "title": "[raw:src2] Article"},
+				},
+				"has_more": false,
+			})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 0 {
+		t.Errorf("expected empty when backup note ID does not match, got %v", bodies)
+	}
+}
+
+func TestFindRawBackupBodies_ReturnsAllBodies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tr", "title": "podcast:raw-backup"}},
+				"has_more": false,
+			})
+		case "/tags/tr/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "b1", "title": "[raw:src1] First Article"},
+					{"id": "b2", "title": "[raw:src1] Second Article"},
+				},
+				"has_more": false,
+			})
+		case "/notes/b1":
+			encode(map[string]any{"id": "b1", "body": "first raw body"})
+		case "/notes/b2":
+			encode(map[string]any{"id": "b2", "body": "second raw body"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("expected 2 bodies, got %d: %v", len(bodies), bodies)
+	}
+	if bodies[0] != "first raw body" {
+		t.Errorf("bodies[0] = %q, want %q", bodies[0], "first raw body")
+	}
+	if bodies[1] != "second raw body" {
+		t.Errorf("bodies[1] = %q, want %q", bodies[1], "second raw body")
+	}
+}
+
+func TestFindRawBackupBodies_SearchesAllTagIDs(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/tags":
+			// Two duplicate tag objects for podcast:raw-backup (can happen in Joplin).
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "tr1", "title": "podcast:raw-backup"},
+					{"id": "tr2", "title": "podcast:raw-backup"},
+				},
+				"has_more": false,
+			})
+		case "/tags/tr1/notes":
+			// No matching backup under first tag ID.
+			encode(map[string]any{"items": []any{}, "has_more": false})
+		case "/tags/tr2/notes":
+			// Backup is here, under the second tag ID.
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "b1", "title": "[raw:src1] Article"},
+				},
+				"has_more": false,
+			})
+		case "/notes/b1":
+			encode(map[string]any{"id": "b1", "body": "raw body"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) == 0 {
+		t.Error("expected bodies from second duplicate tag ID; got empty")
+	}
+}
+
+func TestFindRawBackupBodies_ReturnsEmptyWhenTagMissing(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/tags" {
+			json.NewEncoder(w).Encode(map[string]any{"items": []any{}, "has_more": false}) //nolint:errcheck
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 0 {
+		t.Errorf("expected empty when backupTag not found in Joplin, got %v", bodies)
+	}
+}
+
+// TestFindRawBackupBodies_ReturnsAllMatchingBodies verifies that when multiple
+// backup notes exist for the same source note ID, all their bodies are returned
+// so callers can pick the one that matches the current pre-clean body.
+func TestFindRawBackupBodies_ReturnsAllMatchingBodies(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tr", "title": "podcast:raw-backup"}},
+				"has_more": false,
+			})
+		case "/tags/tr/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "b1", "title": "[raw:src1] First backup"},
+					{"id": "b2", "title": "[raw:src1] Second backup"},
+				},
+				"has_more": false,
+			})
+		case "/notes/b1":
+			encode(map[string]any{"id": "b1", "body": "old raw body"})
+		case "/notes/b2":
+			encode(map[string]any{"id": "b2", "body": "current raw body"})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 {
+		t.Fatalf("expected 2 bodies, got %d: %v", len(bodies), bodies)
+	}
+	if bodies[0] != "old raw body" {
+		t.Errorf("bodies[0] = %q, want %q", bodies[0], "old raw body")
+	}
+	if bodies[1] != "current raw body" {
+		t.Errorf("bodies[1] = %q, want %q", bodies[1], "current raw body")
 	}
 }

@@ -22,12 +22,14 @@ func newJoplinClient() (*joplin.HTTPClient, error) {
 	if token == "" {
 		return nil, fmt.Errorf("joplin API token is not set — export JOPLIN_API_TOKEN=<token> in your shell profile and run: source ~/.zshrc (or ~/.bash_profile)")
 	}
-	return joplin.NewHTTPClient(
+	c := joplin.NewHTTPClient(
 		viper.GetString("joplin.api_url"),
 		token,
 		viper.GetString("joplin.tag_queued"),
 		viper.GetString("joplin.tag_published"),
-	), nil
+	)
+	c.SetRawBackupTag(viper.GetString("cleaner.raw_backup_tag"))
+	return c, nil
 }
 
 // newTTSProvider reads TTS config from Viper and returns a ready-to-use provider.
@@ -79,6 +81,8 @@ func init() {
 
 func initConfig() {
 	viper.SetDefault("cleaner.timeout_secs", 60)
+	viper.SetDefault("cleaner.raw_backup_tag", "podcast:raw-backup")
+	viper.SetDefault("cleaner.cleaned_tag", "podcast:cleaned")
 	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv()
 
@@ -108,6 +112,7 @@ func initConfig() {
 	}
 
 	normalizeOutputDir()
+	normalizeCleanerRulesDir()
 }
 
 // normalizeOutputDir expands ~ and resolves a relative output.dir against the
@@ -131,6 +136,21 @@ func normalizeOutputDir() {
 		configFile = ""
 	}
 	viper.Set("output.dir", expandAndResolveDir(dir, configFile))
+}
+
+// normalizeCleanerRulesDir expands ~ and resolves a relative cleaner.rules_dir
+// against the config file's directory. Env-var overrides are left as-is so they
+// resolve against the caller's CWD, matching the behaviour of output.dir.
+func normalizeCleanerRulesDir() {
+	dir := viper.GetString("cleaner.rules_dir")
+	if dir == "" {
+		return
+	}
+	configFile := viper.ConfigFileUsed()
+	if isEnvOverride("cleaner.rules_dir") {
+		configFile = ""
+	}
+	viper.Set("cleaner.rules_dir", expandAndResolveDir(dir, configFile))
 }
 
 // isEnvOverride reports whether key is currently set via a non-empty

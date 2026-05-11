@@ -16,7 +16,6 @@ import (
 	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/episode"
 	"github.com/user/podcast-creator/internal/feed"
-	"github.com/user/podcast-creator/internal/fetcher"
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
@@ -26,6 +25,7 @@ import (
 type fakeClient struct {
 	queuedNotes     []joplin.Note
 	notes           []joplin.Note
+	tags            map[string][]string // noteID → tag names
 	taggedQueued    map[string]bool
 	taggedPublished map[string]bool
 	addTagErr       error // if non-nil, AddTag returns this error after addTagFailAfter successes
@@ -48,6 +48,15 @@ func (f *fakeClient) GetNoteBody(_ context.Context, noteID string) (string, erro
 		}
 	}
 	return "", nil
+}
+
+func (f *fakeClient) HasTag(_ context.Context, noteID, tagName string) (bool, error) {
+	for _, t := range f.tags[noteID] {
+		if t == tagName {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (f *fakeClient) AddTag(_ context.Context, noteID, tagName string) error {
@@ -99,6 +108,19 @@ func (f *failAfterTTS) Synthesise(_ context.Context, _ string, outPath string) (
 	return 42, nil
 }
 
+// writeAndFailTTS writes the output file then returns an error, simulating a
+// TTS provider that creates or truncates the output file before reporting
+// failure (e.g. network cut mid-stream).
+type writeAndFailTTS struct {
+	calls int
+}
+
+func (f *writeAndFailTTS) Synthesise(_ context.Context, _ string, outPath string) (int, error) {
+	f.calls++
+	_ = os.WriteFile(outPath, []byte("partial audio"), 0644)
+	return 0, fmt.Errorf("simulated mid-stream failure on call %d", f.calls)
+}
+
 func TestGenerateCmd_WritesMeta(t *testing.T) {
 	dir := t.TempDir()
 
@@ -106,7 +128,7 @@ func TestGenerateCmd_WritesMeta(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nGreat article."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -136,7 +158,7 @@ func TestGenerateCmd_OnlyProcessesQueuedNotes(t *testing.T) {
 		},
 	}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,7 +178,7 @@ func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
 		{ID: "n1", Title: "Test Article", Body: "# Test Article\n\nBody text."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -182,7 +204,7 @@ func TestGenerateCmd_ProcessesAllQueuedNotes(t *testing.T) {
 		}
 	}
 
-	if err := runGenerate(context.Background(), &fakeClient{queuedNotes: notes}, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
+	if err := runGenerate(context.Background(), &fakeClient{queuedNotes: notes}, &fakeTTS{}, dir); err != nil {
 		t.Fatal(err)
 	}
 
@@ -206,7 +228,7 @@ func TestGenerateCmd_FailsIfMP3AlreadyExists(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when slug.mp3 already exists, got nil")
 	}
@@ -226,7 +248,7 @@ func TestGenerateCmd_FailsIfMetaAlreadyExists(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when slug.meta.yaml already exists, got nil")
 	}
@@ -243,7 +265,7 @@ func TestGenerateCmd_DuplicateSlugFails(t *testing.T) {
 		{ID: "n2", Title: "Rust Wins", Body: "# Rust Wins\n\nSecond."},
 	}}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error for duplicate slug, got nil")
 	}
@@ -259,7 +281,7 @@ func TestGenerateCmd_DuplicateSlugLeavesNoFiles(t *testing.T) {
 		{ID: "n2", Title: "Rust Wins", Body: "# Rust Wins\n\nSecond."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err == nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err == nil {
 		t.Fatal("expected error for duplicate slug, got nil")
 	}
 
@@ -344,7 +366,7 @@ func TestGenerateCmd_RollsBackOnLaterNoteFailure(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err == nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir); err == nil {
 		t.Fatal("expected error from synthesis failure, got nil")
 	}
 
@@ -359,7 +381,7 @@ func TestGenerateCmd_RollsBackOnLaterNoteFailure(t *testing.T) {
 
 	// Retry with only n1 must succeed cleanly — no stale files to block it.
 	fakeJoplin.queuedNotes = fakeJoplin.queuedNotes[:1]
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
 		t.Errorf("expected successful retry after rollback, got: %v", err)
 	}
 }
@@ -408,7 +430,7 @@ func TestGenerateCmd_PreservesCurrentNoteFilesWhenAddTagFails(t *testing.T) {
 		addTagFailAfter: 0, // fail immediately — server may still have applied the tag
 	}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error from AddTag failure, got nil")
 	}
@@ -436,7 +458,7 @@ func TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure(t *testing.T) {
 		addTagFailAfter: 1, // succeed for n1, fail for n2
 	}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error from partial AddTag failure, got nil")
 	}
@@ -471,7 +493,7 @@ func TestGenerateCmd_RollsBackSubsequentNotesOnAddTagError(t *testing.T) {
 		addTagFailAfter: 1, // n1 succeeds, n2 fails
 	}
 
-	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error from AddTag failure, got nil")
 	}
@@ -510,6 +532,7 @@ func writeEpisodeFiles(t *testing.T, dir, slug, joplinID, title, body string) {
 		JoplinID:    joplinID,
 		PublishedAt: time.Now().UTC(),
 		BodyHash:    bodyHash(body),
+		HashVersion: "v2",
 	}
 	if err := m.WriteTo(dir); err != nil {
 		t.Fatal(err)
@@ -532,7 +555,7 @@ func TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	ids, noteFiles, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	ids, noteFiles, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
 	if err != nil {
 		t.Fatalf("expected no error for resumed note, got: %v", err)
 	}
@@ -559,7 +582,7 @@ func TestGenerateAssets_FailsIfMetaHasDifferentNoteID(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected conflict error when meta JoplinID does not match queued note, got nil")
 	}
@@ -579,7 +602,7 @@ func TestGenerateAssets_FailsIfBodyHashMismatches(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nNew content."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when note body changed since last synthesis, got nil")
 	}
@@ -588,15 +611,65 @@ func TestGenerateAssets_FailsIfBodyHashMismatches(t *testing.T) {
 	}
 }
 
-// TestGenerateAssets_FailsIfBodyHashMissing verifies that when existing meta has
-// no body_hash (files from before this fix), runGenerateAssets treats them as
-// potentially stale and returns an error rather than reusing files of unknown age.
-func TestGenerateAssets_FailsIfBodyHashMissing(t *testing.T) {
+// TestGenerateAssets_LegacyMetaForcesRegeneration verifies that when an
+// existing meta has body_hash but no hash_version (produced by the old
+// fetch-based pipeline), generate does NOT permanently reuse the old MP3.
+// It must re-synthesise from the current Joplin body and write a v2 meta so
+// future runs can detect body changes. Silently reusing legacy files forever
+// would make post-upgrade edits to the Joplin note silently stale.
+func TestGenerateAssets_LegacyMetaForcesRegeneration(t *testing.T) {
 	dir := t.TempDir()
-	if err := os.WriteFile(filepath.Join(dir, "rust-wins.mp3"), []byte("fake"), 0644); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, "rust-wins.mp3"), []byte("old audio"), 0644); err != nil {
 		t.Fatal(err)
 	}
-	// Write meta without BodyHash, simulating a file written before this fix.
+	// Legacy meta: body_hash from old fetch pipeline, no hash_version.
+	m := &episode.Meta{
+		Title:       "Rust Wins",
+		Slug:        "rust-wins",
+		JoplinID:    "n1",
+		PublishedAt: time.Now().UTC(),
+		BodyHash:    bodyHash("old fetched content from url"),
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nCleaned Joplin body.", SourceURL: "https://example.com/rust"},
+	}}
+
+	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "n1" {
+		t.Errorf("expected n1 in processedIDs; got %v", ids)
+	}
+	// MP3 must have been re-synthesised (fakeTTS writes "fake audio", not "old audio").
+	mp3Data, readErr := os.ReadFile(filepath.Join(dir, "rust-wins.mp3"))
+	if readErr != nil {
+		t.Fatalf("read mp3: %v", readErr)
+	}
+	if string(mp3Data) == "old audio" {
+		t.Error("legacy meta must trigger regeneration: mp3 still has old content, synthesis was skipped")
+	}
+	// New meta must carry hash_version v2 so future runs can detect body changes.
+	newMeta, readErr := episode.ReadMeta(filepath.Join(dir, "rust-wins.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("read meta: %v", readErr)
+	}
+	if newMeta.HashVersion != "v2" {
+		t.Errorf("regenerated meta must have hash_version v2; got %q", newMeta.HashVersion)
+	}
+}
+
+// TestGenerateAssets_LegacyMetaNoHashForcesRegeneration verifies that the very
+// old format (no body_hash, no hash_version) also triggers regeneration.
+func TestGenerateAssets_LegacyMetaNoHashForcesRegeneration(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rust-wins.mp3"), []byte("old audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
 	m := &episode.Meta{
 		Slug:        "rust-wins",
 		Title:       "Rust Wins",
@@ -611,9 +684,69 @@ func TestGenerateAssets_FailsIfBodyHashMissing(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
-	if err == nil {
-		t.Fatal("expected error when body_hash is missing from meta, got nil")
+	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "n1" {
+		t.Errorf("expected n1 in processedIDs; got %v", ids)
+	}
+	mp3Data, readErr := os.ReadFile(filepath.Join(dir, "rust-wins.mp3"))
+	if readErr != nil {
+		t.Fatalf("read mp3: %v", readErr)
+	}
+	if string(mp3Data) == "old audio" {
+		t.Error("legacy meta (no hash) must trigger regeneration: mp3 still has old content")
+	}
+	newMeta, readErr := episode.ReadMeta(filepath.Join(dir, "rust-wins.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("read meta: %v", readErr)
+	}
+	if newMeta.HashVersion != "v2" {
+		t.Errorf("regenerated meta must have hash_version v2; got %q", newMeta.HashVersion)
+	}
+}
+
+// TestGenerateAssets_LegacyRegen_PreservesOriginalPublishedAt verifies that
+// migrating a legacy meta (no hash_version) preserves the existing published_at
+// timestamp rather than rewriting it with time.Now(). Resetting the timestamp
+// would change RSS ordering and cause podcast clients to treat the episode as
+// newly published.
+func TestGenerateAssets_LegacyRegen_PreservesOriginalPublishedAt(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "rust-wins.mp3"), []byte("old audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Original publication timestamp — must survive the migration.
+	originalPublishedAt := time.Date(2023, 6, 15, 10, 0, 0, 0, time.UTC)
+	m := &episode.Meta{
+		Title:       "Rust Wins",
+		Slug:        "rust-wins",
+		JoplinID:    "n1",
+		PublishedAt: originalPublishedAt,
+		BodyHash:    bodyHash("old fetched content"),
+		// HashVersion intentionally absent → legacy meta.
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nCleaned Joplin body."},
+	}}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	newMeta, readErr := episode.ReadMeta(filepath.Join(dir, "rust-wins.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("read regenerated meta: %v", readErr)
+	}
+	if !newMeta.PublishedAt.Equal(originalPublishedAt) {
+		t.Errorf("legacy regen must preserve original published_at; want %v, got %v",
+			originalPublishedAt, newMeta.PublishedAt)
 	}
 }
 
@@ -635,7 +768,7 @@ func TestGenerateAssets_FailsIfTitleChangedWithoutMarkdownHeading(t *testing.T) 
 		{ID: "n1", Title: "My Article!", Body: body},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when Joplin title changed but body unchanged (no markdown heading), got nil")
 	}
@@ -660,7 +793,7 @@ func TestGenerateAssets_FailsIfNoteHasOldSlugFiles(t *testing.T) {
 		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when queued note has existing files under a different slug, got nil")
 	}
@@ -704,7 +837,7 @@ func TestGenerateAssets_FailsOnCorruptMeta(t *testing.T) {
 		{ID: "n1", Title: "Some Article", Body: "# Some Article\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when output dir contains a corrupt .meta.yaml, got nil")
 	}
@@ -747,7 +880,7 @@ func TestGenerateAssets_FailsOnDuplicateMetasForSameNote(t *testing.T) {
 		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
 	}}
 
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when output dir contains duplicate metas for the same JoplinID, got nil")
 	}
@@ -767,10 +900,553 @@ func TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nContent."},
 	}}
 
-	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{}); err != nil {
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
 		t.Fatalf("retry after publish-success/tag-failure must succeed, got: %v", err)
 	}
 	if !fakeJoplin.taggedPublished["n2"] {
 		t.Error("n2 must be tagged published after successful retry")
 	}
+}
+
+// TestGenerateAssets_UsesJoplinBodyNotFetchedContent verifies that generate
+// always synthesises from the cleaned Joplin body, not from a re-fetched URL.
+// The cleaner already wrote the best version of the note back to Joplin; re-
+// fetching here would bypass that and diverge from what was reviewed.
+func TestGenerateAssets_UsesJoplinBodyNotFetchedContent(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.save_artifacts", true)
+
+	dir := t.TempDir()
+	// Note has a SourceURL, but generate must use the Joplin body, not re-fetch.
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Article", Body: "# Article\n\nJoplin body content.", SourceURL: "https://example.com/a"},
+	}}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	artifact, readErr := os.ReadFile(filepath.Join(dir, "article.body.md"))
+	if readErr != nil {
+		t.Fatalf("read body artifact: %v", readErr)
+	}
+	if strings.Contains(string(artifact), "Fetched different content.") {
+		t.Errorf("body artifact must NOT contain fetched content; got: %s", artifact)
+	}
+	if !strings.Contains(string(artifact), "Joplin body content.") {
+		t.Errorf("body artifact must contain Joplin body content; got: %s", artifact)
+	}
+}
+
+// TestGenerateAssets_ErrorsWhenUncleanedNotesSkipped verifies that when
+// cleaner.cleaned_tag is set and any queued note lacks that tag, runGenerateAssets
+// returns an error. Silently succeeding with a partial or empty queue hides the
+// fact that notes were skipped and makes it impossible to distinguish "nothing to
+// do" from "everything was blocked by a missing clean step".
+func TestGenerateAssets_ErrorsWhenUncleanedNotesSkipped(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Cleaned Note", Body: "# Cleaned Note\n\nBody."},
+			{ID: "n2", Title: "Raw Note", Body: "# Raw Note\n\nBody."},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+			// n2 has no cleaned tag
+		},
+	}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when uncleaned notes are skipped, got nil")
+	}
+	if !strings.Contains(err.Error(), "n2") {
+		t.Errorf("error must mention the skipped note ID; got: %v", err)
+	}
+}
+
+// TestGenerateAssets_SucceedsWhenAllNotesAreCleaned verifies that when
+// cleaner.cleaned_tag is set and all queued notes carry the tag, the gate
+// passes them through and generation proceeds normally.
+func TestGenerateAssets_SucceedsWhenAllNotesAreCleaned(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Cleaned Note", Body: "# Cleaned Note\n\nBody."},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
+	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error when all notes cleaned: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "n1" {
+		t.Errorf("expected ids=[n1], got %v", ids)
+	}
+}
+
+// TestGenerateAssets_NoCleanedTagGate_ProcessesAll verifies that when
+// cleaner.cleaned_tag is not set, generate processes all queued notes without
+// any tag check, preserving backward-compatible behavior for users who have not
+// yet configured the clean step.
+func TestGenerateAssets_NoCleanedTagGate_ProcessesAll(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	// cleaner.cleaned_tag intentionally not set.
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Article", Body: "# Article\n\nBody."},
+	}}
+
+	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error when cleaned_tag not set: %v", err)
+	}
+	if len(ids) != 1 {
+		t.Errorf("expected 1 processed note, got %v", ids)
+	}
+}
+
+// writeLegacyEpisodeFiles creates pre-v2 MP3 and meta.yaml files for a note,
+// mimicking what the old fetch-based pipeline produced. The meta has no
+// hash_version field, triggering the legacy-regen path in runGenerateAssets.
+func writeLegacyEpisodeFiles(t *testing.T, dir, slug, joplinID string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, slug+".mp3"), []byte("old audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := &episode.Meta{
+		Title:       slug,
+		Slug:        slug,
+		JoplinID:    joplinID,
+		PublishedAt: time.Now().UTC(),
+		BodyHash:    bodyHash("old fetched content from url"),
+		// No HashVersion: legacy meta
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGenerateAssets_LegacyRegenRollback_RestoresOldFilesOnFailure verifies
+// that when a legacy-regen note is processed and a subsequent note's synthesis
+// fails, the rollback restores the original legacy files rather than deleting
+// them. Without this, the previously-published episode is destroyed.
+func TestGenerateAssets_LegacyRegenRollback_RestoresOldFilesOnFailure(t *testing.T) {
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+		{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nNew note."},
+	}}
+
+	// Succeed for n1, fail for n2.
+	tts := &failAfterTTS{succeedCount: 1}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	if err == nil {
+		t.Fatal("expected synthesis failure for n2")
+	}
+
+	// Old mp3 must be restored.
+	mp3, readErr := os.ReadFile(filepath.Join(dir, "note-one.mp3"))
+	if readErr != nil {
+		t.Fatalf("note-one.mp3 must exist after rollback: %v", readErr)
+	}
+	if string(mp3) != "old audio" {
+		t.Errorf("old mp3 must be restored on rollback; got content=%q", string(mp3))
+	}
+
+	// Old meta must be restored (no hash_version v2).
+	meta, readErr := episode.ReadMeta(filepath.Join(dir, "note-one.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("note-one.meta.yaml must exist after rollback: %v", readErr)
+	}
+	if meta.HashVersion == "v2" {
+		t.Error("old meta must be restored on rollback; got hash_version v2 (new meta)")
+	}
+
+	// No snap files remain.
+	snaps, _ := filepath.Glob(filepath.Join(dir, "*.tmp-snap"))
+	if len(snaps) > 0 {
+		t.Errorf("snap files must be cleaned up after rollback; found %v", snaps)
+	}
+}
+
+// TestGenerateAssets_LegacyRegenSuccess_ReturnsSnapsForCallerCleanup verifies
+// that runGenerateAssets returns snap paths intact on success so that callers
+// (runGenerate, runAll) can restore them if a later step (tagging, publishing)
+// fails. The function must NOT delete snaps itself on the success path.
+func TestGenerateAssets_LegacyRegenSuccess_ReturnsSnapsForCallerCleanup(t *testing.T) {
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+	}}
+
+	_, _, noteSnaps, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	// New mp3 written by fakeTTS.
+	mp3, _ := os.ReadFile(filepath.Join(dir, "note-one.mp3"))
+	if string(mp3) != "fake audio" {
+		t.Errorf("expected new mp3 content after regen; got %q", string(mp3))
+	}
+
+	// Snaps must be returned (not deleted) so the caller can restore on failure.
+	if len(noteSnaps) != 1 || len(noteSnaps[0]) == 0 {
+		t.Fatalf("expected snap paths returned for caller; got noteSnaps=%v", noteSnaps)
+	}
+	for _, snap := range noteSnaps[0] {
+		if _, statErr := os.Stat(snap); statErr != nil {
+			t.Errorf("snap %s must still exist for caller to manage; got: %v", snap, statErr)
+		}
+	}
+}
+
+// TestGenerateCmd_LegacyRegen_CleansUpSnapsOnSuccess verifies that runGenerate
+// deletes snap files after all AddTag calls succeed. Orphaned snaps would
+// accumulate and confuse future runs.
+func TestGenerateCmd_LegacyRegen_CleansUpSnapsOnSuccess(t *testing.T) {
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+	}}
+
+	if err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	snaps, _ := filepath.Glob(filepath.Join(dir, "*.tmp-snap"))
+	if len(snaps) > 0 {
+		t.Errorf("snap files must be deleted after successful generate; found %v", snaps)
+	}
+}
+
+// TestGenerateAssets_LegacyRegen_RestoresOnOwnSynthesisFailure verifies that
+// when a legacy-regen note's own synthesis fails (before noteSnaps is
+// appended), the original files are still restored. Without pre-registering
+// snaps before synthesis, the outer defer has no record of them and the old
+// files are permanently lost.
+func TestGenerateAssets_LegacyRegen_RestoresOnOwnSynthesisFailure(t *testing.T) {
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+	}}
+
+	// Fail immediately — legacy note's own synthesis fails.
+	tts := &failAfterTTS{succeedCount: 0}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	if err == nil {
+		t.Fatal("expected synthesis failure, got nil")
+	}
+
+	// Old mp3 must be restored.
+	mp3, readErr := os.ReadFile(filepath.Join(dir, "note-one.mp3"))
+	if readErr != nil {
+		t.Fatalf("note-one.mp3 must exist after rollback: %v", readErr)
+	}
+	if string(mp3) != "old audio" {
+		t.Errorf("old mp3 must be restored on rollback; got content=%q", string(mp3))
+	}
+
+	// Old meta must be restored (no hash_version v2).
+	meta, readErr := episode.ReadMeta(filepath.Join(dir, "note-one.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("note-one.meta.yaml must exist after rollback: %v", readErr)
+	}
+	if meta.HashVersion == "v2" {
+		t.Error("old meta must be restored on rollback; got hash_version v2 (new meta)")
+	}
+
+	// No snap files remain.
+	snaps, _ := filepath.Glob(filepath.Join(dir, "*.tmp-snap"))
+	if len(snaps) > 0 {
+		t.Errorf("snap files must be cleaned up after rollback; found %v", snaps)
+	}
+}
+
+// TestGenerateCmd_LegacyRegen_SubsequentLegacyNotesRestoredWhenAddTagFails
+// verifies that when AddTag fails for note i, legacy-regen notes at i+1..N
+// have their old files restored rather than left in the new state. The bug
+// was that runGenerateAssets deleted all snaps on its success path, so the
+// caller's rollback found no snaps and silently left the new files in place.
+func TestGenerateCmd_LegacyRegen_SubsequentLegacyNotesRestoredWhenAddTagFails(t *testing.T) {
+	dir := t.TempDir()
+	// n2 is legacy (already published); n1 is a new note processed first.
+	writeLegacyEpisodeFiles(t, dir, "note-two", "n2")
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+			{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nContent."},
+		},
+		addTagErr:       errors.New("simulated tag failure"),
+		addTagFailAfter: 0, // fail for n1 immediately; n2 never tagged
+	}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error from AddTag failure, got nil")
+	}
+
+	// n2 (legacy, never tagged) must have old files restored.
+	mp3, readErr := os.ReadFile(filepath.Join(dir, "note-two.mp3"))
+	if readErr != nil {
+		t.Fatalf("note-two.mp3 must exist after rollback: %v", readErr)
+	}
+	if string(mp3) != "old audio" {
+		t.Errorf("old mp3 must be restored; got %q", string(mp3))
+	}
+	meta, readErr := episode.ReadMeta(filepath.Join(dir, "note-two.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("note-two.meta.yaml must exist after rollback: %v", readErr)
+	}
+	if meta.HashVersion == "v2" {
+		t.Error("old meta must be restored; got hash_version v2 (new meta)")
+	}
+
+	// No snap files remain.
+	snaps, _ := filepath.Glob(filepath.Join(dir, "*.tmp-snap"))
+	if len(snaps) > 0 {
+		t.Errorf("snap files must be cleaned up; found %v", snaps)
+	}
+}
+
+// TestGenerateAssets_LegacyRegen_CleansBodyArtifactOnRollback verifies that
+// when a legacy-regen note is rolled back, any body.md written by
+// --save-artifacts is removed. Without this, a stale body.md remains even
+// though the episode was rolled back to its old files.
+func TestGenerateAssets_LegacyRegen_CleansBodyArtifactOnRollback(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.save_artifacts", true)
+
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+		{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nNew note."},
+	}}
+
+	// n1 (legacy) succeeds; n2 fails — triggers rollback of n1.
+	tts := &failAfterTTS{succeedCount: 1}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	if err == nil {
+		t.Fatal("expected synthesis failure for n2")
+	}
+
+	// Old mp3 must be restored.
+	mp3, _ := os.ReadFile(filepath.Join(dir, "note-one.mp3"))
+	if string(mp3) != "old audio" {
+		t.Errorf("old mp3 must be restored; got %q", string(mp3))
+	}
+
+	// body.md must be removed (it belongs to the new synthesis, not the old episode).
+	if _, statErr := os.Stat(filepath.Join(dir, "note-one.body.md")); statErr == nil {
+		t.Error("note-one.body.md must be removed when legacy regen is rolled back")
+	}
+
+	// No snap files remain.
+	snaps, _ := filepath.Glob(filepath.Join(dir, "*.tmp-snap"))
+	if len(snaps) > 0 {
+		t.Errorf("snap files must be cleaned up; found %v", snaps)
+	}
+}
+
+// TestGenerateCmd_LegacyRegen_CleansBodyArtifactOnSubsequentAddTagFailure
+// verifies that when AddTag fails for note i and a subsequent note j is a
+// legacy-regen, the rollback for j restores old files AND removes body.md.
+func TestGenerateCmd_LegacyRegen_CleansBodyArtifactOnSubsequentAddTagFailure(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.save_artifacts", true)
+
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-two", "n2")
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+			{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nContent."},
+		},
+		addTagErr:       errors.New("simulated tag failure"),
+		addTagFailAfter: 0, // n1 fails immediately; n2 never tagged
+	}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error from AddTag failure, got nil")
+	}
+
+	// n2 (legacy, never tagged) must have old files restored and body.md removed.
+	mp3, _ := os.ReadFile(filepath.Join(dir, "note-two.mp3"))
+	if string(mp3) != "old audio" {
+		t.Errorf("old mp3 must be restored; got %q", string(mp3))
+	}
+	if _, statErr := os.Stat(filepath.Join(dir, "note-two.body.md")); statErr == nil {
+		t.Error("note-two.body.md must be removed when legacy regen is rolled back")
+	}
+}
+
+// TestGenerateAssets_SynthesisWritesFileThenFails_RollsBackPartialMP3 verifies
+// that when a TTS provider creates the output file before returning an error
+// (e.g. truncates slug.mp3, then the stream is cut), the deferred rollback
+// removes the partial file so the next retry does not hit "output file already
+// exists".
+func TestGenerateAssets_SynthesisWritesFileThenFails_RollsBackPartialMP3(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.save_artifacts", false)
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
+	}}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &writeAndFailTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected synthesis error, got nil")
+	}
+
+	// Partial mp3 must be removed by rollback.
+	if _, statErr := os.Stat(filepath.Join(dir, "article-one.mp3")); statErr == nil {
+		t.Error("partial article-one.mp3 must be removed by deferred rollback after synthesis failure")
+	}
+
+	// Retry must succeed (no stale file to block it).
+	fakeJoplin2 := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
+	}}
+	_, _, _, retryErr := runGenerateAssets(context.Background(), fakeJoplin2, &fakeTTS{}, dir)
+	if retryErr != nil {
+		t.Errorf("retry after rollback must succeed, got: %v", retryErr)
+	}
+}
+
+// TestGenerateAssets_ArtifactWriteFailsAfterSynthesis_RollsBackMP3AndBodyMd
+// verifies that when saveArtifacts is enabled and os.WriteFile for slug.body.md
+// fails after synthesis has already created slug.mp3, the deferred rollback
+// removes both files so the next retry starts clean.
+func TestGenerateAssets_ArtifactWriteFailsAfterSynthesis_RollsBackMP3AndBodyMd(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.save_artifacts", true)
+
+	dir := t.TempDir()
+	// Make the output dir read-only so os.WriteFile for body.md fails.
+	// Synthesis (fakeTTS) writes via os.WriteFile too, so we allow the mp3
+	// write by temporarily making the dir writable for that step. Instead,
+	// use a TTS that writes slug.mp3 successfully, then make body.md
+	// unwritable by pre-creating it as a directory.
+	mp3Path := filepath.Join(dir, "article-one.mp3")
+	bodyPath := filepath.Join(dir, "article-one.body.md")
+
+	// Pre-create body.md as a directory so os.WriteFile returns an error.
+	if err := os.Mkdir(bodyPath, 0755); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
+	}}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error from body.md write failure, got nil")
+	}
+
+	// Both slug.mp3 and slug.body.md (the dir we created) must be gone after rollback.
+	if _, statErr := os.Stat(mp3Path); statErr == nil {
+		t.Error("article-one.mp3 must be removed by deferred rollback after body artifact write failure")
+	}
+}
+
+// TestRollbackSnapEntry_RenameFailure_PropagatesError verifies that
+// rollbackSnapEntry returns an error when os.Rename fails (e.g. the snap file
+// no longer exists due to prior corruption or concurrent removal) rather than
+// silently discarding the failure and leaving the caller unaware that the old
+// published episode was not restored.
+func TestRollbackSnapEntry_RenameFailure_PropagatesError(t *testing.T) {
+	dir := t.TempDir()
+	// Destination exists (new synthesis output).
+	destPath := filepath.Join(dir, "article.mp3")
+	if err := os.WriteFile(destPath, []byte("new audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Snap does NOT exist — simulates corruption or premature deletion.
+	snapPath := filepath.Join(dir, "article.mp3.tmp-snap")
+
+	err := rollbackSnapEntry([]string{destPath}, []string{snapPath})
+	if err == nil {
+		t.Fatal("rollbackSnapEntry must return error when rename (snap restore) fails")
+	}
+}
+
+// TestRollbackSnapEntry_RenameFailure_SurfacedByDefer verifies that when the
+// deferred rollback in runGenerateAssets encounters a snap rename failure, that
+// error is joined into the function's named return value so the caller sees a
+// rollback error, not just the original synthesis error.
+func TestRollbackSnapEntry_RenameFailure_SurfacedByDefer(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	// Simulate snap corruption: delete the snap right after it would be created.
+	// We do this by using a TTS that succeeds for n1 but also removes the snap.
+	var snapPath string
+	ttsWithSnapCorruption := &snapCorruptingTTS{
+		inner: &failAfterTTS{succeedCount: 1},
+		afterSucceed: func(outPath string) {
+			slug := strings.TrimSuffix(filepath.Base(outPath), ".mp3")
+			snapPath = filepath.Join(dir, slug+".mp3.tmp-snap")
+			_ = os.Remove(snapPath)
+		},
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+		{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nNew note."},
+	}}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, ttsWithSnapCorruption, dir)
+	if err == nil {
+		t.Fatal("expected error (synthesis failure for n2 + snap restore failure for n1)")
+	}
+	// Error must mention the rollback failure, not just the synthesis error.
+	if !strings.Contains(err.Error(), "restore snap") && !strings.Contains(err.Error(), "tmp-snap") {
+		t.Errorf("error must mention snap restore failure; got: %v", err)
+	}
+}
+
+// snapCorruptingTTS wraps a failAfterTTS and calls a hook after each
+// successful synthesis call. Used to simulate snap file corruption between
+// synthesis and rollback.
+type snapCorruptingTTS struct {
+	inner        *failAfterTTS
+	afterSucceed func(outPath string)
+}
+
+func (s *snapCorruptingTTS) Synthesise(ctx context.Context, text, outPath string) (int, error) {
+	dur, err := s.inner.Synthesise(ctx, text, outPath)
+	if err == nil && s.afterSucceed != nil {
+		s.afterSucceed(outPath)
+	}
+	return dur, err
 }

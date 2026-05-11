@@ -47,7 +47,11 @@ joplin:
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
 
-# cleaner:
+cleaner:
+  cleaned_tag: "podcast:cleaned"        # tag applied after a successful clean
+  raw_backup_tag: "podcast:raw-backup"  # tag applied to raw-body backup notes
+
+# cleaner (LLM — optional):
 #   endpoint: "http://localhost:8080"   # llama-server default port; set to enable
 #   model: ""                           # leave empty for llama-server; required for Ollama
 #   timeout_secs: 60
@@ -350,10 +354,12 @@ type fetcherFields struct {
 }
 
 type cleanerFields struct {
-	Endpoint      string `yaml:"endpoint"`
+	Endpoint      string `yaml:"endpoint,omitempty"`
 	Model         string `yaml:"model,omitempty"`
 	TimeoutSecs   int    `yaml:"timeout_secs,omitempty"`
 	MaxInputChars int    `yaml:"max_input_chars,omitempty"`
+	CleanedTag    string `yaml:"cleaned_tag,omitempty"`
+	RawBackupTag  string `yaml:"raw_backup_tag,omitempty"`
 }
 
 type podcastFields struct {
@@ -480,6 +486,10 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 			TagQueued:    "podcast:queued",
 			TagPublished: "podcast:published",
 		},
+		Cleaner: &cleanerFields{
+			CleanedTag:   "podcast:cleaned",
+			RawBackupTag: "podcast:raw-backup",
+		},
 	}, nil
 }
 
@@ -553,7 +563,11 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 		endpoint = defaultEndpoint
 	}
 	if endpoint == "" {
-		return nil // no endpoint — disable cleaner
+		// No LLM endpoint — keep tag fields so they appear in the output.
+		if existing != nil && (existing.CleanedTag != "" || existing.RawBackupTag != "") {
+			return &cleanerFields{CleanedTag: existing.CleanedTag, RawBackupTag: existing.RawBackupTag}
+		}
+		return nil
 	}
 	for {
 		if err := validateHTTPURL(endpoint); err == nil {
@@ -588,6 +602,8 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 	if existing != nil {
 		f.TimeoutSecs = existing.TimeoutSecs
 		f.MaxInputChars = existing.MaxInputChars
+		f.CleanedTag = existing.CleanedTag
+		f.RawBackupTag = existing.RawBackupTag
 	}
 	return f
 }
