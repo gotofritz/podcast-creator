@@ -2271,3 +2271,88 @@ func TestRunClean_ManualNote_RefreshesHashStore(t *testing.T) {
 		t.Error("hash store must be updated to current body for manual notes so generate gate accepts them")
 	}
 }
+
+// brokenStore returns a *cleanhash.Store whose Set always fails.
+// The store directory path is a file, making MkdirAll fail even as root.
+func brokenStore(t *testing.T) *cleanhash.Store {
+	t.Helper()
+	// Create a regular file at the path where the directory should be.
+	// os.MkdirAll cannot create a directory over an existing regular file,
+	// so every save attempt returns an error.
+	dir := t.TempDir()
+	notADir := filepath.Join(dir, "notadir")
+	if err := os.WriteFile(notADir, []byte("block"), 0o644); err != nil {
+		t.Fatalf("brokenStore: create block file: %v", err)
+	}
+	return cleanhash.NewStore(filepath.Join(notADir, "hashes.yaml"))
+}
+
+// TestRunClean_HashStoreFail_ReturnsError verifies that when hashStore.Set fails
+// after a successful clean and AddTag, runClean returns an error rather than
+// swallowing it. A note must not be left tagged as cleaned without a stored
+// fingerprint — the generate gate relies on the fingerprint to detect edits.
+func TestRunClean_HashStoreFail_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: ruleSet.Len(),
+		hashStore:   brokenStore(t),
+	})
+	if err == nil {
+		t.Fatal("runClean must return error when fingerprint cannot be persisted")
+	}
+}
+
+// TestRunClean_TaggedNoFingerprint_ReCleansWithoutForce verifies that when a
+// note carries podcast:cleaned but has no stored fingerprint (e.g. cleaned
+// before fingerprinting was introduced), runClean falls through to re-clean
+// without requiring --force. The re-clean stores a fingerprint so subsequent
+// generate runs can verify the body.
+func TestRunClean_TaggedNoFingerprint_ReCleansWithoutForce(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "cleaned body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	// Note already has the cleaned tag.
+	client.tags["n1"] = []string{"podcast:cleaned"}
+
+	// Hash store has no entry for n1 — simulates notes cleaned before fingerprinting.
+	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: ruleSet.Len(),
+		hashStore:   store,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Re-clean must have stored a fingerprint.
+	has, herr := store.Has("n1")
+	if herr != nil {
+		t.Fatalf("store.Has: %v", herr)
+	}
+	if !has {
+		t.Error("fingerprint must be stored after re-clean of tagged-but-unfingerprinted note")
+	}
+	// Body must have been written (cleaner ran).
+	if client.lastPutID != "n1" {
+		t.Error("UpdateNoteBody must be called when tagged note has no fingerprint")
+	}
+}

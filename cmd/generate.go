@@ -227,10 +227,19 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 				uncleaned = append(uncleaned, task.note.ID)
 				continue
 			}
-			// Tag present — verify body fingerprint when a record exists.
-			// Notes cleaned before fingerprinting was introduced have no record
-			// and pass through (backward compat: Verify returns true when no record).
+			// Tag present — require a stored fingerprint and verify it matches the
+			// current body. Notes cleaned before fingerprinting was introduced have
+			// no record; they must be re-cleaned so a fingerprint is stored before
+			// generate can synthesize them.
 			if hs != nil {
+				has, herr := hs.Has(task.note.ID)
+				if herr != nil {
+					return nil, nil, nil, fmt.Errorf("check fingerprint for %s: %w", task.note.ID, herr)
+				}
+				if !has {
+					uncleaned = append(uncleaned, task.note.ID)
+					continue
+				}
 				ok, verr := hs.Verify(task.note.ID, task.body)
 				if verr != nil {
 					return nil, nil, nil, fmt.Errorf("verify hash for %s: %w", task.note.ID, verr)

@@ -1008,10 +1008,18 @@ func TestGenerateAssets_SucceedsWhenAllNotesAreCleaned(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
 
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	noteBody := "# Cleaned Note\n\nBody."
+	hs := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	if err := hs.Set("n1", noteBody); err != nil {
+		t.Fatalf("pre-populate hash store: %v", err)
+	}
+
 	dir := t.TempDir()
 	fakeJoplin := &fakeClient{
 		queuedNotes: []joplin.Note{
-			{ID: "n1", Title: "Cleaned Note", Body: "# Cleaned Note\n\nBody."},
+			{ID: "n1", Title: "Cleaned Note", Body: noteBody},
 		},
 		tags: map[string][]string{
 			"n1": {"podcast:cleaned"},
@@ -1083,6 +1091,42 @@ func TestGenerateAssets_HashMismatch_RejectsCleanedNote(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "n1") {
 		t.Errorf("error must mention the note ID with stale cleaned tag; got: %v", err)
+	}
+}
+
+// TestGenerateAssets_NoFingerprint_RejectsTaggedNote verifies that when a note
+// carries podcast:cleaned but has no stored fingerprint, runGenerateAssets
+// rejects it and asks the user to re-run podcast clean. Notes cleaned before
+// fingerprinting was introduced carry no hash; generate must refuse them rather
+// than silently bypassing edit detection.
+func TestGenerateAssets_NoFingerprint_RejectsTaggedNote(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// Hash store directory exists but contains no entry for n1 — simulates a
+	// note tagged before fingerprinting was introduced.
+	if err := os.MkdirAll(filepath.Join(home, ".podcast"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Article", Body: "# Article\n\nBody."},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when note has cleaned tag but no fingerprint, got nil")
+	}
+	if !strings.Contains(err.Error(), "n1") {
+		t.Errorf("error must mention the note ID; got: %v", err)
 	}
 }
 
@@ -1703,12 +1747,20 @@ func TestGenerateAssets_LegacyRegen_WithCleanedTag_Proceeds(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
 
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	noteBody := "# Note One\n\nContent."
+	hs := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	if err := hs.Set("n1", noteBody); err != nil {
+		t.Fatalf("pre-populate hash store: %v", err)
+	}
+
 	dir := t.TempDir()
 	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
 
 	fakeJoplin := &fakeClient{
 		queuedNotes: []joplin.Note{
-			{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+			{ID: "n1", Title: "Note One", Body: noteBody},
 		},
 		tags: map[string][]string{
 			"n1": {"podcast:cleaned"},

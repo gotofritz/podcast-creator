@@ -187,22 +187,32 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 			return fmt.Errorf("check tag %s: %w", cleanedTag, err)
 		}
 		if tagged {
-			// When a hash store is present, verify the body hasn't changed since
-			// the note was last cleaned. A mismatch means the note was edited after
-			// cleaning and must be re-cleaned — fall through instead of skipping.
+			// When a hash store is present, require both a stored fingerprint and
+			// a body match. A missing fingerprint means the note was cleaned before
+			// fingerprinting was introduced — fall through to re-clean (no --force
+			// needed) so a fingerprint is written and the generate gate can enforce
+			// it. A hash mismatch means the body was edited after cleaning.
 			if opts.hashStore != nil {
-				body, berr := client.GetNoteBody(ctx, noteID)
-				if berr != nil {
-					return fmt.Errorf("get body for hash check %s: %w", noteID, berr)
+				has, herr := opts.hashStore.Has(noteID)
+				if herr != nil {
+					return fmt.Errorf("check fingerprint for %s: %w", noteID, herr)
 				}
-				ok, verr := opts.hashStore.Verify(noteID, body)
-				if verr != nil {
-					return fmt.Errorf("verify hash for %s: %w", noteID, verr)
+				if has {
+					body, berr := client.GetNoteBody(ctx, noteID)
+					if berr != nil {
+						return fmt.Errorf("get body for hash check %s: %w", noteID, berr)
+					}
+					ok, verr := opts.hashStore.Verify(noteID, body)
+					if verr != nil {
+						return fmt.Errorf("verify hash for %s: %w", noteID, verr)
+					}
+					if ok {
+						return nil
+					}
+					log.Printf("clean note %s: body changed since last clean; re-cleaning", noteID)
+				} else {
+					log.Printf("clean note %s: no fingerprint record; re-cleaning to store hash", noteID)
 				}
-				if ok {
-					return nil
-				}
-				log.Printf("clean note %s: body changed since last clean; re-cleaning", noteID)
 				// Fall through to re-clean.
 			} else {
 				return nil
@@ -227,7 +237,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 			}
 			if opts.hashStore != nil {
 				if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
-					log.Printf("clean note %s: store hash: %v", noteID, herr)
+					return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 				}
 			}
 		}
@@ -287,7 +297,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				}
 				if opts.hashStore != nil {
 					if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
-						log.Printf("clean note %s: store hash: %v", noteID, herr)
+						return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 					}
 				}
 			}
@@ -340,7 +350,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 					}
 					if opts.hashStore != nil {
 						if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
-							log.Printf("clean note %s: store hash: %v", noteID, herr)
+							return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 						}
 					}
 				}
@@ -430,7 +440,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				}
 				if opts.hashStore != nil {
 					if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
-						log.Printf("clean note %s: store hash: %v", noteID, herr)
+						return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 					}
 				}
 			}
@@ -475,7 +485,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 					}
 					if opts.hashStore != nil {
 						if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
-							log.Printf("clean note %s: store hash: %v", noteID, herr)
+							return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 						}
 					}
 				}
@@ -537,7 +547,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 
 	if opts.hashStore != nil {
 		if herr := opts.hashStore.Set(noteID, result.Output); herr != nil {
-			log.Printf("clean note %s: store hash: %v", noteID, herr)
+			return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 		}
 	}
 
