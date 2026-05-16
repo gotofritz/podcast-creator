@@ -136,6 +136,18 @@ func runClean(ctx context.Context, client cleanClient, cleaner articlecleaner.Ar
 	queuedTag := viper.GetString("joplin.tag_queued")
 	publishedTag := viper.GetString("joplin.tag_published")
 
+	// Deduplicate noteIDs preserving first-seen order so that a note supplied
+	// both as a positional arg and via --queued is not processed twice.
+	seen := make(map[string]bool, len(opts.noteIDs))
+	deduped := opts.noteIDs[:0:0]
+	for _, id := range opts.noteIDs {
+		if !seen[id] {
+			seen[id] = true
+			deduped = append(deduped, id)
+		}
+	}
+	opts.noteIDs = deduped
+
 	if len(opts.noteIDs) == 0 {
 		return fmt.Errorf("no note IDs specified — pass note IDs as arguments or use --queued")
 	}

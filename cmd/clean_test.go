@@ -207,6 +207,36 @@ func TestCleanCmd_EmptyRuleSet_ManualNote_IsTagged(t *testing.T) {
 	}
 }
 
+// TestRunClean_DeduplicatesNoteIDs verifies that duplicate note IDs in noteIDs
+// are processed exactly once. With --force and --backup, processing a note
+// twice creates a duplicate raw-backup of the already-cleaned body.
+func TestRunClean_DeduplicatesNoteIDs(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs:     []string{"n1", "n1", "n1"}, // duplicates simulate positional + --queued overlap
+		force:       true,
+		backup:      true,
+		rulesLoaded: ruleSet.Len(),
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// With dedup, backup must be created exactly once.
+	if len(client.backupOpts) != 1 {
+		t.Errorf("CreateBackupNote called %d times; want exactly 1 (dedup missing)", len(client.backupOpts))
+	}
+}
+
 // TestRunClean_NoTargets_ReturnsError verifies that runClean returns an error
 // when called with an empty noteIDs slice. In automation a targeting mistake
 // (wrong flag, empty queue) must not look like a successful clean run.
