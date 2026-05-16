@@ -57,10 +57,10 @@ cleaner:
 #   timeout_secs: 60
 #   max_input_chars: 120000             # 0 or omit to use the built-in default
 
-# fetcher:
-#   enabled: false                      # set to true to fetch HTML from note source URL
-#   timeout_secs: 30                    # HTTP fetch timeout; 0 = use built-in default (30s)
-#   user_agent: ""                      # "" = "podcast-creator/1.0"
+fetcher:
+  enabled: true                       # fetch HTML from note source URL for cleaning rules
+  timeout_secs: 30                    # HTTP fetch timeout; 0 = use built-in default (30s)
+  user_agent: ""                      # "" = "podcast-creator/1.0"
 `
 
 // scaffoldGlobalOutputDir returns the absolute output path to embed in a global

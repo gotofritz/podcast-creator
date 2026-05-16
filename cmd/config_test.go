@@ -1323,15 +1323,18 @@ func TestRunConfigInit_NonInteractiveStillRefusesExistingFile(t *testing.T) {
 
 // ── config init fetcher prompts ──────────────────────────────────────────────
 
-func TestRunConfigInit_NonInteractive_HasCommentedFetcherBlock(t *testing.T) {
+func TestRunConfigInit_NonInteractive_HasFetcherEnabledByDefault(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 	if err := runConfigInitTo(os.Stdin, dest, false, false, false); err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	data, _ := os.ReadFile(dest)
-	if !strings.Contains(string(data), "# fetcher:") {
-		t.Errorf("non-interactive config should include commented fetcher block, got:\n%s", string(data))
+	if !strings.Contains(string(data), "fetcher:") {
+		t.Errorf("non-interactive config should include fetcher section, got:\n%s", string(data))
+	}
+	if !strings.Contains(string(data), "enabled: true") {
+		t.Errorf("non-interactive config should have fetcher.enabled: true by default, got:\n%s", string(data))
 	}
 }
 

@@ -1197,6 +1197,33 @@ func TestRunClean_NoChange_WithHTMLAndRule_AddsCleanedTag(t *testing.T) {
 	}
 }
 
+// TestRunClean_FetcherDisabledWithRules_LogsWarning verifies that when
+// cleaning rules are loaded but fetcher.enabled is false, runClean logs a
+// clear warning before processing notes. Without this warning a user with a
+// freshly scaffolded config (fetcher disabled) would get silent no-ops for
+// URL-backed notes and a confusing generate-gate failure later.
+func TestRunClean_FetcherDisabledWithRules_LogsWarning(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	// fetcher.enabled intentionally left false (the default)
+
+	var logBuf strings.Builder
+	log.SetOutput(&logBuf)
+	t.Cleanup(func() { log.SetOutput(os.Stderr) })
+
+	note := joplin.Note{ID: "n1", Body: "# T\n\nBody.", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	_ = runClean(context.Background(), client, passthroughWithReasonCleaner{"no_source_url"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 3,
+	})
+
+	if !strings.Contains(logBuf.String(), "fetcher.enabled") {
+		t.Errorf("expected warning mentioning fetcher.enabled when fetcher disabled with rules; log = %q", logBuf.String())
+	}
+}
+
 // TestRunClean_NoChange_FetcherDisabled_ReturnsErrorAndDoesNotTag verifies
 // that when HTML fetching is disabled (empty HTML) and the cleaner returns
 // no_change with a matched rule, cleanNote returns an error AND does not tag

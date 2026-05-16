@@ -169,6 +169,13 @@ func runClean(ctx context.Context, client cleanClient, cleaner articlecleaner.Ar
 		return fmt.Errorf("cleaner.raw_backup_tag is not set — add it to config or set CLEANER_RAW_BACKUP_TAG")
 	}
 
+	// Warn when rules are loaded but the fetcher is disabled. Without HTML, rules
+	// that match source URLs will not clean note bodies, so the generate gate
+	// will block those notes. Set fetcher.enabled: true in config to fix this.
+	if opts.rulesLoaded > 0 && !viper.GetBool("fetcher.enabled") {
+		log.Printf("warning: fetcher.enabled is not set but %d cleaning rule(s) are loaded — HTML fetching is required for URL-based rules; set fetcher.enabled: true in config", opts.rulesLoaded)
+	}
+
 	var errs []error
 	for _, noteID := range opts.noteIDs {
 		if err := cleanNote(ctx, client, cleaner, fetcher, noteID, cleanedTag, rawBackupTag, queuedTag, publishedTag, opts); err != nil {
