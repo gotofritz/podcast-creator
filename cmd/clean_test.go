@@ -2201,3 +2201,37 @@ func TestRunClean_HashStore_RecleansIfHashMismatch(t *testing.T) {
 		t.Error("UpdateNoteBody must be called when hash mismatch detected — note must be re-cleaned")
 	}
 }
+
+// TestRunClean_ManualNote_RefreshesHashStore verifies that when a note has no
+// source URL (manual note), the hash store is updated with the current body so
+// that generate's fingerprint gate accepts the note. Without this refresh, a
+// note that was previously cleaned from a source URL retains its old hash and
+// generate keeps rejecting it even after the user removes the source URL.
+func TestRunClean_ManualNote_RefreshesHashStore(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "manual content", SourceURL: ""}
+	client := newCleanFakeClient(note)
+
+	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
+	// Simulate prior URL-based clean: stored hash does not match current body.
+	if err := store.Set("n1", "old cleaned body from source url"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	err := runClean(context.Background(), client, articlecleaner.NoOpCleaner{}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:   []string{"n1"},
+		hashStore: store,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	ok, err := store.Verify("n1", "manual content")
+	if err != nil {
+		t.Fatalf("store.Verify: %v", err)
+	}
+	if !ok {
+		t.Error("hash store must be updated to current body for manual notes so generate gate accepts them")
+	}
+}

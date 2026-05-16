@@ -217,10 +217,18 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 
 	// Notes without a source URL are manually authored and need no cleaning.
 	// Tag them as cleaned so the generate gate can pass them through.
+	// Always refresh the stored fingerprint: a note that previously had a source
+	// URL may carry a stale hash from its last URL-based clean, causing generate
+	// to reject it on hash mismatch even though the tag is present.
 	if note.SourceURL == "" {
 		if !opts.dryRun {
 			if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
 				return fmt.Errorf("tag manual note %s: %w", noteID, err)
+			}
+			if opts.hashStore != nil {
+				if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+					log.Printf("clean note %s: store hash: %v", noteID, herr)
+				}
 			}
 		}
 		return nil
