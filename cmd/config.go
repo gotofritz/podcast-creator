@@ -584,6 +584,10 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 			endpoint = defaultEndpoint
 		}
 		if endpoint == "" {
+			// No endpoint after retry — same tag-preserving logic as first empty check.
+			if existing != nil && (existing.CleanedTag != "" || existing.RawBackupTag != "") {
+				return &cleanerFields{CleanedTag: existing.CleanedTag, RawBackupTag: existing.RawBackupTag}
+			}
 			return nil
 		}
 	}

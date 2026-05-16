@@ -946,6 +946,40 @@ func TestRunConfigInit_InteractiveCleaner_EmptyEndpoint_OmitsSection(t *testing.
 	}
 }
 
+// TestRunConfigInit_InteractiveCleaner_InvalidThenSkip_PreservesTagFields
+// verifies that entering an invalid endpoint URL and then pressing Enter to
+// skip produces the same output as skipping the endpoint on the first try.
+// The retry path previously returned nil, losing cleaned_tag / raw_backup_tag.
+func TestRunConfigInit_InteractiveCleaner_InvalidThenSkip_PreservesTagFields(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// 10 blanks for main prompts, invalid URL, then blank to skip.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "not-a-valid-url\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	content := string(data)
+	if strings.Contains(content, "endpoint:") {
+		t.Errorf("cleaner.endpoint must be absent after invalid+skip, got:\n%s", content)
+	}
+	if !strings.Contains(content, "cleaned_tag:") {
+		t.Errorf("cleaner.cleaned_tag must be present after invalid+skip (same as direct skip), got:\n%s", content)
+	}
+}
+
 func TestRunConfigInit_InteractiveCleaner_WithEndpoint_WritesEndpoint(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
