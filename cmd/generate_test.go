@@ -1459,6 +1459,46 @@ func TestRollbackSnapEntry_SnapMissing_DestPreserved(t *testing.T) {
 	}
 }
 
+// TestRollbackSnapEntry_PartialSnap_LeavesAllDestsIntact verifies that when one
+// of multiple snap files is missing, rollbackSnapEntry returns an error and
+// leaves ALL destination files untouched. Restoring some snaps but not others
+// produces a mixed state (e.g. old MP3 + new meta) that is harder to recover
+// from than the current-but-failed synthesis output.
+func TestRollbackSnapEntry_PartialSnap_LeavesAllDestsIntact(t *testing.T) {
+	dir := t.TempDir()
+
+	mp3Dest := filepath.Join(dir, "article.mp3")
+	metaDest := filepath.Join(dir, "article.meta.yaml")
+	mp3Snap := mp3Dest + ".tmp-snap"
+	metaSnap := metaDest + ".tmp-snap"
+
+	for path, content := range map[string]string{
+		mp3Dest:  "new audio",
+		metaDest: "new meta",
+		mp3Snap:  "old audio", // mp3 snap present
+		// metaSnap deliberately absent
+	} {
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := rollbackSnapEntry([]string{mp3Dest, metaDest}, []string{mp3Snap, metaSnap})
+	if err == nil {
+		t.Fatal("rollbackSnapEntry must return error when a snap file is missing")
+	}
+	// Both destination files must remain intact — no partial restore.
+	for _, dest := range []string{mp3Dest, metaDest} {
+		if _, statErr := os.Stat(dest); statErr != nil {
+			t.Errorf("destination %s must be preserved when snap set is incomplete; got: %v", filepath.Base(dest), statErr)
+		}
+	}
+	// mp3 snap must not have been consumed (restore aborted before any rename).
+	if _, statErr := os.Stat(mp3Snap); statErr != nil {
+		t.Errorf("mp3 snap must not be removed when restore was aborted; got: %v", statErr)
+	}
+}
+
 // TestRollbackSnapEntry_RenameFailure_SurfacedByDefer verifies that when the
 // deferred rollback in runGenerateAssets encounters a snap rename failure, that
 // error is joined into the function's named return value so the caller sees a

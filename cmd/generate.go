@@ -426,19 +426,22 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 // rollbackSnapEntry restores snapped files (old mp3/meta) and removes any
 // files in files that are not snap targets (e.g. slug.body.md written by
 // --save-artifacts). Used on error rollback for legacy-regen notes.
-// Returns the first rename failure so callers can surface it; Remove errors
-// for non-snap files are best-effort and discarded.
+//
+// All snap files are validated before any destination is mutated. If any snap
+// is missing the function returns an error and leaves every destination intact,
+// avoiding a mixed state (e.g. old MP3 + new meta) that is harder to recover
+// from than the current synthesis output.
 func rollbackSnapEntry(files []string, snaps []string) error {
+	// Validate the full snap set before touching any destination.
+	for _, snap := range snaps {
+		if _, err := os.Stat(snap); err != nil {
+			return fmt.Errorf("restore snap %s: snap missing: %w", snap, err)
+		}
+	}
+
 	var errs []error
 	for _, snap := range snaps {
 		dest := strings.TrimSuffix(snap, ".tmp-snap")
-		// Verify the snap exists before touching the destination. Removing dest
-		// first would destroy the new synthesis output if the snap is absent,
-		// leaving neither the old nor the new file on disk.
-		if _, err := os.Stat(snap); err != nil {
-			errs = append(errs, fmt.Errorf("restore snap %s: snap missing: %w", snap, err))
-			continue
-		}
 		// Remove dest before renaming so the restore works on platforms where
 		// rename cannot replace an existing file. Ignore the Remove error: dest
 		// may not exist, and if Remove fails for another reason the subsequent
