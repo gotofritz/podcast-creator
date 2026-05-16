@@ -1485,12 +1485,13 @@ func TestGenerateAssets_AlreadySynthesised_BypassesCleanedTagGate(t *testing.T) 
 	}
 }
 
-// TestGenerateAssets_LegacyRegen_BypassesCleanedTagGate verifies that a note
-// with pre-v2 legacy files (isLegacyRegen path) is processed even when
-// cleaned_tag is set but absent from the note. Legacy files already prove prior
-// synthesis; requiring the clean tag would block all existing published episodes
-// from the hash_version v2 migration until every note is manually re-cleaned.
-func TestGenerateAssets_LegacyRegen_BypassesCleanedTagGate(t *testing.T) {
+// TestGenerateAssets_LegacyRegen_RequiresCleanedTag verifies that a note with
+// pre-v2 legacy files (isLegacyRegen path) is still gated on cleaned_tag when
+// that tag is configured. Legacy metas cannot prove the current Joplin body is
+// unchanged or was ever cleaned: they stored a hash of fetched URL content, not
+// the Joplin body. A changed body may contain uncleaned content that would go
+// straight into TTS and publish without the gate.
+func TestGenerateAssets_LegacyRegen_RequiresCleanedTag(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
 
@@ -1505,9 +1506,36 @@ func TestGenerateAssets_LegacyRegen_BypassesCleanedTagGate(t *testing.T) {
 		tags: map[string][]string{},
 	}
 
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("legacy-regen note must be gated on cleaned_tag; got nil error")
+	}
+	if !strings.Contains(err.Error(), "n1") {
+		t.Errorf("error must mention the note ID; got: %v", err)
+	}
+}
+
+// TestGenerateAssets_LegacyRegen_WithCleanedTag_Proceeds verifies that a
+// legacy-regen note tagged with cleaned_tag passes the gate and is re-synthesised.
+func TestGenerateAssets_LegacyRegen_WithCleanedTag_Proceeds(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
 	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
-		t.Fatalf("legacy-regen note must bypass cleaned_tag gate: %v", err)
+		t.Fatalf("legacy-regen note with cleaned_tag must proceed: %v", err)
 	}
 	if len(ids) != 1 || ids[0] != "n1" {
 		t.Errorf("expected ids=[n1], got %v", ids)

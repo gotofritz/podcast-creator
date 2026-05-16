@@ -199,16 +199,17 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		}
 	}
 
-	// Cleaned-tag gate: only enforce for notes that require new synthesis.
-	// Notes with existing files (alreadySynthesised or isLegacyRegen) already have
-	// a committed episode in the output directory — prior synthesis is proven by the
-	// meta's JoplinID+hash match. Requiring the tag on these would block the
-	// publish-succeeded/tag-failed recovery path and the hash_version v2 migration
-	// for episodes created before the clean step existed.
+	// Cleaned-tag gate: enforce for all notes except alreadySynthesised.
+	// alreadySynthesised notes have a v2 meta whose body hash is verified against
+	// the current Joplin body, proving the content is unchanged from a prior clean
+	// run. isLegacyRegen notes are NOT exempt: their old meta stored a hash of
+	// fetched URL content, not the Joplin body, so we cannot prove the current body
+	// is unchanged or was ever cleaned. A body edit since the original publish would
+	// otherwise let uncleaned content bypass the gate and go straight to TTS.
 	if cleanedTag := viper.GetString("cleaner.cleaned_tag"); cleanedTag != "" {
 		var uncleaned []string
 		for _, task := range tasks {
-			if task.alreadySynthesised || task.isLegacyRegen {
+			if task.alreadySynthesised {
 				continue
 			}
 			tagged, err := client.HasTag(ctx, task.note.ID, cleanedTag)
