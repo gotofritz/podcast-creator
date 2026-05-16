@@ -89,12 +89,46 @@ func (s *Store) load() error {
 }
 
 func (s *Store) save() error {
-	if err := os.MkdirAll(filepath.Dir(s.path), 0o700); err != nil {
+	dir := filepath.Dir(s.path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create clean-hashes dir: %w", err)
 	}
 	data, err := yaml.Marshal(s.hashes)
 	if err != nil {
 		return fmt.Errorf("marshal clean-hashes: %w", err)
 	}
-	return os.WriteFile(s.path, data, 0o600)
+	// Write to a temp file in the same directory then rename into place so the
+	// update is atomic. A direct WriteFile would leave a truncated/corrupt file
+	// on crash; rename is guaranteed atomic on POSIX when src and dst are on the
+	// same filesystem (same directory satisfies this).
+	tmp, err := os.CreateTemp(dir, ".clean-hashes-*.tmp")
+	if err != nil {
+		return fmt.Errorf("create temp clean-hashes: %w", err)
+	}
+	tmpName := tmp.Name()
+	// Always remove the temp file on any failure path so no orphan is left.
+	committed := false
+	defer func() {
+		if !committed {
+			_ = tmp.Close()
+			_ = os.Remove(tmpName)
+		}
+	}()
+	if _, err := tmp.Write(data); err != nil {
+		return fmt.Errorf("write temp clean-hashes: %w", err)
+	}
+	if err := tmp.Sync(); err != nil {
+		return fmt.Errorf("sync temp clean-hashes: %w", err)
+	}
+	if err := tmp.Close(); err != nil {
+		return fmt.Errorf("close temp clean-hashes: %w", err)
+	}
+	if err := os.Chmod(tmpName, 0o600); err != nil {
+		return fmt.Errorf("chmod temp clean-hashes: %w", err)
+	}
+	if err := os.Rename(tmpName, s.path); err != nil {
+		return fmt.Errorf("rename clean-hashes into place: %w", err)
+	}
+	committed = true
+	return nil
 }
