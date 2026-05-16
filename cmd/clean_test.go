@@ -999,6 +999,42 @@ func TestRunClean_NoRule_IsSilent(t *testing.T) {
 	}
 }
 
+// TestRunClean_NoRule_RefreshesHashStore verifies that when a note falls through
+// to the no_rule passthrough path, the hash store is updated with the current
+// body. Without this, a note that previously had a stored hash from a URL-based
+// clean (when a rule existed) would still fail the generate fingerprint gate
+// after the rule is removed and the note is re-cleaned via the no_rule path.
+func TestRunClean_NoRule_RefreshesHashStore(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "current body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
+	// Simulate prior URL-based clean: stored hash is for a different body.
+	if err := store.Set("n1", "old cleaned body from prior rule"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		hashStore:   store,
+	})
+	if err != nil {
+		t.Fatalf("no_rule passthrough must not error: %v", err)
+	}
+	ok, err := store.Verify("n1", "current body")
+	if err != nil {
+		t.Fatalf("store.Verify: %v", err)
+	}
+	if !ok {
+		t.Error("hash store must be updated to current body after no_rule passthrough so generate gate accepts the note")
+	}
+}
+
 // TestRunClean_MissingRawBackupTag_NoBackupFlag_DoesNotError verifies that
 // cleaner.raw_backup_tag is not required when --backup is not set. Configs
 // that intentionally omit the tag must not be blocked by the validation.

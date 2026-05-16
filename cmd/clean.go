@@ -278,10 +278,17 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 			}
 			// No rule for this domain / no source URL recognised by cleaner:
 			// the note cannot be HTML-cleaned but is otherwise safe to generate.
-			// Add cleanedTag so the generate gate lets the note through.
+			// Add cleanedTag so the generate gate lets the note through, and
+			// refresh the stored fingerprint so a stale hash from a prior
+			// URL-based clean does not block generate on hash mismatch.
 			if !opts.dryRun {
 				if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
 					return fmt.Errorf("tag passthrough note %s: %w", noteID, err)
+				}
+				if opts.hashStore != nil {
+					if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+						log.Printf("clean note %s: store hash: %v", noteID, herr)
+					}
 				}
 			}
 			return nil
