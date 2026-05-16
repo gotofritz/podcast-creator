@@ -1143,6 +1143,95 @@ func TestGenerateAssets_NoFingerprint_RejectsTaggedNote(t *testing.T) {
 	}
 }
 
+// TestGenerateAssets_ChangedSourceURL_RejectsNote verifies that a note whose
+// body is unchanged (hash matches) but whose source_url changed since the last
+// clean is rejected by the generate gate, even though it carries podcast:cleaned.
+// This prevents silently regenerating audio from content whose origin URL drifted.
+func TestGenerateAssets_ChangedSourceURL_RejectsNote(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	const noteBody = "# Article\n\nBody."
+	store := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	// Stored with old source URL.
+	if err := store.Set("n1", noteBody, "https://old.example.com/article"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			// Body unchanged, but source URL has drifted.
+			{ID: "n1", Title: "Article", Body: noteBody, SourceURL: "https://new.example.com/article"},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when source_url changed since last clean, got nil")
+	}
+	if !strings.Contains(err.Error(), "n1") {
+		t.Errorf("error must mention the note ID; got: %v", err)
+	}
+}
+
+// TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_RejectsNote verifies
+// that an alreadySynthesised note (reused from a prior run) is NOT exempt from
+// the source URL check. If source_url changed the gate must reject it.
+func TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_RejectsNote(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	const noteBody = "# Article\n\nBody."
+	store := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	if err := store.Set("n1", noteBody, "https://old.example.com/article"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	dir := t.TempDir()
+	// Write a v2 meta so the note is treated as alreadySynthesised.
+	m := &episode.Meta{
+		Title:       "Article",
+		Slug:        "article",
+		JoplinID:    "n1",
+		PublishedAt: time.Now().UTC(),
+		BodyHash:    bodyHash(noteBody),
+		HashVersion: "v2",
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatalf("WriteTo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "article.mp3"), []byte("audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Article", Body: noteBody, SourceURL: "https://new.example.com/article"},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error for alreadySynthesised note with changed source_url, got nil")
+	}
+	if !strings.Contains(err.Error(), "n1") {
+		t.Errorf("error must mention the note ID; got: %v", err)
+	}
+}
+
 // writeLegacyEpisodeFiles creates pre-v2 MP3 and meta.yaml files for a note,
 // mimicking what the old fetch-based pipeline produced. The meta has no
 // hash_version field, triggering the legacy-regen path in runGenerateAssets.

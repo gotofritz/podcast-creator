@@ -216,7 +216,19 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 		var uncleaned []string
 		for _, task := range tasks {
+			// alreadySynthesised notes skip tag + body checks (content unchanged from
+			// a prior clean run) but must still pass the source URL check: if the
+			// source URL drifted after cleaning the note must be re-cleaned.
 			if task.alreadySynthesised {
+				if hs != nil {
+					srcOK, serr := hs.VerifySource(task.note.ID, task.note.SourceURL)
+					if serr != nil {
+						return nil, nil, nil, "", fmt.Errorf("verify source URL for %s: %w", task.note.ID, serr)
+					}
+					if !srcOK {
+						uncleaned = append(uncleaned, task.note.ID)
+					}
+				}
 				continue
 			}
 			tagged, err := client.HasTag(ctx, task.note.ID, cleanedTag)
@@ -228,9 +240,9 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 				continue
 			}
 			// Tag present — require a stored fingerprint and verify it matches the
-			// current body. Notes cleaned before fingerprinting was introduced have
-			// no record; they must be re-cleaned so a fingerprint is stored before
-			// generate can synthesize them.
+			// current body and source URL. Notes cleaned before fingerprinting was
+			// introduced have no record; they must be re-cleaned so a fingerprint is
+			// stored before generate can synthesize them.
 			if hs != nil {
 				has, herr := hs.Has(task.note.ID)
 				if herr != nil {
@@ -245,6 +257,14 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 					return nil, nil, nil, "", fmt.Errorf("verify hash for %s: %w", task.note.ID, verr)
 				}
 				if !ok {
+					uncleaned = append(uncleaned, task.note.ID)
+					continue
+				}
+				srcOK, serr := hs.VerifySource(task.note.ID, task.note.SourceURL)
+				if serr != nil {
+					return nil, nil, nil, "", fmt.Errorf("verify source URL for %s: %w", task.note.ID, serr)
+				}
+				if !srcOK {
 					uncleaned = append(uncleaned, task.note.ID)
 				}
 			}
