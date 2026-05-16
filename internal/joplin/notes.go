@@ -92,10 +92,13 @@ func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error)
 			return nil, err
 		}
 		for _, n := range result.Items {
-			// Also exclude notes whose title starts with "[raw:" — these are
-			// backup notes that survived a CreateBackupNote tag-link failure
-			// (the tag is absent but the title prefix still identifies them).
-			if !excluded[n.ID] && !strings.HasPrefix(n.Title, "[raw:") {
+			// Also exclude notes matching the exact backup-title shape produced by
+			// CreateBackupNote ("[raw:<alphanumeric-id>] <title>"). This catches
+			// orphaned backups that survived a tag-link failure and therefore carry
+			// no raw-backup tag. The check is intentionally narrow (alphanumeric ID
+			// only, non-empty, followed by "] ") to avoid hiding user-authored notes
+			// whose titles merely start with "[raw:" but don't match the shape.
+			if !excluded[n.ID] && !isBackupTitle(n.Title) {
 				notes = append(notes, n)
 				if len(notes) == limit {
 					return notes, nil
@@ -107,6 +110,28 @@ func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error)
 		}
 	}
 	return notes, nil
+}
+
+// isBackupTitle reports whether title matches the exact shape produced by
+// CreateBackupNote: "[raw:<id>] <original-title>" where <id> is the Joplin
+// source note ID — a non-empty alphanumeric-only string. The check is
+// intentionally strict: the ID must contain only [a-zA-Z0-9] so that
+// user-authored notes whose titles start with "[raw:" but contain spaces,
+// hyphens, or other punctuation in that slot are not incorrectly excluded.
+func isBackupTitle(title string) bool {
+	const prefix = "[raw:"
+	if !strings.HasPrefix(title, prefix) {
+		return false
+	}
+	rest := title[len(prefix):]
+	end := strings.Index(rest, "] ")
+	if end <= 0 { // empty ID or no "] " terminator
+		return false
+	}
+	isAlnum := func(c rune) bool {
+		return ('a' <= c && c <= 'z') || ('A' <= c && c <= 'Z') || ('0' <= c && c <= '9')
+	}
+	return strings.IndexFunc(rest[:end], func(c rune) bool { return !isAlnum(c) }) < 0
 }
 
 // GetNoteBody returns the markdown body of a single note.

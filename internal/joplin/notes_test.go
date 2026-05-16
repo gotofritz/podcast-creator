@@ -314,6 +314,57 @@ func TestSearchNotes_ExcludesOrphanedBackupByTitlePrefix(t *testing.T) {
 	}
 }
 
+// TestSearchNotes_BackupTitleFilter_DoesNotExcludeLegitimateNotes verifies that
+// the backup-title filter is narrow enough to avoid hiding user notes whose
+// titles happen to start with "[raw:" but do not match the exact backup shape
+// produced by CreateBackupNote ("[raw:<alphanumeric-id>] <title>").
+// Cases tested: space in the ID portion, and a hyphen in the ID portion.
+func TestSearchNotes_BackupTitleFilter_DoesNotExcludeLegitimateNotes(t *testing.T) {
+	cases := []struct {
+		title      string
+		wantInList bool
+	}{
+		// Legitimate user notes — must NOT be excluded.
+		{"[raw: has space] My Article", true}, // space in ID
+		{"[raw:has-hyphen] My Article", true}, // hyphen in ID
+		{"[raw:] My Article", true},           // empty ID
+		{"[raw:abc123] My Article", false},    // valid backup shape — should be excluded
+		{"[raw:src1] Backup", false},          // valid backup shape — should be excluded
+	}
+
+	for _, tc := range cases {
+		tc := tc
+		t.Run(tc.title, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+				switch r.URL.Path {
+				case "/notes":
+					encode(map[string]any{
+						"items":    []map[string]any{{"id": "n1", "title": tc.title}},
+						"has_more": false,
+					})
+				case "/tags":
+					encode(map[string]any{"items": []any{}, "has_more": false})
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			defer srv.Close()
+
+			c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+			c.SetRawBackupTag("podcast:raw-backup")
+			notes, err := c.SearchNotes(context.Background(), 10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			inList := len(notes) == 1
+			if inList != tc.wantInList {
+				t.Errorf("title %q: wantInList=%v but got len(notes)=%d", tc.title, tc.wantInList, len(notes))
+			}
+		})
+	}
+}
+
 func TestSearchNotes_401ReturnsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
