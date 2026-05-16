@@ -274,6 +274,46 @@ func TestSearchNotes_ExcludesRawBackupNotes(t *testing.T) {
 	}
 }
 
+// TestSearchNotes_ExcludesOrphanedBackupByTitlePrefix verifies that a note
+// whose title starts with "[raw:" is excluded from SearchNotes results even
+// when it has no raw-backup tag. This covers the CreateBackupNote failure path
+// where tag-link fails and the subsequent delete also fails, leaving an orphan
+// note with the [raw:<id>] prefix and a copied source_url but no tag.
+func TestSearchNotes_ExcludesOrphanedBackupByTitlePrefix(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "n1", "title": "Normal note"},
+					{"id": "n2", "title": "[raw:src1] Orphaned backup"},
+				},
+				"has_more": false,
+			})
+		case "/tags":
+			// No tags exist — orphan has no raw-backup tag.
+			encode(map[string]any{"items": []any{}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c.SetRawBackupTag("podcast:raw-backup")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 {
+		t.Fatalf("want 1 note (orphan excluded by title prefix), got %d: %+v", len(notes), notes)
+	}
+	if notes[0].ID != "n1" {
+		t.Errorf("wrong note returned: got %q", notes[0].ID)
+	}
+}
+
 func TestSearchNotes_401ReturnsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)

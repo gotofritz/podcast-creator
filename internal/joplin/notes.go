@@ -92,7 +92,10 @@ func (c *HTTPClient) SearchNotes(ctx context.Context, limit int) ([]Note, error)
 			return nil, err
 		}
 		for _, n := range result.Items {
-			if !excluded[n.ID] {
+			// Also exclude notes whose title starts with "[raw:" — these are
+			// backup notes that survived a CreateBackupNote tag-link failure
+			// (the tag is absent but the title prefix still identifies them).
+			if !excluded[n.ID] && !strings.HasPrefix(n.Title, "[raw:") {
 				notes = append(notes, n)
 				if len(notes) == limit {
 					return notes, nil
