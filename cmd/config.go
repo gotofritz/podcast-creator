@@ -637,7 +637,9 @@ func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetch
 		}
 		return f
 	}
-	return nil
+	// Write explicit enabled: false so the viper default of true does not
+	// silently re-enable fetching for users who explicitly declined it.
+	return &fetcherFields{Enabled: false}
 }
 
 func marshalConfig(cfg podcastConfig) (string, error) {

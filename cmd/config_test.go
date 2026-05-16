@@ -1454,7 +1454,11 @@ func TestRunConfigInit_Interactive_FetcherEnabled_WritesSection(t *testing.T) {
 	}
 }
 
-func TestRunConfigInit_Interactive_FetcherSkipped_OmitsSection(t *testing.T) {
+// TestRunConfigInit_Interactive_FetcherDeclined_WritesDisabled verifies that
+// answering "n" to the fetcher prompt writes an explicit fetcher: enabled: false
+// block rather than omitting the section. Without this the viper default of true
+// silently re-enables fetching at runtime for users who explicitly declined it.
+func TestRunConfigInit_Interactive_FetcherDeclined_WritesDisabled(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
 
@@ -1475,7 +1479,10 @@ func TestRunConfigInit_Interactive_FetcherSkipped_OmitsSection(t *testing.T) {
 	_ = r.Close()
 
 	data, _ := os.ReadFile(dest)
-	if strings.Contains(string(data), "fetcher:") {
-		t.Errorf("fetcher section should be absent when user skipped it, got:\n%s", string(data))
+	if !strings.Contains(string(data), "fetcher:") {
+		t.Errorf("fetcher section must be present when user declined, got:\n%s", string(data))
+	}
+	if !strings.Contains(string(data), "enabled: false") {
+		t.Errorf("fetcher.enabled must be false when user declined, got:\n%s", string(data))
 	}
 }
