@@ -519,6 +519,38 @@ func TestGenerateCmd_RollsBackSubsequentNotesOnAddTagError(t *testing.T) {
 	}
 }
 
+// TestGenerateCmd_LegacyRegenSnapPreservedOnAddTagFailure verifies that when
+// AddTag fails for a legacy-regen note, its .tmp-snap files are preserved.
+// Those snaps are the only copy of the previously published assets; deleting
+// them on an ambiguous AddTag response removes the recovery path.
+func TestGenerateCmd_LegacyRegenSnapPreservedOnAddTagFailure(t *testing.T) {
+	dir := t.TempDir()
+	// Write a legacy (pre-v2) episode for n1 so runGenerateAssets takes the
+	// legacy-regen path and creates .tmp-snap files before synthesising.
+	writeLegacyEpisodeFiles(t, dir, "legacy-article", "n1")
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Legacy Article", Body: "# Legacy Article\n\nContent."},
+		},
+		addTagErr:       errors.New("simulated tag failure"),
+		addTagFailAfter: 0, // fail on first AddTag call (for n1)
+	}
+
+	err := runGenerate(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error from AddTag failure, got nil")
+	}
+
+	// Snap files must be preserved: they are the only copy of the old published
+	// assets and are needed for manual recovery if the tag was not applied.
+	for _, snap := range []string{"legacy-article.mp3.tmp-snap", "legacy-article.meta.yaml.tmp-snap"} {
+		if _, statErr := os.Stat(filepath.Join(dir, snap)); statErr != nil {
+			t.Errorf("snap file %s must be preserved when AddTag fails; got: %v", snap, statErr)
+		}
+	}
+}
+
 // writeEpisodeFiles creates the MP3 and meta.yaml for a note in dir, mimicking
 // what runGenerateAssets produces. body is hashed and stored in the meta so
 // resume detection can verify the note has not been edited.
@@ -1496,6 +1528,56 @@ func TestRollbackSnapEntry_PartialSnap_LeavesAllDestsIntact(t *testing.T) {
 	// mp3 snap must not have been consumed (restore aborted before any rename).
 	if _, statErr := os.Stat(mp3Snap); statErr != nil {
 		t.Errorf("mp3 snap must not be removed when restore was aborted; got: %v", statErr)
+	}
+}
+
+// TestRollbackSnapEntry_MultiSnap_AllOrNothing verifies that when multiple snap
+// files are successfully restored, all destination files carry the old (snap)
+// content and none are left in a mixed state. The validation pass guarantees
+// all snaps exist; the restore must then complete atomically across the set.
+func TestRollbackSnapEntry_MultiSnap_AllOrNothing(t *testing.T) {
+	dir := t.TempDir()
+
+	mp3Dest := filepath.Join(dir, "article.mp3")
+	metaDest := filepath.Join(dir, "article.meta.yaml")
+	mp3Snap := mp3Dest + ".tmp-snap"
+	metaSnap := metaDest + ".tmp-snap"
+
+	setup := map[string]string{
+		mp3Dest:  "new audio",
+		metaDest: "new meta",
+		mp3Snap:  "old audio",
+		metaSnap: "old meta",
+	}
+	for path, content := range setup {
+		if err := os.WriteFile(path, []byte(content), 0644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	err := rollbackSnapEntry([]string{mp3Dest, metaDest}, []string{mp3Snap, metaSnap})
+	if err != nil {
+		t.Fatalf("rollbackSnapEntry: %v", err)
+	}
+	// Both dests must carry old (snap) content.
+	for dest, snap := range map[string]string{mp3Dest: mp3Snap, metaDest: metaSnap} {
+		data, readErr := os.ReadFile(dest)
+		if readErr != nil {
+			t.Errorf("dest %s must exist after restore; got: %v", filepath.Base(dest), readErr)
+			continue
+		}
+		// The snap content is what was at the snap path; after rename the dest
+		// holds the old content.  Snap files should no longer exist.
+		snapContent := setup[snap]
+		if string(data) != snapContent {
+			t.Errorf("dest %s must have old snap content %q; got %q", filepath.Base(dest), snapContent, data)
+		}
+	}
+	// Snap files must be consumed (renamed to dest).
+	for _, snap := range []string{mp3Snap, metaSnap} {
+		if _, statErr := os.Stat(snap); statErr == nil {
+			t.Errorf("snap file %s must be consumed after successful restore", filepath.Base(snap))
+		}
 	}
 }
 

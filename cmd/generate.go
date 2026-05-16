@@ -387,12 +387,14 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 			// delete their snaps (no longer needed).
 			// Note i is uncertain: AddTag is an HTTP POST that can succeed
 			// server-side before the response fails, so the tag may have been
-			// applied. Preserve its new files; delete its snap (if the tag was
-			// not applied, the alreadySynthesised check handles retries using
-			// the new files).
-			if i < len(noteSnaps) {
-				for _, snap := range noteSnaps[i] {
-					_ = os.Remove(snap)
+			// applied. Preserve its new files AND its snap files; for legacy-regen
+			// notes the snaps are the only copy of the previously published assets
+			// and must survive for manual recovery if the tag was not applied.
+			for j := 0; j < i; j++ {
+				if j < len(noteSnaps) {
+					for _, snap := range noteSnaps[j] {
+						_ = os.Remove(snap)
+					}
 				}
 			}
 			// Notes i+1..N-1 were never tagged. For legacy-regen notes, restore
@@ -439,7 +441,11 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 		}
 	}
 
-	var errs []error
+	// Restore phase: rename each snap to its destination. If any rename fails,
+	// roll back already-completed restores (rename dest back to snap) so no
+	// mixed state is left — all dests have old content or none do.
+	type pair struct{ snap, dest string }
+	var completed []pair
 	for _, snap := range snaps {
 		dest := strings.TrimSuffix(snap, ".tmp-snap")
 		// Remove dest before renaming so the restore works on platforms where
@@ -448,8 +454,13 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 		// Rename will also fail and surface a real error.
 		_ = os.Remove(dest)
 		if err := os.Rename(snap, dest); err != nil {
-			errs = append(errs, fmt.Errorf("restore snap %s: %w", snap, err))
+			// Roll back completed renames so no partial restore is left on disk.
+			for _, c := range completed {
+				_ = os.Rename(c.dest, c.snap)
+			}
+			return fmt.Errorf("restore snap %s: %w", snap, err)
 		}
+		completed = append(completed, pair{snap, dest})
 	}
 	targets := make(map[string]bool, len(snaps))
 	for _, snap := range snaps {
@@ -460,7 +471,7 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 			_ = os.Remove(f)
 		}
 	}
-	return errors.Join(errs...)
+	return nil
 }
 
 func fileExists(path string) bool {
