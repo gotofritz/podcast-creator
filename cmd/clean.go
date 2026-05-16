@@ -312,24 +312,33 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 	// requested backup must be created now from the current (raw) body.
 	//
 	// Markdown-only path: could be a first-time no-op OR a prior partial run that
-	// wrote a cleaned body and failed to tag. Only a pre-existing raw backup proves
-	// the latter; without one we cannot safely create a backup labelled "raw" from
-	// a body that may already be cleaned.
+	// wrote a cleaned body and failed to tag. A backup proves the latter only when
+	// its body matches the current note body exactly. A stale backup (body differs)
+	// is not proof — fall through to partial-success detection which verifies by
+	// re-cleaning the backup body. Without any backup we cannot safely create one
+	// labelled "raw" from a body that may already be cleaned.
 	if result.Output == note.Body {
 		if opts.dryRun {
 			return nil
 		}
+		shortCircuit := true
 		if needsBackup {
 			backupBodies, err := client.FindRawBackupBodies(ctx, noteID, rawBackupTag)
 			if err != nil {
 				return fmt.Errorf("check backup existence for %s: %w", noteID, err)
 			}
+			hasMatchingBackup := false
+			for _, b := range backupBodies {
+				if b == note.Body {
+					hasMatchingBackup = true
+					break
+				}
+			}
 			switch {
-			case len(backupBodies) > 0:
-				// Prior backup exists — raw body was already captured.
+			case hasMatchingBackup:
+				// A backup of the current body already exists — nothing more to capture.
 			case result.Path == articlecleaner.PathHTML:
-				// HTML path: no prior run has written a cleaned body; the current
-				// body is raw. Create the backup as requested.
+				// HTML clean was a no-op: body is still raw. Create backup as requested.
 				if _, err := client.CreateBackupNote(ctx, noteID, note.Body, joplin.BackupOpts{
 					TitlePrefix: fmt.Sprintf("[raw:%s] ", noteID),
 					StripTags:   []string{queuedTag, publishedTag, cleanedTag, rawBackupTag},
@@ -337,17 +346,26 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				}); err != nil {
 					return fmt.Errorf("create backup note: %w", err)
 				}
+			case len(backupBodies) > 0:
+				// Stale backup exists (body differs from current). The note may have
+				// been written by a prior partial run; fall through to partial-success
+				// detection which verifies via re-cleaning the backup body.
+				shortCircuit = false
 			default:
-				// Markdown-only with no prior backup: cannot distinguish first-time
+				// Markdown-only with no backup at all: cannot distinguish first-time
 				// no-op from recovery after a prior clean. Refuse to create a backup
 				// that may be mislabelled "raw" from an already-cleaned body.
 				return fmt.Errorf("note %s: cleaned body already written but no raw backup found; original content is gone — re-run with HTML fetching enabled to reclean from source", noteID)
 			}
 		}
-		if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
-			return fmt.Errorf("add cleaned tag: %w", err)
+		if shortCircuit {
+			if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
+				return fmt.Errorf("add cleaned tag: %w", err)
+			}
+			return nil
 		}
-		return nil
+		// shortCircuit=false: stale backup present on markdown-only path.
+		// Fall through to partial-success detection below.
 	}
 
 	// Partial-success detection for the markdown-only path: a previous run may

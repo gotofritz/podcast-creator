@@ -701,6 +701,20 @@ func (c markdownOnlyCleaner) Clean(_ context.Context, _ articlecleaner.Input) (a
 	}, nil
 }
 
+// markdownMapCleaner returns PathMarkdownOnly whose output is looked up from the
+// map keyed by input.Markdown. If the key is absent the input is returned
+// unchanged. This lets tests set up distinct cleaner behaviour per call site
+// (first call uses note.Body as key; partial-success re-clean uses backup body).
+type markdownMapCleaner map[string]string
+
+func (c markdownMapCleaner) Clean(_ context.Context, in articlecleaner.Input) (articlecleaner.Result, error) {
+	out, ok := c[in.Markdown]
+	if !ok {
+		out = in.Markdown
+	}
+	return articlecleaner.Result{Output: out, Path: articlecleaner.PathMarkdownOnly, RuleApplied: "example.com"}, nil
+}
+
 // emptyOutputCleaner returns a non-passthrough result with an empty body,
 // simulating a cleaner bug where the empty_output guard in the cleaner itself
 // fails to fire.
@@ -1865,5 +1879,75 @@ func TestRunClean_OutputEqualsBody_HTMLPath_BackupExists_TagsWithoutNewBackup(t 
 	}
 	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
 		t.Error("podcast:cleaned must be added")
+	}
+}
+
+// TestRunClean_OutputEqualsBody_HTMLPath_StaleBackupExists_CreatesNewBackup
+// verifies that when an HTML clean produces output == body and an existing
+// backup does NOT match the current body (stale — from an older note version),
+// cleanNote creates a new backup of the current raw body and tags the note.
+// Accepting a stale backup as proof would suppress capturing the current raw
+// body, making future --force re-cleans impossible from source.
+func TestRunClean_OutputEqualsBody_HTMLPath_StaleBackupExists_CreatesNewBackup(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Stale backup from an older version of the note — body differs from current.
+	client.rawBackupBodies = []string{"old version of body"}
+
+	err := runClean(context.Background(), client, htmlPathCleaner{"raw body"}, &fakeHTMLFetcher{html: "<html>...</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		backup:      true,
+		rulesLoaded: 1,
+	})
+	if err != nil {
+		t.Fatalf("HTML-path output==body with stale backup must not error: %v", err)
+	}
+	if len(client.backupNotes) == 0 {
+		t.Error("CreateBackupNote must be called to capture current raw body when existing backup is stale")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("podcast:cleaned must be added after backup is created")
+	}
+}
+
+// TestRunClean_OutputEqualsBody_MarkdownOnly_StaleBackupNoConfirmation_ReturnsError
+// verifies that when a markdown-only clean produces output == body and stale
+// backups exist but none of them, when re-cleaned, produce the current body,
+// cleanNote returns an error. The stale backup cannot prove the body came from
+// a prior partial run, so we must not tag the note as cleaned.
+func TestRunClean_OutputEqualsBody_MarkdownOnly_StaleBackupNoConfirmation_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "cleaned body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Stale backup from a different version — does not match current body.
+	client.rawBackupBodies = []string{"old stale body"}
+
+	// Cleaner: "cleaned body"→"cleaned body" (triggers output==body on first call),
+	// "old stale body"→"unrelated output" (confirms stale backup is not the source).
+	c := markdownMapCleaner{
+		"cleaned body":   "cleaned body",
+		"old stale body": "unrelated output",
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		backup:      true,
+		rulesLoaded: 1,
+	})
+	if err == nil {
+		t.Fatal("expected error when stale backup cannot confirm body as markdown-only output")
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("CreateBackupNote must not be called; backupNotes=%v", client.backupNotes)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("podcast:cleaned must not be added when stale backup cannot confirm recovery")
 	}
 }
