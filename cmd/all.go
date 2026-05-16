@@ -107,6 +107,8 @@ var allCmd = &cobra.Command{
 func init() {
 	allCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
 	allCmd.Flags().Bool("save-artifacts", false, "Save body.md alongside each episode")
+	allCmd.Flags().Bool("noclean", false, "")
+	_ = allCmd.Flags().MarkDeprecated("noclean", "cleaning is now a separate step ('podcast clean'); this flag is a no-op and will be removed in a future release")
 	rootCmd.AddCommand(allCmd)
 }
 

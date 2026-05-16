@@ -7,19 +7,29 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
-// TestGenerateCmd_NoCleanFlagRemovedFromGenerate asserts that --noclean is no
-// longer registered on the generate command (removed in Phase 1).
-func TestGenerateCmd_NoCleanFlagRemovedFromGenerate(t *testing.T) {
-	if f := generateCmd.Flags().Lookup("noclean"); f != nil {
-		t.Error("--noclean flag must not be registered on generate command after Phase 1")
+// TestGenerateCmd_NoCleanFlagDeprecated asserts that --noclean is registered on
+// the generate command as a deprecated no-op so that existing automation passing
+// the flag continues to work during the compatibility window rather than failing
+// with "unknown flag".
+func TestGenerateCmd_NoCleanFlagDeprecated(t *testing.T) {
+	f := generateCmd.Flags().Lookup("noclean")
+	if f == nil {
+		t.Fatal("--noclean flag must be registered on generate command as a deprecated no-op")
+	}
+	if f.Deprecated == "" {
+		t.Error("--noclean flag must carry a deprecation message on generate command")
 	}
 }
 
-// TestAllCmd_NoCleanFlagRemoved asserts --noclean is no longer registered on all
-// (it was a no-op: the command no longer builds or invokes any cleaner).
-func TestAllCmd_NoCleanFlagRemoved(t *testing.T) {
-	if f := allCmd.Flags().Lookup("noclean"); f != nil {
-		t.Error("--noclean flag must not be registered on all command (no-op, removed)")
+// TestAllCmd_NoCleanFlagDeprecated asserts that --noclean is registered on the
+// all command as a deprecated no-op for the same compatibility reason.
+func TestAllCmd_NoCleanFlagDeprecated(t *testing.T) {
+	f := allCmd.Flags().Lookup("noclean")
+	if f == nil {
+		t.Fatal("--noclean flag must be registered on all command as a deprecated no-op")
+	}
+	if f.Deprecated == "" {
+		t.Error("--noclean flag must carry a deprecation message on all command")
 	}
 }
 
