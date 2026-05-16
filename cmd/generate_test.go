@@ -544,10 +544,23 @@ func TestGenerateCmd_LegacyRegenSnapPreservedOnAddTagFailure(t *testing.T) {
 
 	// Snap files must be preserved: they are the only copy of the old published
 	// assets and are needed for manual recovery if the tag was not applied.
-	for _, snap := range []string{"legacy-article.mp3.tmp-snap", "legacy-article.meta.yaml.tmp-snap"} {
-		if _, statErr := os.Stat(filepath.Join(dir, snap)); statErr != nil {
-			t.Errorf("snap file %s must be preserved when AddTag fails; got: %v", snap, statErr)
+	// Snaps live in a sibling directory of dir (outside the git repo) so that
+	// git add -A never stages them; search filepath.Dir(dir) for them.
+	snapDirs, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), ".podcast-snaps-*"))
+	var foundMP3, foundMeta bool
+	for _, sd := range snapDirs {
+		if _, e := os.Stat(filepath.Join(sd, "legacy-article.mp3")); e == nil {
+			foundMP3 = true
 		}
+		if _, e := os.Stat(filepath.Join(sd, "legacy-article.meta.yaml")); e == nil {
+			foundMeta = true
+		}
+	}
+	if !foundMP3 {
+		t.Error("legacy-article.mp3 snap must be preserved in sibling snap dir when AddTag fails")
+	}
+	if !foundMeta {
+		t.Error("legacy-article.meta.yaml snap must be preserved in sibling snap dir when AddTag fails")
 	}
 }
 
@@ -588,7 +601,7 @@ func TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	ids, noteFiles, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	ids, noteFiles, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
 	if err != nil {
 		t.Fatalf("expected no error for resumed note, got: %v", err)
 	}
@@ -615,7 +628,7 @@ func TestGenerateAssets_FailsIfMetaHasDifferentNoteID(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected conflict error when meta JoplinID does not match queued note, got nil")
 	}
@@ -635,7 +648,7 @@ func TestGenerateAssets_FailsIfBodyHashMismatches(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nNew content."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when note body changed since last synthesis, got nil")
 	}
@@ -671,7 +684,7 @@ func TestGenerateAssets_LegacyMetaForcesRegeneration(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nCleaned Joplin body.", SourceURL: "https://example.com/rust"},
 	}}
 
-	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -717,7 +730,7 @@ func TestGenerateAssets_LegacyMetaNoHashForcesRegeneration(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nContent."},
 	}}
 
-	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -769,7 +782,7 @@ func TestGenerateAssets_LegacyRegen_PreservesOriginalPublishedAt(t *testing.T) {
 		{ID: "n1", Title: "Rust Wins", Body: "# Rust Wins\n\nCleaned Joplin body."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -801,7 +814,7 @@ func TestGenerateAssets_FailsIfTitleChangedWithoutMarkdownHeading(t *testing.T) 
 		{ID: "n1", Title: "My Article!", Body: body},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when Joplin title changed but body unchanged (no markdown heading), got nil")
 	}
@@ -826,7 +839,7 @@ func TestGenerateAssets_FailsIfNoteHasOldSlugFiles(t *testing.T) {
 		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when queued note has existing files under a different slug, got nil")
 	}
@@ -870,7 +883,7 @@ func TestGenerateAssets_FailsOnCorruptMeta(t *testing.T) {
 		{ID: "n1", Title: "Some Article", Body: "# Some Article\n\nContent."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when output dir contains a corrupt .meta.yaml, got nil")
 	}
@@ -913,7 +926,7 @@ func TestGenerateAssets_FailsOnDuplicateMetasForSameNote(t *testing.T) {
 		{ID: "n1", Title: "New Title", Body: "# New Title\n\nContent."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when output dir contains duplicate metas for the same JoplinID, got nil")
 	}
@@ -955,7 +968,7 @@ func TestGenerateAssets_UsesJoplinBodyNotFetchedContent(t *testing.T) {
 		{ID: "n1", Title: "Article", Body: "# Article\n\nJoplin body content.", SourceURL: "https://example.com/a"},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -992,7 +1005,7 @@ func TestGenerateAssets_ErrorsWhenUncleanedNotesSkipped(t *testing.T) {
 		},
 	}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when uncleaned notes are skipped, got nil")
 	}
@@ -1026,7 +1039,7 @@ func TestGenerateAssets_SucceedsWhenAllNotesAreCleaned(t *testing.T) {
 		},
 	}
 
-	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error when all notes cleaned: %v", err)
 	}
@@ -1048,7 +1061,7 @@ func TestGenerateAssets_NoCleanedTagGate_ProcessesAll(t *testing.T) {
 		{ID: "n1", Title: "Article", Body: "# Article\n\nBody."},
 	}}
 
-	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error when cleaned_tag not set: %v", err)
 	}
@@ -1085,7 +1098,7 @@ func TestGenerateAssets_HashMismatch_RejectsCleanedNote(t *testing.T) {
 		},
 	}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when body hash does not match stored fingerprint, got nil")
 	}
@@ -1121,7 +1134,7 @@ func TestGenerateAssets_NoFingerprint_RejectsTaggedNote(t *testing.T) {
 		},
 	}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error when note has cleaned tag but no fingerprint, got nil")
 	}
@@ -1167,7 +1180,7 @@ func TestGenerateAssets_LegacyRegenRollback_RestoresOldFilesOnFailure(t *testing
 	// Succeed for n1, fail for n2.
 	tts := &failAfterTTS{succeedCount: 1}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
 	if err == nil {
 		t.Fatal("expected synthesis failure for n2")
 	}
@@ -1209,7 +1222,7 @@ func TestGenerateAssets_LegacyRegenSuccess_ReturnsSnapsForCallerCleanup(t *testi
 		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
 	}}
 
-	_, _, noteSnaps, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, noteSnaps, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1246,9 +1259,60 @@ func TestGenerateCmd_LegacyRegen_CleansUpSnapsOnSuccess(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
+	// No snap files in outputDir (they were never placed there).
 	snaps, _ := filepath.Glob(filepath.Join(dir, "*.tmp-snap"))
 	if len(snaps) > 0 {
-		t.Errorf("snap files must be deleted after successful generate; found %v", snaps)
+		t.Errorf("snap files must not appear in outputDir; found %v", snaps)
+	}
+	// Snap directory (sibling of dir) must be removed after successful generate.
+	snapDirs, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), ".podcast-snaps-*"))
+	if len(snapDirs) > 0 {
+		t.Errorf("snap directory must be removed after successful generate; found %v", snapDirs)
+	}
+}
+
+// TestGenerateAssets_LegacyRegen_SnapsOutsideOutputDir verifies that snapshot
+// files created during legacy regen are placed in a sibling directory of
+// outputDir and never inside outputDir itself. This prevents git add -A (run
+// by publish) from staging rollback-only snap files and committing them to the
+// site repo.
+func TestGenerateAssets_LegacyRegen_SnapsOutsideOutputDir(t *testing.T) {
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+	}}
+
+	_, _, noteSnaps, snapDir, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(snapDir) })
+
+	// Snap paths must not be inside outputDir.
+	for _, snaps := range noteSnaps {
+		for _, snap := range snaps {
+			if strings.HasPrefix(snap, dir+string(filepath.Separator)) {
+				t.Errorf("snap %s is inside outputDir %s — git add -A would stage it", snap, dir)
+			}
+		}
+	}
+
+	// No .tmp-snap files (or any snap pattern) inside outputDir.
+	entries, _ := os.ReadDir(dir)
+	for _, e := range entries {
+		if strings.Contains(e.Name(), ".tmp-snap") || strings.Contains(e.Name(), ".snap") {
+			t.Errorf("snap-like file found inside outputDir: %s", e.Name())
+		}
+	}
+
+	// snapDir must be a sibling of outputDir (same parent, different name).
+	if snapDir == "" {
+		t.Fatal("snapDir must be non-empty for legacy-regen note")
+	}
+	if filepath.Dir(snapDir) != filepath.Dir(dir) {
+		t.Errorf("snapDir %s is not a sibling of outputDir %s", snapDir, dir)
 	}
 }
 
@@ -1268,7 +1332,7 @@ func TestGenerateAssets_LegacyRegen_RestoresOnOwnSynthesisFailure(t *testing.T) 
 	// Fail immediately — legacy note's own synthesis fails.
 	tts := &failAfterTTS{succeedCount: 0}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
 	if err == nil {
 		t.Fatal("expected synthesis failure, got nil")
 	}
@@ -1364,7 +1428,7 @@ func TestGenerateAssets_LegacyRegen_CleansBodyArtifactOnRollback(t *testing.T) {
 	// n1 (legacy) succeeds; n2 fails — triggers rollback of n1.
 	tts := &failAfterTTS{succeedCount: 1}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
 	if err == nil {
 		t.Fatal("expected synthesis failure for n2")
 	}
@@ -1435,7 +1499,7 @@ func TestGenerateAssets_SynthesisWritesFileThenFails_RollsBackPartialMP3(t *test
 		{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &writeAndFailTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &writeAndFailTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected synthesis error, got nil")
 	}
@@ -1449,7 +1513,7 @@ func TestGenerateAssets_SynthesisWritesFileThenFails_RollsBackPartialMP3(t *test
 	fakeJoplin2 := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
 	}}
-	_, _, _, retryErr := runGenerateAssets(context.Background(), fakeJoplin2, &fakeTTS{}, dir)
+	_, _, _, _, retryErr := runGenerateAssets(context.Background(), fakeJoplin2, &fakeTTS{}, dir)
 	if retryErr != nil {
 		t.Errorf("retry after rollback must succeed, got: %v", retryErr)
 	}
@@ -1481,7 +1545,7 @@ func TestGenerateAssets_ArtifactWriteFailsAfterSynthesis_RollsBackMP3AndBodyMd(t
 		{ID: "n1", Title: "Article One", Body: "# Article One\n\nContent."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("expected error from body.md write failure, got nil")
 	}
@@ -1635,14 +1699,16 @@ func TestRollbackSnapEntry_RenameFailure_SurfacedByDefer(t *testing.T) {
 	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
 
 	// Simulate snap corruption: delete the snap right after it would be created.
-	// We do this by using a TTS that succeeds for n1 but also removes the snap.
-	var snapPath string
+	// Snaps live in a sibling .podcast-snaps-* directory; search the parent of
+	// dir to find the right path.
 	ttsWithSnapCorruption := &snapCorruptingTTS{
 		inner: &failAfterTTS{succeedCount: 1},
 		afterSucceed: func(outPath string) {
 			slug := strings.TrimSuffix(filepath.Base(outPath), ".mp3")
-			snapPath = filepath.Join(dir, slug+".mp3.tmp-snap")
-			_ = os.Remove(snapPath)
+			matches, _ := filepath.Glob(filepath.Join(filepath.Dir(dir), ".podcast-snaps-*", slug+".mp3"))
+			for _, m := range matches {
+				_ = os.Remove(m)
+			}
 		},
 	}
 
@@ -1651,7 +1717,7 @@ func TestRollbackSnapEntry_RenameFailure_SurfacedByDefer(t *testing.T) {
 		{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nNew note."},
 	}}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, ttsWithSnapCorruption, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, ttsWithSnapCorruption, dir)
 	if err == nil {
 		t.Fatal("expected error (synthesis failure for n2 + snap restore failure for n1)")
 	}
@@ -1702,7 +1768,7 @@ func TestGenerateAssets_AlreadySynthesised_BypassesCleanedTagGate(t *testing.T) 
 	}
 
 	tts := &failAfterTTS{succeedCount: 0} // synthesis must not be called
-	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
 	if err != nil {
 		t.Fatalf("alreadySynthesised note must bypass cleaned_tag gate: %v", err)
 	}
@@ -1732,7 +1798,7 @@ func TestGenerateAssets_LegacyRegen_RequiresCleanedTag(t *testing.T) {
 		tags: map[string][]string{},
 	}
 
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err == nil {
 		t.Fatal("legacy-regen note must be gated on cleaned_tag; got nil error")
 	}
@@ -1767,7 +1833,7 @@ func TestGenerateAssets_LegacyRegen_WithCleanedTag_Proceeds(t *testing.T) {
 		},
 	}
 
-	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("legacy-regen note with cleaned_tag must proceed: %v", err)
 	}

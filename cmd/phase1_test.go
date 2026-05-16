@@ -40,7 +40,7 @@ func TestGenerateAssets_NoCleanerParam(t *testing.T) {
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: "# Article One\n\nBody text."},
 	}}
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

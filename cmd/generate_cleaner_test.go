@@ -35,7 +35,7 @@ func TestGenerateAssets_SaveArtifacts_WritesBodyFile(t *testing.T) {
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: rawBody},
 	}}
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -58,7 +58,7 @@ func TestGenerateAssets_NoSaveArtifacts_NoArtifactFiles(t *testing.T) {
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: "# Article One\n\nBody text."},
 	}}
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -78,7 +78,7 @@ func TestGenerateAssets_SaveArtifacts_RolledBackOnFailure(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nBody two."},
 	}}
 	// Fails on second synthesis — first note's files (including artifacts) must be removed.
-	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir)
 	if err == nil {
 		t.Fatal("expected error from failing TTS, got nil")
 	}

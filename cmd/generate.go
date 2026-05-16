@@ -81,14 +81,14 @@ func bodyHash(s string) string {
 // The function is atomic with respect to the output directory: if any step
 // fails after files have been written, the deferred rollback removes every file
 // created during this call so that the next retry starts from a clean state.
-func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, _ [][]string, _ [][]string, outErr error) {
+func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) (_ []string, _ [][]string, _ [][]string, _ string, outErr error) {
 	if err := os.MkdirAll(outputDir, 0755); err != nil {
-		return nil, nil, nil, fmt.Errorf("create output dir: %w", err)
+		return nil, nil, nil, "", fmt.Errorf("create output dir: %w", err)
 	}
 
 	notes, err := client.ListQueuedNotes(ctx)
 	if err != nil {
-		return nil, nil, nil, fmt.Errorf("list queued notes: %w", err)
+		return nil, nil, nil, "", fmt.Errorf("list queued notes: %w", err)
 	}
 
 	// Build a JoplinID → slug index from pre-existing meta files so we can
@@ -96,7 +96,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	// after a publish-success/tag-failure run) before generating a duplicate.
 	existingByID, err := indexExistingMetas(outputDir)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, "", err
 	}
 
 	// Phase 1: parse every note and validate all slugs before writing anything.
@@ -107,12 +107,12 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	for _, note := range notes {
 		body, err := client.GetNoteBody(ctx, note.ID)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("get note body %s: %w", note.ID, err)
+			return nil, nil, nil, "", fmt.Errorf("get note body %s: %w", note.ID, err)
 		}
 		fmt.Fprintf(os.Stderr, "generate: %q (%d chars)\n", note.Title, len(body))
 		article, parseErr := markdown.Parse(body)
 		if article == nil {
-			return nil, nil, nil, fmt.Errorf("parse markdown %s: %w", note.ID, parseErr)
+			return nil, nil, nil, "", fmt.Errorf("parse markdown %s: %w", note.ID, parseErr)
 		}
 		if article.Title == "" {
 			article.Title = note.Title
@@ -120,11 +120,11 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 		slug, err := episode.Slugify(article.Title)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("slugify %q: %w", article.Title, err)
+			return nil, nil, nil, "", fmt.Errorf("slugify %q: %w", article.Title, err)
 		}
 
 		if seen[slug] {
-			return nil, nil, nil, fmt.Errorf("duplicate slug %q — two queued notes share the same title", slug)
+			return nil, nil, nil, "", fmt.Errorf("duplicate slug %q — two queued notes share the same title", slug)
 		}
 		seen[slug] = true
 
@@ -139,7 +139,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			// could share a title. Any mismatch is a hard conflict.
 			existing, readErr := episode.ReadMeta(metaPath)
 			if readErr != nil || existing.JoplinID != note.ID {
-				return nil, nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", outPath)
+				return nil, nil, nil, "", fmt.Errorf("output file already exists: %s — a previous episode used this slug", outPath)
 			}
 			// Guard against reusing stale audio for an edited note.
 			// Legacy metas (hash_version absent) were produced by the old pipeline
@@ -155,7 +155,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 				break
 			}
 			if existing.BodyHash != hash {
-				return nil, nil, nil, fmt.Errorf(
+				return nil, nil, nil, "", fmt.Errorf(
 					"note body changed since last synthesis (slug %q) — delete %s and %s to regenerate",
 					slug, outPath, metaPath,
 				)
@@ -165,7 +165,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			// titled <title>." so a changed title produces different audio even
 			// when the body hash is unchanged.
 			if existing.Title != article.Title {
-				return nil, nil, nil, fmt.Errorf(
+				return nil, nil, nil, "", fmt.Errorf(
 					"note title changed since last synthesis (slug %q) — delete %s and %s to regenerate",
 					slug, outPath, metaPath,
 				)
@@ -180,7 +180,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			if metaExists {
 				conflicting = metaPath
 			}
-			return nil, nil, nil, fmt.Errorf("output file already exists: %s — a previous episode used this slug", conflicting)
+			return nil, nil, nil, "", fmt.Errorf("output file already exists: %s — a previous episode used this slug", conflicting)
 		default:
 			// Guard against publishing a renamed note as a second episode. If
 			// this note's JoplinID already appears in a meta file under a
@@ -188,7 +188,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			// Generating new files here would cause ScanMetas to advertise both
 			// slugs in the feed, duplicating the episode.
 			if oldSlug, ok := existingByID[note.ID]; ok {
-				return nil, nil, nil, fmt.Errorf(
+				return nil, nil, nil, "", fmt.Errorf(
 					"note %q has existing files under old slug %q (title may have changed) — "+
 						"delete %s and %s before retrying",
 					note.ID, oldSlug,
@@ -221,7 +221,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 			tagged, err := client.HasTag(ctx, task.note.ID, cleanedTag)
 			if err != nil {
-				return nil, nil, nil, fmt.Errorf("check cleaned tag for %s: %w", task.note.ID, err)
+				return nil, nil, nil, "", fmt.Errorf("check cleaned tag for %s: %w", task.note.ID, err)
 			}
 			if !tagged {
 				uncleaned = append(uncleaned, task.note.ID)
@@ -234,7 +234,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			if hs != nil {
 				has, herr := hs.Has(task.note.ID)
 				if herr != nil {
-					return nil, nil, nil, fmt.Errorf("check fingerprint for %s: %w", task.note.ID, herr)
+					return nil, nil, nil, "", fmt.Errorf("check fingerprint for %s: %w", task.note.ID, herr)
 				}
 				if !has {
 					uncleaned = append(uncleaned, task.note.ID)
@@ -242,7 +242,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 				}
 				ok, verr := hs.Verify(task.note.ID, task.body)
 				if verr != nil {
-					return nil, nil, nil, fmt.Errorf("verify hash for %s: %w", task.note.ID, verr)
+					return nil, nil, nil, "", fmt.Errorf("verify hash for %s: %w", task.note.ID, verr)
 				}
 				if !ok {
 					uncleaned = append(uncleaned, task.note.ID)
@@ -250,7 +250,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 		}
 		if len(uncleaned) > 0 {
-			return nil, nil, nil, fmt.Errorf(
+			return nil, nil, nil, "", fmt.Errorf(
 				"%d queued note(s) lack the %q tag and cannot be generated: %s — run 'podcast clean' first",
 				len(uncleaned), cleanedTag, strings.Join(uncleaned, ", "),
 			)
@@ -264,11 +264,15 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	// removes any non-snapped files (e.g. body.md) for the same note. On success
 	// snaps are left intact and returned so callers (runGenerate, runAll) can
 	// delete them after the full pipeline (tagging, publishing) succeeds.
+	//
+	// snapDir is created as a sibling of outputDir (same filesystem, outside the
+	// git repo) so that git add -A never stages snapshot files during publish.
 	var noteFiles [][]string
 	var noteSnaps [][]string
+	var snapDir string
 	defer func() {
 		if outErr == nil {
-			return // callers manage snap cleanup on success
+			return // callers manage snap and snapDir cleanup on success
 		}
 		for i, files := range noteFiles {
 			snaps := noteSnaps[i]
@@ -281,6 +285,10 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 					_ = os.Remove(f)
 				}
 			}
+		}
+		// snapDir is empty after rollback (snaps renamed back); remove the dir.
+		if snapDir != "" {
+			_ = os.Remove(snapDir)
 		}
 	}()
 
@@ -301,18 +309,27 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		}
 
 		// For legacy-regen tasks, snapshot the existing files before overwriting
-		// them. Snaps are pre-registered in noteSnaps immediately so the outer
-		// defer can restore them even if synthesis fails for this same note.
+		// them. Snaps live in snapDir (a sibling of outputDir, outside the git
+		// repo) so that git add -A never stages them during publish. They are
+		// pre-registered in noteSnaps immediately so the outer defer can restore
+		// them even if synthesis fails for this same note.
 		var snaps []string
 		if task.isLegacyRegen {
-			mp3Snap := outPath + ".tmp-snap"
-			metaSnap := metaPath + ".tmp-snap"
+			if snapDir == "" {
+				var mkErr error
+				snapDir, mkErr = os.MkdirTemp(filepath.Dir(outputDir), ".podcast-snaps-")
+				if mkErr != nil {
+					return nil, nil, nil, "", fmt.Errorf("create snap dir: %w", mkErr)
+				}
+			}
+			mp3Snap := filepath.Join(snapDir, task.slug+".mp3")
+			metaSnap := filepath.Join(snapDir, task.slug+".meta.yaml")
 			if err := os.Rename(outPath, mp3Snap); err != nil {
-				return nil, nil, nil, fmt.Errorf("snapshot legacy mp3 %s: %w", task.slug, err)
+				return nil, nil, nil, "", fmt.Errorf("snapshot legacy mp3 %s: %w", task.slug, err)
 			}
 			if err := os.Rename(metaPath, metaSnap); err != nil {
 				_ = os.Rename(mp3Snap, outPath) // restore mp3 snap on meta-snap failure
-				return nil, nil, nil, fmt.Errorf("snapshot legacy meta %s: %w", task.slug, err)
+				return nil, nil, nil, "", fmt.Errorf("snapshot legacy meta %s: %w", task.slug, err)
 			}
 			snaps = []string{mp3Snap, metaSnap}
 			// Pre-register so the outer defer restores on any subsequent failure.
@@ -337,12 +354,12 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 		durationSeconds, err := provider.Synthesise(ctx, task.article.SpeakableText(), outPath)
 		if err != nil {
-			return nil, nil, nil, fmt.Errorf("synthesise %s: %w", task.slug, err)
+			return nil, nil, nil, "", fmt.Errorf("synthesise %s: %w", task.slug, err)
 		}
 		if saveArtifacts {
 			bodyPath := paths[2]
 			if err := os.WriteFile(bodyPath, []byte(task.body), 0644); err != nil {
-				return nil, nil, nil, fmt.Errorf("write body artifact %s: %w", task.slug, err)
+				return nil, nil, nil, "", fmt.Errorf("write body artifact %s: %w", task.slug, err)
 			}
 		}
 
@@ -368,12 +385,12 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			HashVersion:     "v2",
 		}
 		if err := meta.WriteTo(outputDir); err != nil {
-			return nil, nil, nil, fmt.Errorf("write meta %s: %w", task.slug, err)
+			return nil, nil, nil, "", fmt.Errorf("write meta %s: %w", task.slug, err)
 		}
 
 		processedIDs = append(processedIDs, task.note.ID)
 	}
-	return processedIDs, noteFiles, noteSnaps, nil
+	return processedIDs, noteFiles, noteSnaps, snapDir, nil
 }
 
 // runGenerate is the implementation for the standalone 'generate' command.
@@ -386,7 +403,11 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 // failure so the batch can be retried cleanly once the transient error is fixed.
 func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provider, outputDir string) error {
 	tagPublished := viper.GetString("joplin.tag_published")
-	ids, noteFiles, noteSnaps, err := runGenerateAssets(ctx, client, provider, outputDir)
+	ids, noteFiles, noteSnaps, snapDir, err := runGenerateAssets(ctx, client, provider, outputDir)
+	// Remove snapDir only when empty. If AddTag fails for an ambiguous note its
+	// snaps remain in snapDir for manual recovery; os.Remove on a non-empty dir
+	// fails silently, preserving the recovery files.
+	defer func() { _ = os.Remove(snapDir) }()
 	if err != nil {
 		return err
 	}
@@ -450,13 +471,16 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 		}
 	}
 
-	// Restore phase: rename each snap to its destination. If any rename fails,
-	// roll back already-completed restores (rename dest back to snap) so no
-	// mixed state is left — all dests have old content or none do.
+	// Restore phase: rename each snap to its corresponding destination file.
+	// Snaps are positionally matched to files: snaps[i] → files[i]. Additional
+	// files beyond len(snaps) (e.g. slug.body.md from --save-artifacts) are
+	// non-snapped and are removed after all restores succeed.
+	// On any rename failure, roll back completed restores so no partial state
+	// is left — all dests have old content or none do.
 	type pair struct{ snap, dest string }
 	var completed []pair
-	for _, snap := range snaps {
-		dest := strings.TrimSuffix(snap, ".tmp-snap")
+	for i, snap := range snaps {
+		dest := files[i]
 		// Remove dest before renaming so the restore works on platforms where
 		// rename cannot replace an existing file. Ignore the Remove error: dest
 		// may not exist, and if Remove fails for another reason the subsequent
@@ -471,14 +495,8 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 		}
 		completed = append(completed, pair{snap, dest})
 	}
-	targets := make(map[string]bool, len(snaps))
-	for _, snap := range snaps {
-		targets[strings.TrimSuffix(snap, ".tmp-snap")] = true
-	}
-	for _, f := range files {
-		if !targets[f] {
-			_ = os.Remove(f)
-		}
+	for _, f := range files[len(snaps):] {
+		_ = os.Remove(f)
 	}
 	return nil
 }

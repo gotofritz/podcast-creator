@@ -60,9 +60,23 @@ var allCmd = &cobra.Command{
 		outputDir := viper.GetString("output.dir")
 		tagPublished := viper.GetString("joplin.tag_published")
 
+		// snapDir is created inside runGenerateAssets (sibling of outputDir, outside
+		// git repo) and must be removed after the full pipeline completes. It is
+		// captured here so the defer fires after runAll returns, by which point all
+		// snap files have been either restored or deleted by runAll.
+		// snapDir is always empty by the time runAll returns: deleteSnaps removes all
+		// snap files on the success path, and rollback restores them to outputDir on
+		// the failure path. os.Remove (not RemoveAll) is intentional: it is a no-op
+		// on an empty string, and an empty dir is the only case we expect here.
+		var snapDir string
+		defer func() { _ = os.Remove(snapDir) }()
+
 		err = runAll(allRunner{
 			generateAssets: func() ([]string, [][]string, [][]string, error) {
-				return runGenerateAssets(ctx, client, provider, outputDir)
+				var ids []string
+				var files, snaps [][]string
+				ids, files, snaps, snapDir, err = runGenerateAssets(ctx, client, provider, outputDir)
+				return ids, files, snaps, err
 			},
 			feed: func() (string, string, error) {
 				feedXML := filepath.Join(outputDir, "feed.xml")
