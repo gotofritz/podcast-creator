@@ -273,7 +273,13 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 						}
 					}
 				}
-				if shouldRecover && !opts.dryRun {
+				if !shouldRecover {
+					// HTML was unavailable and no backup confirms the note was
+					// cleaned. The note is not tagged — generate would fail on it
+					// immediately. Return an error so command exit reflects reality.
+					return fmt.Errorf("note %s: rule %q matched but HTML was unavailable and no prior backup confirms cleaning; enable fetcher.enabled or re-run with --force", noteID, result.RuleApplied)
+				}
+				if !opts.dryRun {
 					if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
 						return fmt.Errorf("re-tag recovered note %s: %w", noteID, err)
 					}

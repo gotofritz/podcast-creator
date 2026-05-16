@@ -695,7 +695,9 @@ func TestLoadRuleSet_CLIFlag_MalformedYAML_ReturnsError(t *testing.T) {
 
 // TestRunClean_FetchFailure_FallsBackToMarkdownOnly verifies that on a non-forced
 // clean, a fetch error is treated as "no HTML" and the cleaner is given the
-// note body as Markdown so it can take the markdown-only path.
+// note body as Markdown. When the markdown-only path produces no_change and no
+// confirmed recovery backup exists, cleanNote returns an error so the note is
+// not silently left untagged and generate-unready.
 func TestRunClean_FetchFailure_FallsBackToMarkdownOnly(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
@@ -706,15 +708,15 @@ func TestRunClean_FetchFailure_FallsBackToMarkdownOnly(t *testing.T) {
 
 	ruleSet := loadTestRuleSet(t)
 	c := articlecleaner.NewHeuristicCleaner(ruleSet)
-	// Fetcher always errors.
+	// Fetcher always errors — triggers markdown-only fallback.
 	ff := &fakeHTMLFetcher{err: fmt.Errorf("connection refused")}
 
 	err := runClean(context.Background(), client, c, ff, runCleanOpts{
 		noteIDs: []string{"n1"},
 	})
-	// Non-forced fetch failure must not propagate as an error; cleaner decides.
-	if err != nil {
-		t.Fatalf("non-forced fetch failure must not be surfaced; got %v", err)
+	// Markdown-only no_change with no backup = note not generate-ready → error.
+	if err == nil {
+		t.Fatal("fetch failure + no_change + no recovery backup must return error (note not generate-ready)")
 	}
 }
 
@@ -807,10 +809,11 @@ func TestRunClean_ForceWithNoOpFetcher_ReturnsError(t *testing.T) {
 	}
 }
 
-// TestRunClean_NonForceWithNoHTML_DoesNotError verifies that without --force,
-// a fetcher returning ("", nil) is treated as "no HTML" and silently falls back
-// to the markdown-only path (no error surfaced to caller).
-func TestRunClean_NonForceWithNoHTML_DoesNotError(t *testing.T) {
+// TestRunClean_NonForceWithNoHTML_ReturnsError verifies that without --force,
+// a fetcher returning ("", nil) is treated as "no HTML" and falls back to the
+// markdown-only path. When that path produces no_change with no confirmed
+// recovery backup, an error is returned so the note's untagged state is visible.
+func TestRunClean_NonForceWithNoHTML_ReturnsError(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
 	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
@@ -825,8 +828,8 @@ func TestRunClean_NonForceWithNoHTML_DoesNotError(t *testing.T) {
 	err := runClean(context.Background(), client, c, ff, runCleanOpts{
 		noteIDs: []string{"n1"},
 	})
-	if err != nil {
-		t.Fatalf("non-forced empty-HTML fetch must not surface as error; got %v", err)
+	if err == nil {
+		t.Fatal("empty HTML + no_change + no recovery backup must return error (note not generate-ready)")
 	}
 }
 
@@ -1028,7 +1031,9 @@ func TestRunClean_EmptyCleanedTag_ReturnsError(t *testing.T) {
 	}
 }
 
-// TestRunClean_NoChange_IsSilent verifies that no_change passthrough is a benign skip.
+// TestRunClean_NoChange_IsSilent verifies that no_change with HTML unavailable
+// and a matched rule returns an error so the caller knows the note is still
+// not generate-ready. Previously this returned nil, masking the stall.
 func TestRunClean_NoChange_IsSilent(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
@@ -1040,16 +1045,15 @@ func TestRunClean_NoChange_IsSilent(t *testing.T) {
 	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{}, runCleanOpts{
 		noteIDs: []string{"n1"},
 	})
-	if err != nil {
-		t.Fatalf("no_change must be silent skip, got error: %v", err)
+	if err == nil {
+		t.Fatal("no_change with HTML unavailable and no recovery must return an error")
 	}
 }
 
 // TestRunClean_NoHTMLAndNoChange_LogsWarning verifies that when a rule was
 // matched but HTML fetching returned nothing and the markdown-only path was a
-// no-op (no_change), a warning is logged so the caller knows the note was not
-// cleaned. The command must still exit 0 so a disabled fetcher does not break
-// workflows that rely on markdown-only transforms.
+// no-op (no_change), a warning is logged AND an error is returned so the
+// caller knows the note is not generate-ready.
 func TestRunClean_NoHTMLAndNoChange_LogsWarning(t *testing.T) {
 	var logBuf strings.Builder
 	log.SetOutput(&logBuf)
@@ -1066,8 +1070,8 @@ func TestRunClean_NoHTMLAndNoChange_LogsWarning(t *testing.T) {
 	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
 		noteIDs: []string{"n1"},
 	})
-	if err != nil {
-		t.Fatalf("no_change must not error, got: %v", err)
+	if err == nil {
+		t.Fatal("no_change with HTML unavailable must return an error")
 	}
 	if !strings.Contains(logBuf.String(), "fetcher") {
 		t.Errorf("expected warning mentioning fetcher; log = %q", logBuf.String())
@@ -1098,11 +1102,11 @@ func TestRunClean_NoChange_WithHTMLAndRule_AddsCleanedTag(t *testing.T) {
 	}
 }
 
-// TestRunClean_NoChange_FetcherDisabled_DoesNotTag verifies that when HTML
-// fetching is disabled (empty HTML) and the cleaner returns no_change, the
-// note is not tagged as cleaned. Without HTML the cleaner cannot confirm the
-// body is in the correct post-clean state.
-func TestRunClean_NoChange_FetcherDisabled_DoesNotTag(t *testing.T) {
+// TestRunClean_NoChange_FetcherDisabled_ReturnsErrorAndDoesNotTag verifies
+// that when HTML fetching is disabled (empty HTML) and the cleaner returns
+// no_change with a matched rule, cleanNote returns an error AND does not tag
+// the note. The note is not generate-ready; the error surfaces that fact.
+func TestRunClean_NoChange_FetcherDisabled_ReturnsErrorAndDoesNotTag(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
 	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
@@ -1113,11 +1117,37 @@ func TestRunClean_NoChange_FetcherDisabled_DoesNotTag(t *testing.T) {
 	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
 		noteIDs: []string{"n1"},
 	})
-	if err != nil {
-		t.Fatalf("no_change with disabled fetcher must not error, got: %v", err)
+	if err == nil {
+		t.Fatal("no_change with disabled fetcher must return an error (note not generate-ready)")
 	}
 	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
 		t.Errorf("no_change without HTML must not add cleaned tag; tags=%v", client.tags["n1"])
+	}
+}
+
+// TestRunClean_NoChange_HTMLUnavailable_NoRecovery_ReturnsError verifies that
+// when HTML fetching was unavailable and the markdown-only no_change path is
+// taken without a confirmed backup recovery, cleanNote returns an error.
+// Returning nil left the note untagged but reported success, causing a silent
+// stall: podcast generate would fail immediately afterward because the note
+// still lacks the cleaned_tag.
+func TestRunClean_NoChange_HTMLUnavailable_NoRecovery_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{} // no prior backup
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_change"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs: []string{"n1"},
+	})
+	if err == nil {
+		t.Fatal("expected error: HTML unavailable + no recovery backup → note not generate-ready")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Errorf("cleaned tag must not be added when cleaning was not confirmed; tags=%v", client.tags["n1"])
 	}
 }
 
@@ -1451,8 +1481,8 @@ func TestRunClean_NoChange_StaleBackupDoesNotTriggerRecovery(t *testing.T) {
 	}
 
 	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: ""}, runCleanOpts{noteIDs: []string{"n1"}})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
+	if err == nil {
+		t.Fatal("stale backup that does not confirm recovery must return an error (note not generate-ready)")
 	}
 	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
 		t.Errorf("stale backup must not trigger recovery: clean(backupBody) != note.Body, got tagged")
