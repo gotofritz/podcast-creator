@@ -34,10 +34,11 @@ type htmlFetcher interface {
 
 // runCleanOpts holds parsed flags for runClean.
 type runCleanOpts struct {
-	noteIDs []string
-	force   bool
-	backup  bool
-	dryRun  bool
+	noteIDs     []string
+	force       bool
+	backup      bool
+	dryRun      bool
+	rulesLoaded int // effective rule count from Set.Len(); 0 = no rules active
 }
 
 var cleanCmd = &cobra.Command{
@@ -53,9 +54,6 @@ var cleanCmd = &cobra.Command{
 		ruleSet, err := loadRuleSet(rulesDir)
 		if err != nil {
 			return fmt.Errorf("load rules: %w", err)
-		}
-		if err := validateRules(ruleSet); err != nil {
-			return err
 		}
 
 		cleaner := articlecleaner.NewHeuristicCleaner(ruleSet)
@@ -79,10 +77,11 @@ var cleanCmd = &cobra.Command{
 		}
 
 		return runClean(cmd.Context(), client, cleaner, f, runCleanOpts{
-			noteIDs: noteIDs,
-			force:   force,
-			backup:  backup,
-			dryRun:  dryRun,
+			noteIDs:     noteIDs,
+			force:       force,
+			backup:      backup,
+			dryRun:      dryRun,
+			rulesLoaded: ruleSet.Len(),
 		})
 	},
 }
@@ -222,6 +221,13 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 	if result.Path == articlecleaner.PathPassthrough {
 		switch result.FailureReason {
 		case "", "no_rule", "no_source_url":
+			// When the failure reason is no_rule and no rules are loaded at all,
+			// the empty set is a configuration error, not a benign unsupported
+			// domain. Tagging the note would let completely uncleaned content
+			// bypass the generate gate. Fail so the operator can add rules.
+			if result.FailureReason == "no_rule" && opts.rulesLoaded == 0 {
+				return fmt.Errorf("no cleaning rules loaded for %s — add rules to ~/.podcast/rules or set cleaner.rules_dir", noteID)
+			}
 			// No rule for this domain / no source URL recognised by cleaner:
 			// the note cannot be HTML-cleaned but is otherwise safe to generate.
 			// Add cleanedTag so the generate gate lets the note through.

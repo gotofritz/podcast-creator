@@ -240,7 +240,8 @@ func TestRunClean_NoRule_DoesNotWrite(t *testing.T) {
 	ff := &fakeHTMLFetcher{html: "<html><body><p>content</p></body></html>"}
 
 	err := runClean(context.Background(), client, c, ff, runCleanOpts{
-		noteIDs: []string{"n1"},
+		noteIDs:     []string{"n1"},
+		rulesLoaded: ruleSet.Len(),
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -859,7 +860,8 @@ func TestRunClean_NoRule_IsSilent(t *testing.T) {
 	client := newCleanFakeClient(note)
 
 	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
-		noteIDs: []string{"n1"},
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
 	})
 	if err != nil {
 		t.Fatalf("no_rule must be silent skip, got error: %v", err)
@@ -878,8 +880,9 @@ func TestRunClean_MissingRawBackupTag_NoBackupFlag_DoesNotError(t *testing.T) {
 	client := newCleanFakeClient(note)
 
 	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
-		noteIDs: []string{"n1"},
-		backup:  false,
+		noteIDs:     []string{"n1"},
+		backup:      false,
+		rulesLoaded: 1,
 	})
 	if err != nil {
 		t.Fatalf("missing raw_backup_tag must not error when --backup is false, got: %v", err)
@@ -918,7 +921,8 @@ func TestRunClean_MissingCleanedTag_UsesDefault(t *testing.T) {
 	client := newCleanFakeClient(note)
 
 	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
-		noteIDs: []string{"n1"},
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
 	})
 	if err != nil {
 		t.Fatalf("missing cleaner.cleaned_tag must not error (should use default), got: %v", err)
@@ -1501,7 +1505,8 @@ func TestRunClean_NoRule_AddsCleanedTag(t *testing.T) {
 	client := newCleanFakeClient(note)
 
 	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
-		noteIDs: []string{"n1"},
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1740,5 +1745,51 @@ func TestRunClean_OutputEqualsBody_Backup_NoBackupExists_ReturnsError(t *testing
 	}
 	if len(client.backupNotes) != 0 {
 		t.Errorf("CreateBackupNote must not be called; backupNotes=%v", client.backupNotes)
+	}
+}
+
+// TestRunClean_EmptyRuleSet_URLNote_ReturnsError verifies that when no rules
+// are loaded (rulesLoaded == 0) and a note has a source URL, runClean returns
+// an error rather than silently tagging the note through the no_rule passthrough
+// path. Without this guard, an empty install or misconfigured rules_dir would
+// mark every note as cleaned without any actual cleaning having occurred.
+func TestRunClean_EmptyRuleSet_URLNote_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 0,
+	})
+	if err == nil {
+		t.Fatal("expected error when no rules loaded and note has source URL")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("podcast:cleaned must not be added when no rules are loaded")
+	}
+}
+
+// TestRunClean_EmptyRuleSet_ManualNote_Tags verifies that a manual note
+// (no source URL) is tagged as cleaned even when no rules are loaded.
+// Manual notes need no rule-based cleaning and must not be blocked.
+func TestRunClean_EmptyRuleSet_ManualNote_Tags(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: ""}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 0,
+	})
+	if err != nil {
+		t.Fatalf("manual note must be tagged even when no rules loaded: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("podcast:cleaned must be added for manual note regardless of rule set size")
 	}
 }
