@@ -1025,7 +1025,7 @@ func TestGenerateAssets_SucceedsWhenAllNotesAreCleaned(t *testing.T) {
 	t.Setenv("HOME", home)
 	noteBody := "# Cleaned Note\n\nBody."
 	hs := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
-	if err := hs.Set("n1", noteBody); err != nil {
+	if err := hs.Set("n1", noteBody, ""); err != nil {
 		t.Fatalf("pre-populate hash store: %v", err)
 	}
 
@@ -1083,7 +1083,7 @@ func TestGenerateAssets_HashMismatch_RejectsCleanedNote(t *testing.T) {
 
 	// Pre-populate the hash store with a hash for "cleaned body".
 	store := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
-	if err := store.Set("n1", "cleaned body"); err != nil {
+	if err := store.Set("n1", "cleaned body", ""); err != nil {
 		t.Fatalf("store.Set: %v", err)
 	}
 
@@ -1817,7 +1817,7 @@ func TestGenerateAssets_LegacyRegen_WithCleanedTag_Proceeds(t *testing.T) {
 	t.Setenv("HOME", home)
 	noteBody := "# Note One\n\nContent."
 	hs := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
-	if err := hs.Set("n1", noteBody); err != nil {
+	if err := hs.Set("n1", noteBody, ""); err != nil {
 		t.Fatalf("pre-populate hash store: %v", err)
 	}
 
