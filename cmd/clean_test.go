@@ -416,6 +416,34 @@ func TestRunClean_DryRun_MarkdownOnly_ReportsBackupTagError(t *testing.T) {
 	}
 }
 
+// TestRunClean_DryRun_OutputEqualsBody_NoBackup_ReturnsError verifies that
+// --dry-run performs the same safety checks as a real run when output==body.
+// On a markdown-only path with no existing backup, the real run errors with
+// "no raw backup found"; dry-run must surface the same error rather than
+// returning nil and falsely reporting success.
+func TestRunClean_DryRun_OutputEqualsBody_NoBackup_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "some body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// No backups exist.
+
+	// Cleaner echoes the body — output == note.Body, triggering the output-equals-body branch.
+	c := markdownMapCleaner{"some body": "some body"}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: ""}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		backup:      true,
+		dryRun:      true,
+		rulesLoaded: 1,
+	})
+	if err == nil {
+		t.Fatal("--dry-run must return error when output==body and no raw backup found (same as real run)")
+	}
+}
+
 // TestRunClean_Force_ReCleansAlreadyCleaned verifies --force re-fetches and re-cleans.
 func TestRunClean_Force_ReCleansAlreadyCleaned(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -1803,8 +1831,10 @@ func TestRunClean_OutputEqualsBody_Backup_PriorBackupExists_Tags(t *testing.T) {
 }
 
 // TestRunClean_OutputEqualsBody_DryRun_DoesNotCreateBackupOrTag verifies that
-// --dry-run prevents both CreateBackupNote and AddTag even when needsBackup is
-// true in the result.Output == note.Body early-return path.
+// --dry-run skips CreateBackupNote and AddTag in the output==body shortCircuit
+// path when a valid matching backup already exists (the real run would succeed).
+// Dry-run must perform the same safety checks as a real run — it only skips
+// the actual writes.
 func TestRunClean_OutputEqualsBody_DryRun_DoesNotCreateBackupOrTag(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
@@ -1812,7 +1842,9 @@ func TestRunClean_OutputEqualsBody_DryRun_DoesNotCreateBackupOrTag(t *testing.T)
 
 	note := joplin.Note{ID: "n1", Body: "cleaned body", SourceURL: "https://example.com/a"}
 	client := newCleanFakeClient(note)
-	client.rawBackupBodies = []string{}
+	// Matching backup exists — real run would shortCircuit and tag. Dry-run must
+	// return nil without calling CreateBackupNote or AddTag.
+	client.rawBackupBodies = []string{"cleaned body"}
 
 	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: ""}, runCleanOpts{
 		noteIDs: []string{"n1"},

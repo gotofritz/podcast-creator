@@ -369,9 +369,6 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 	// re-cleaning the backup body. Without any backup we cannot safely create one
 	// labelled "raw" from a body that may already be cleaned.
 	if result.Output == note.Body {
-		if opts.dryRun {
-			return nil
-		}
 		shortCircuit := true
 		if needsBackup {
 			backupBodies, err := client.FindRawBackupBodies(ctx, noteID, rawBackupTag)
@@ -390,12 +387,14 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				// A backup of the current body already exists — nothing more to capture.
 			case result.Path == articlecleaner.PathHTML:
 				// HTML clean was a no-op: body is still raw. Create backup as requested.
-				if _, err := client.CreateBackupNote(ctx, noteID, note.Body, joplin.BackupOpts{
-					TitlePrefix: fmt.Sprintf("[raw:%s] ", noteID),
-					StripTags:   []string{queuedTag, publishedTag, cleanedTag, rawBackupTag},
-					AddTags:     []string{rawBackupTag},
-				}); err != nil {
-					return fmt.Errorf("create backup note: %w", err)
+				if !opts.dryRun {
+					if _, err := client.CreateBackupNote(ctx, noteID, note.Body, joplin.BackupOpts{
+						TitlePrefix: fmt.Sprintf("[raw:%s] ", noteID),
+						StripTags:   []string{queuedTag, publishedTag, cleanedTag, rawBackupTag},
+						AddTags:     []string{rawBackupTag},
+					}); err != nil {
+						return fmt.Errorf("create backup note: %w", err)
+					}
 				}
 			case len(backupBodies) > 0:
 				// Stale backup exists (body differs from current). The note may have
@@ -410,12 +409,14 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 			}
 		}
 		if shortCircuit {
-			if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
-				return fmt.Errorf("add cleaned tag: %w", err)
-			}
-			if opts.hashStore != nil {
-				if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
-					log.Printf("clean note %s: store hash: %v", noteID, herr)
+			if !opts.dryRun {
+				if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
+					return fmt.Errorf("add cleaned tag: %w", err)
+				}
+				if opts.hashStore != nil {
+					if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+						log.Printf("clean note %s: store hash: %v", noteID, herr)
+					}
 				}
 			}
 			return nil
