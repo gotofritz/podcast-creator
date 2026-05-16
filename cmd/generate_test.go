@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/cleanhash"
 	"github.com/user/podcast-creator/internal/episode"
 	"github.com/user/podcast-creator/internal/feed"
 	"github.com/user/podcast-creator/internal/joplin"
@@ -1013,6 +1014,43 @@ func TestGenerateAssets_NoCleanedTagGate_ProcessesAll(t *testing.T) {
 	}
 	if len(ids) != 1 {
 		t.Errorf("expected 1 processed note, got %v", ids)
+	}
+}
+
+// TestGenerateAssets_HashMismatch_RejectsCleanedNote verifies that when a note
+// carries podcast:cleaned but its body hash does not match the stored fingerprint
+// (the body was edited after cleaning), runGenerateAssets rejects it just like a
+// note with no cleaned tag — the uncleaned gate must catch stale tags too.
+func TestGenerateAssets_HashMismatch_RejectsCleanedNote(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	// Pre-populate the hash store with a hash for "cleaned body".
+	store := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	if err := store.Set("n1", "cleaned body"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			// Body was edited after cleaning — differs from stored hash.
+			{ID: "n1", Title: "Article", Body: "edited body"},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
+	_, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when body hash does not match stored fingerprint, got nil")
+	}
+	if !strings.Contains(err.Error(), "n1") {
+		t.Errorf("error must mention the note ID with stale cleaned tag; got: %v", err)
 	}
 }
 

@@ -13,6 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/cleanhash"
 	"github.com/user/podcast-creator/internal/episode"
 	"github.com/user/podcast-creator/internal/joplin"
 	"github.com/user/podcast-creator/internal/markdown"
@@ -207,6 +208,12 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	// is unchanged or was ever cleaned. A body edit since the original publish would
 	// otherwise let uncleaned content bypass the gate and go straight to TTS.
 	if cleanedTag := viper.GetString("cleaner.cleaned_tag"); cleanedTag != "" {
+		// Load fingerprint store if available; nil store skips hash enforcement.
+		var hs *cleanhash.Store
+		if home, herr := os.UserHomeDir(); herr == nil {
+			hs = cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+		}
+
 		var uncleaned []string
 		for _, task := range tasks {
 			if task.alreadySynthesised {
@@ -218,6 +225,19 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 			if !tagged {
 				uncleaned = append(uncleaned, task.note.ID)
+				continue
+			}
+			// Tag present — verify body fingerprint when a record exists.
+			// Notes cleaned before fingerprinting was introduced have no record
+			// and pass through (backward compat: Verify returns true when no record).
+			if hs != nil {
+				ok, verr := hs.Verify(task.note.ID, task.body)
+				if verr != nil {
+					return nil, nil, nil, fmt.Errorf("verify hash for %s: %w", task.note.ID, verr)
+				}
+				if !ok {
+					uncleaned = append(uncleaned, task.note.ID)
+				}
 			}
 		}
 		if len(uncleaned) > 0 {

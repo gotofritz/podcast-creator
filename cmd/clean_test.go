@@ -16,6 +16,7 @@ import (
 	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/articlecleaner"
 	articlecleaner_rules "github.com/user/podcast-creator/internal/articlecleaner/rules"
+	"github.com/user/podcast-creator/internal/cleanhash"
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
@@ -2064,5 +2065,107 @@ func TestRunClean_OutputEqualsBody_MarkdownOnly_StaleBackupNoConfirmation_Return
 	}
 	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
 		t.Error("podcast:cleaned must not be added when stale backup cannot confirm recovery")
+	}
+}
+
+// TestRunClean_HashStore_StoredAfterClean verifies that after a successful clean,
+// the hash store records the SHA-256 of the cleaned body for the note.
+func TestRunClean_HashStore_StoredAfterClean(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "original body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: ruleSet.Len(),
+		hashStore:   store,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	has, err := store.Has("n1")
+	if err != nil {
+		t.Fatalf("Has: %v", err)
+	}
+	if !has {
+		t.Error("hash store must contain entry for n1 after successful clean")
+	}
+	ok, err := store.Verify("n1", client.lastPutBody)
+	if err != nil {
+		t.Fatalf("Verify: %v", err)
+	}
+	if !ok {
+		t.Error("stored hash must match the cleaned body written to Joplin")
+	}
+}
+
+// TestRunClean_HashStore_SkipsIfHashMatches verifies that a previously-cleaned
+// note is skipped when the stored hash matches the current body (body unchanged).
+func TestRunClean_HashStore_SkipsIfHashMatches(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "cleaned body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.tags["n1"] = []string{"podcast:cleaned"}
+
+	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
+	if err := store.Set("n1", "cleaned body"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	err := runClean(context.Background(), client, articlecleaner.NoOpCleaner{}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:   []string{"n1"},
+		hashStore: store,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody called on note with matching hash; note must be skipped")
+	}
+}
+
+// TestRunClean_HashStore_RecleansIfHashMismatch verifies that when a note has
+// the cleaned tag but the stored hash does not match the current body (body was
+// edited after cleaning), cleanNote re-cleans the note without requiring --force.
+func TestRunClean_HashStore_RecleansIfHashMismatch(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "edited body", SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.tags["n1"] = []string{"podcast:cleaned"}
+
+	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
+	// Hash was stored for the previously-cleaned body; current body is different.
+	if err := store.Set("n1", "original cleaned body"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	ff := &fakeHTMLFetcher{html: simpleArticleHTML}
+
+	err := runClean(context.Background(), client, c, ff, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: ruleSet.Len(),
+		hashStore:   store,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if client.lastPutID != "n1" {
+		t.Error("UpdateNoteBody must be called when hash mismatch detected — note must be re-cleaned")
 	}
 }

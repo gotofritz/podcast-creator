@@ -13,12 +13,14 @@ import (
 	"github.com/spf13/viper"
 	"github.com/user/podcast-creator/internal/articlecleaner"
 	"github.com/user/podcast-creator/internal/articlecleaner/rules"
+	"github.com/user/podcast-creator/internal/cleanhash"
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
 // cleanClient is the minimal interface runClean needs from a Joplin client.
 type cleanClient interface {
 	GetNote(ctx context.Context, noteID string) (joplin.Note, error)
+	GetNoteBody(ctx context.Context, noteID string) (string, error)
 	AddTag(ctx context.Context, noteID, tagName string) error
 	HasTag(ctx context.Context, noteID, tagName string) (bool, error)
 	UpdateNoteBody(ctx context.Context, noteID, body string) error
@@ -38,7 +40,8 @@ type runCleanOpts struct {
 	force       bool
 	backup      bool
 	dryRun      bool
-	rulesLoaded int // effective rule count from Set.Len(); 0 = no rules active
+	rulesLoaded int              // effective rule count from Set.Len(); 0 = no rules active
+	hashStore   *cleanhash.Store // nil disables fingerprint tracking
 }
 
 var cleanCmd = &cobra.Command{
@@ -76,12 +79,18 @@ var cleanCmd = &cobra.Command{
 			}
 		}
 
+		var hs *cleanhash.Store
+		if home, err := os.UserHomeDir(); err == nil {
+			hs = cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+		}
+
 		return runClean(cmd.Context(), client, cleaner, f, runCleanOpts{
 			noteIDs:     noteIDs,
 			force:       force,
 			backup:      backup,
 			dryRun:      dryRun,
 			rulesLoaded: ruleSet.Len(),
+			hashStore:   hs,
 		})
 	},
 }
@@ -171,14 +180,33 @@ func runClean(ctx context.Context, client cleanClient, cleaner articlecleaner.Ar
 }
 
 func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.ArticleCleaner, fetcher htmlFetcher, noteID, cleanedTag, rawBackupTag, queuedTag, publishedTag string, opts runCleanOpts) error {
-	// Skip already-cleaned notes unless --force.
+	// Skip already-cleaned notes unless --force (or body changed since last clean).
 	if !opts.force {
 		tagged, err := client.HasTag(ctx, noteID, cleanedTag)
 		if err != nil {
 			return fmt.Errorf("check tag %s: %w", cleanedTag, err)
 		}
 		if tagged {
-			return nil
+			// When a hash store is present, verify the body hasn't changed since
+			// the note was last cleaned. A mismatch means the note was edited after
+			// cleaning and must be re-cleaned — fall through instead of skipping.
+			if opts.hashStore != nil {
+				body, berr := client.GetNoteBody(ctx, noteID)
+				if berr != nil {
+					return fmt.Errorf("get body for hash check %s: %w", noteID, berr)
+				}
+				ok, verr := opts.hashStore.Verify(noteID, body)
+				if verr != nil {
+					return fmt.Errorf("verify hash for %s: %w", noteID, verr)
+				}
+				if ok {
+					return nil
+				}
+				log.Printf("clean note %s: body changed since last clean; re-cleaning", noteID)
+				// Fall through to re-clean.
+			} else {
+				return nil
+			}
 		}
 	}
 
@@ -295,6 +323,11 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 					if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
 						return fmt.Errorf("re-tag recovered note %s: %w", noteID, err)
 					}
+					if opts.hashStore != nil {
+						if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+							log.Printf("clean note %s: store hash: %v", noteID, herr)
+						}
+					}
 				}
 			}
 			return nil
@@ -380,6 +413,11 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 			if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
 				return fmt.Errorf("add cleaned tag: %w", err)
 			}
+			if opts.hashStore != nil {
+				if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+					log.Printf("clean note %s: store hash: %v", noteID, herr)
+				}
+			}
 			return nil
 		}
 		// shortCircuit=false: stale backup present on markdown-only path.
@@ -418,6 +456,11 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				if !opts.dryRun {
 					if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
 						return fmt.Errorf("re-tag partial-success note %s: %w", noteID, err)
+					}
+					if opts.hashStore != nil {
+						if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+							log.Printf("clean note %s: store hash: %v", noteID, herr)
+						}
 					}
 				}
 				return nil
@@ -474,6 +517,12 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 	// destroy the only raw copy. Keep it and surface the error.
 	if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
 		return fmt.Errorf("add cleaned tag: %w", err)
+	}
+
+	if opts.hashStore != nil {
+		if herr := opts.hashStore.Set(noteID, result.Output); herr != nil {
+			log.Printf("clean note %s: store hash: %v", noteID, herr)
+		}
 	}
 
 	return nil
