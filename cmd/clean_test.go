@@ -49,13 +49,6 @@ func (c *cleanFakeClient) GetNote(_ context.Context, noteID string) (joplin.Note
 	return joplin.Note{}, fmt.Errorf("note %s not found", noteID)
 }
 
-func (c *cleanFakeClient) GetNoteBody(_ context.Context, noteID string) (string, error) {
-	if b, ok := c.bodies[noteID]; ok {
-		return b, nil
-	}
-	return c.fakeClient.GetNoteBody(context.Background(), noteID)
-}
-
 func (c *cleanFakeClient) HasTag(_ context.Context, noteID, tag string) (bool, error) {
 	for _, t := range c.tags[noteID] {
 		if t == tag {
@@ -1014,7 +1007,7 @@ func TestRunClean_NoRule_RefreshesHashStore(t *testing.T) {
 
 	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
 	// Simulate prior URL-based clean: stored hash is for a different body.
-	if err := store.Set("n1", "old cleaned body from prior rule"); err != nil {
+	if err := store.Set("n1", "old cleaned body from prior rule", ""); err != nil {
 		t.Fatalf("store.Set: %v", err)
 	}
 
@@ -2021,6 +2014,20 @@ func TestRunClean_EmptyRuleSet_ManualNote_Tags(t *testing.T) {
 
 // htmlPathCleaner returns PathHTML with the configured output, simulating a
 // successful HTML-based clean (HTML fetched and processed).
+// recordingCleaner calls onClean and returns PathPassthrough so it does not
+// modify the note body. Used to verify whether the cleaner was invoked.
+type recordingCleaner struct{ onClean func() }
+
+func (c *recordingCleaner) Clean(_ context.Context, in articlecleaner.Input) (articlecleaner.Result, error) {
+	if c.onClean != nil {
+		c.onClean()
+	}
+	return articlecleaner.Result{
+		Output: in.Markdown,
+		Path:   articlecleaner.PathPassthrough,
+	}, nil
+}
+
 type htmlPathCleaner struct{ output string }
 
 func (c htmlPathCleaner) Clean(_ context.Context, _ articlecleaner.Input) (articlecleaner.Result, error) {
@@ -2214,7 +2221,7 @@ func TestRunClean_HashStore_SkipsIfHashMatches(t *testing.T) {
 	client.tags["n1"] = []string{"podcast:cleaned"}
 
 	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
-	if err := store.Set("n1", "cleaned body"); err != nil {
+	if err := store.Set("n1", "cleaned body", ""); err != nil {
 		t.Fatalf("store.Set: %v", err)
 	}
 
@@ -2244,7 +2251,7 @@ func TestRunClean_HashStore_RecleansIfHashMismatch(t *testing.T) {
 
 	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
 	// Hash was stored for the previously-cleaned body; current body is different.
-	if err := store.Set("n1", "original cleaned body"); err != nil {
+	if err := store.Set("n1", "original cleaned body", ""); err != nil {
 		t.Fatalf("store.Set: %v", err)
 	}
 
@@ -2265,6 +2272,75 @@ func TestRunClean_HashStore_RecleansIfHashMismatch(t *testing.T) {
 	}
 }
 
+// TestRunClean_TaggedNoteWithChangedSourceURL_ReCleans verifies that a note
+// tagged as cleaned and with an unchanged body is NOT skipped when its
+// source_url changed since the last clean. Without source URL tracking, a URL
+// added or updated after the first clean would go undetected: generate would
+// accept stale or manually authored content as if it were freshly HTML-cleaned.
+func TestRunClean_TaggedNoteWithChangedSourceURL_ReCleans(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("fetcher.enabled", true)
+
+	const body = "# Article\n\nBody text."
+	note := joplin.Note{ID: "n1", Body: body, SourceURL: "https://example.com/new"}
+	client := newCleanFakeClient(note)
+	client.tags["n1"] = []string{"podcast:cleaned"}
+
+	store := cleanhash.NewStore(filepath.Join(t.TempDir(), "hashes.yaml"))
+	// Simulate note cleaned when source URL was different.
+	if err := store.Set("n1", body, "https://example.com/old"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	var cleaned bool
+	fakeCleaner := &recordingCleaner{onClean: func() { cleaned = true }}
+
+	err := runClean(context.Background(), client, fakeCleaner, &fakeHTMLFetcher{html: "<p>Body text.</p>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		hashStore:   store,
+		rulesLoaded: 1,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !cleaned {
+		t.Error("cleanNote must re-clean when source_url changed even if body is unchanged")
+	}
+}
+
+// TestRunClean_TaggedNoteWithMatchingSourceURL_Skips verifies that a tagged
+// note with an unchanged body AND unchanged source_url is correctly skipped
+// (no unnecessary API call to the cleaner).
+func TestRunClean_TaggedNoteWithMatchingSourceURL_Skips(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	const body = "# Article\n\nBody text."
+	note := joplin.Note{ID: "n1", Body: body, SourceURL: "https://example.com/same"}
+	client := newCleanFakeClient(note)
+	client.tags["n1"] = []string{"podcast:cleaned"}
+
+	store := cleanhash.NewStore(filepath.Join(t.TempDir(), "hashes.yaml"))
+	if err := store.Set("n1", body, "https://example.com/same"); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	var cleaned bool
+	fakeCleaner := &recordingCleaner{onClean: func() { cleaned = true }}
+
+	err := runClean(context.Background(), client, fakeCleaner, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:   []string{"n1"},
+		hashStore: store,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cleaned {
+		t.Error("cleanNote must skip when body and source_url both match stored fingerprint")
+	}
+}
+
 // TestRunClean_ManualNote_RefreshesHashStore verifies that when a note has no
 // source URL (manual note), the hash store is updated with the current body so
 // that generate's fingerprint gate accepts the note. Without this refresh, a
@@ -2279,7 +2355,7 @@ func TestRunClean_ManualNote_RefreshesHashStore(t *testing.T) {
 
 	store := cleanhash.NewStore(t.TempDir() + "/hashes.yaml")
 	// Simulate prior URL-based clean: stored hash does not match current body.
-	if err := store.Set("n1", "old cleaned body from source url"); err != nil {
+	if err := store.Set("n1", "old cleaned body from source url", "https://example.com/old"); err != nil {
 		t.Fatalf("store.Set: %v", err)
 	}
 

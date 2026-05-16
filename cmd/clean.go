@@ -20,7 +20,6 @@ import (
 // cleanClient is the minimal interface runClean needs from a Joplin client.
 type cleanClient interface {
 	GetNote(ctx context.Context, noteID string) (joplin.Note, error)
-	GetNoteBody(ctx context.Context, noteID string) (string, error)
 	AddTag(ctx context.Context, noteID, tagName string) error
 	HasTag(ctx context.Context, noteID, tagName string) (bool, error)
 	UpdateNoteBody(ctx context.Context, noteID, body string) error
@@ -187,36 +186,50 @@ func runClean(ctx context.Context, client cleanClient, cleaner articlecleaner.Ar
 }
 
 func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.ArticleCleaner, fetcher htmlFetcher, noteID, cleanedTag, rawBackupTag, queuedTag, publishedTag string, opts runCleanOpts) error {
-	// Skip already-cleaned notes unless --force (or body changed since last clean).
+	// Load the note first so source_url is available for the skip decision.
+	// GetNote returns the full note (body + metadata) in one call, avoiding
+	// a separate GetNoteBody round-trip in the hash-verification path below.
+	note, err := client.GetNote(ctx, noteID)
+	if err != nil {
+		return fmt.Errorf("get note %s: %w", noteID, err)
+	}
+
+	// Skip already-cleaned notes unless --force, body changed, or source_url
+	// changed since the last clean (e.g. a URL added after the first clean run).
 	if !opts.force {
 		tagged, err := client.HasTag(ctx, noteID, cleanedTag)
 		if err != nil {
 			return fmt.Errorf("check tag %s: %w", cleanedTag, err)
 		}
 		if tagged {
-			// When a hash store is present, require both a stored fingerprint and
-			// a body match. A missing fingerprint means the note was cleaned before
-			// fingerprinting was introduced — fall through to re-clean (no --force
-			// needed) so a fingerprint is written and the generate gate can enforce
-			// it. A hash mismatch means the body was edited after cleaning.
+			// When a hash store is present, require a stored fingerprint, a body
+			// match, AND a source URL match. A missing fingerprint means the note
+			// was cleaned before fingerprinting — fall through to re-clean so a
+			// fingerprint is written and the generate gate can enforce it. A body
+			// mismatch means the note was edited. A source URL mismatch means the
+			// URL was added or changed and HTML-based rules may now apply.
 			if opts.hashStore != nil {
 				has, herr := opts.hashStore.Has(noteID)
 				if herr != nil {
 					return fmt.Errorf("check fingerprint for %s: %w", noteID, herr)
 				}
 				if has {
-					body, berr := client.GetNoteBody(ctx, noteID)
-					if berr != nil {
-						return fmt.Errorf("get body for hash check %s: %w", noteID, berr)
-					}
-					ok, verr := opts.hashStore.Verify(noteID, body)
+					bodyOK, verr := opts.hashStore.Verify(noteID, note.Body)
 					if verr != nil {
 						return fmt.Errorf("verify hash for %s: %w", noteID, verr)
 					}
-					if ok {
-						return nil
+					if bodyOK {
+						srcOK, serr := opts.hashStore.VerifySource(noteID, note.SourceURL)
+						if serr != nil {
+							return fmt.Errorf("verify source for %s: %w", noteID, serr)
+						}
+						if srcOK {
+							return nil
+						}
+						log.Printf("clean note %s: source_url changed since last clean; re-cleaning", noteID)
+					} else {
+						log.Printf("clean note %s: body changed since last clean; re-cleaning", noteID)
 					}
-					log.Printf("clean note %s: body changed since last clean; re-cleaning", noteID)
 				} else {
 					log.Printf("clean note %s: no fingerprint record; re-cleaning to store hash", noteID)
 				}
@@ -225,11 +238,6 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				return nil
 			}
 		}
-	}
-
-	note, err := client.GetNote(ctx, noteID)
-	if err != nil {
-		return fmt.Errorf("get note %s: %w", noteID, err)
 	}
 
 	// Notes without a source URL are manually authored and need no cleaning.
@@ -243,7 +251,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				return fmt.Errorf("tag manual note %s: %w", noteID, err)
 			}
 			if opts.hashStore != nil {
-				if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+				if herr := opts.hashStore.Set(noteID, note.Body, ""); herr != nil {
 					return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 				}
 			}
@@ -303,7 +311,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 					return fmt.Errorf("tag passthrough note %s: %w", noteID, err)
 				}
 				if opts.hashStore != nil {
-					if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+					if herr := opts.hashStore.Set(noteID, note.Body, note.SourceURL); herr != nil {
 						return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 					}
 				}
@@ -356,7 +364,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 						return fmt.Errorf("re-tag recovered note %s: %w", noteID, err)
 					}
 					if opts.hashStore != nil {
-						if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+						if herr := opts.hashStore.Set(noteID, note.Body, note.SourceURL); herr != nil {
 							return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 						}
 					}
@@ -446,7 +454,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 					return fmt.Errorf("add cleaned tag: %w", err)
 				}
 				if opts.hashStore != nil {
-					if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+					if herr := opts.hashStore.Set(noteID, note.Body, note.SourceURL); herr != nil {
 						return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 					}
 				}
@@ -491,7 +499,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 						return fmt.Errorf("re-tag partial-success note %s: %w", noteID, err)
 					}
 					if opts.hashStore != nil {
-						if herr := opts.hashStore.Set(noteID, note.Body); herr != nil {
+						if herr := opts.hashStore.Set(noteID, note.Body, note.SourceURL); herr != nil {
 							return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 						}
 					}
@@ -553,7 +561,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 	}
 
 	if opts.hashStore != nil {
-		if herr := opts.hashStore.Set(noteID, result.Output); herr != nil {
+		if herr := opts.hashStore.Set(noteID, result.Output, note.SourceURL); herr != nil {
 			return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
 		}
 	}

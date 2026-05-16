@@ -10,13 +10,42 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// Store maps note IDs to the SHA-256 hex of their cleaned body.
+// entry holds the body hash and the source URL hash for one note.
+// Source URL is stored so that a change to source_url (e.g. added after the
+// first clean) is detected at skip time and triggers a re-clean.
+type entry struct {
+	Hash      string `yaml:"hash"`
+	SourceURL string `yaml:"source_url,omitempty"`
+}
+
+// UnmarshalYAML accepts both the legacy plain-string format (hash only) and
+// the current struct format so that existing clean-hashes.yaml files are
+// migrated transparently on the next write.
+func (e *entry) UnmarshalYAML(value *yaml.Node) error {
+	if value.Kind == yaml.ScalarNode {
+		e.Hash = value.Value
+		return nil
+	}
+	type alias struct {
+		Hash      string `yaml:"hash"`
+		SourceURL string `yaml:"source_url"`
+	}
+	var a alias
+	if err := value.Decode(&a); err != nil {
+		return err
+	}
+	e.Hash = a.Hash
+	e.SourceURL = a.SourceURL
+	return nil
+}
+
+// Store maps note IDs to the SHA-256 hex of their cleaned body and source URL.
 // The backing YAML file is lazily loaded on first access and saved on each Set.
 type Store struct {
-	path   string
-	mu     sync.Mutex
-	hashes map[string]string // noteID → sha256hex
-	loaded bool
+	path    string
+	mu      sync.Mutex
+	entries map[string]entry // noteID → entry
+	loaded  bool
 }
 
 // NewStore returns a Store backed by the YAML file at path.
@@ -30,14 +59,14 @@ func hex(s string) string {
 	return fmt.Sprintf("%x", sum)
 }
 
-// Set records sha256(body) for noteID and persists to disk.
-func (s *Store) Set(noteID, body string) error {
+// Set records sha256(body) and sourceURL for noteID and persists to disk.
+func (s *Store) Set(noteID, body, sourceURL string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if err := s.load(); err != nil {
 		return err
 	}
-	s.hashes[noteID] = hex(body)
+	s.entries[noteID] = entry{Hash: hex(body), SourceURL: sourceURL}
 	return s.save()
 }
 
@@ -48,7 +77,7 @@ func (s *Store) Has(noteID string) (bool, error) {
 	if err := s.load(); err != nil {
 		return false, err
 	}
-	_, ok := s.hashes[noteID]
+	_, ok := s.entries[noteID]
 	return ok, nil
 }
 
@@ -61,18 +90,36 @@ func (s *Store) Verify(noteID, body string) (bool, error) {
 	if err := s.load(); err != nil {
 		return false, err
 	}
-	stored, ok := s.hashes[noteID]
+	e, ok := s.entries[noteID]
 	if !ok {
 		return true, nil // no record: backward-compat pass
 	}
-	return stored == hex(body), nil
+	return e.Hash == hex(body), nil
+}
+
+// VerifySource reports whether the stored source URL matches currentSourceURL.
+// Returns (true, nil) when no entry exists (backward compat) or when both the
+// stored and current source URLs are empty (manually authored note, no URL).
+// Returns (false, nil) when the URL changed or transitioned between empty and
+// non-empty, signalling that a re-clean against the new source is needed.
+func (s *Store) VerifySource(noteID, currentSourceURL string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.load(); err != nil {
+		return false, err
+	}
+	e, ok := s.entries[noteID]
+	if !ok {
+		return true, nil // no record: backward-compat pass
+	}
+	return e.SourceURL == currentSourceURL, nil
 }
 
 func (s *Store) load() error {
 	if s.loaded {
 		return nil
 	}
-	s.hashes = make(map[string]string)
+	s.entries = make(map[string]entry)
 	data, err := os.ReadFile(s.path)
 	if os.IsNotExist(err) {
 		s.loaded = true
@@ -81,7 +128,7 @@ func (s *Store) load() error {
 	if err != nil {
 		return fmt.Errorf("read clean-hashes: %w", err)
 	}
-	if err := yaml.Unmarshal(data, &s.hashes); err != nil {
+	if err := yaml.Unmarshal(data, &s.entries); err != nil {
 		return fmt.Errorf("parse clean-hashes: %w", err)
 	}
 	s.loaded = true
@@ -93,7 +140,7 @@ func (s *Store) save() error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("create clean-hashes dir: %w", err)
 	}
-	data, err := yaml.Marshal(s.hashes)
+	data, err := yaml.Marshal(s.entries)
 	if err != nil {
 		return fmt.Errorf("marshal clean-hashes: %w", err)
 	}
