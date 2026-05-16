@@ -2,9 +2,12 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -152,28 +155,55 @@ func TestCleanCmd_QueuedFlagDefined(t *testing.T) {
 	}
 }
 
-// TestCleanCmd_EmptyRuleSet_FailsFastBeforeNoteProcessing verifies that when
-// no rules are loaded cleanCmd.RunE returns an error before processing any
-// notes. Without an upfront check a mixed batch can partially mutate state —
-// tagging manual notes as cleaned — before failing on the first URL note.
-// The test redirects HOME to a fresh temp dir so loadRuleSet finds no rules.
-func TestCleanCmd_EmptyRuleSet_FailsFastBeforeNoteProcessing(t *testing.T) {
+// TestCleanCmd_EmptyRuleSet_ManualNote_IsTagged verifies that cleanCmd.RunE
+// tags a manual note (no source_url) as cleaned even when no rule files are
+// loaded. An upfront validateRules call was previously blocking this valid
+// flow: manual notes do not need rules and should always pass through.
+// The test spins up a minimal fake Joplin server so cleanCmd.RunE can
+// complete the full cleanNote path. HOME is redirected to a fresh temp dir
+// so loadRuleSet finds no rules.
+func TestCleanCmd_EmptyRuleSet_ManualNote_IsTagged(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	t.Setenv("HOME", t.TempDir()) // no ~/.podcast/rules
 
+	var tagged bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		enc := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch {
+		case r.Method == http.MethodGet && strings.HasSuffix(r.URL.Path, "/tags"):
+			// HasTag: note has no tags yet.
+			enc(map[string]any{"items": []any{}, "has_more": false})
+		case r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/notes/"):
+			// GetNote: manual note (no source_url).
+			enc(map[string]any{"id": "n1", "title": "Manual", "body": "content", "source_url": ""})
+		case r.Method == http.MethodGet && r.URL.Path == "/tags":
+			// AddTag → findTagIDs: tag does not exist yet.
+			enc(map[string]any{"items": []any{}, "has_more": false})
+		case r.Method == http.MethodPost && r.URL.Path == "/tags":
+			// AddTag → create tag.
+			enc(map[string]any{"id": "tag-1", "title": "podcast:cleaned"})
+		case r.Method == http.MethodPost && strings.Contains(r.URL.Path, "/tags/") && strings.HasSuffix(r.URL.Path, "/notes"):
+			// AddTag → link note.
+			tagged = true
+			w.WriteHeader(http.StatusOK)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
 	viper.Set("joplin.api_token", "fake-token")
-	viper.Set("joplin.api_url", "http://127.0.0.1:1") // unreachable; never contacted
+	viper.Set("joplin.api_url", srv.URL)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
 
 	cleanCmd.SetContext(context.Background())
 	t.Cleanup(func() { cleanCmd.SetContext(context.TODO()) })
 
-	err := cleanCmd.RunE(cleanCmd, []string{"note-id-1", "note-id-2"})
-	if err == nil {
-		t.Fatal("expected error when no cleaning rules loaded")
+	if err := cleanCmd.RunE(cleanCmd, []string{"n1"}); err != nil {
+		t.Fatalf("manual note must be tagged even with no rules loaded; got: %v", err)
 	}
-	if !strings.Contains(err.Error(), "no cleaning rules loaded") {
-		t.Errorf("error must come from rule validation (fail fast); got: %v", err)
+	if !tagged {
+		t.Error("AddTag must be called to mark the manual note as cleaned")
 	}
 }
 

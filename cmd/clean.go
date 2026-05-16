@@ -55,9 +55,6 @@ var cleanCmd = &cobra.Command{
 		if err != nil {
 			return fmt.Errorf("load rules: %w", err)
 		}
-		if err := validateRules(ruleSet); err != nil {
-			return err
-		}
 
 		cleaner := articlecleaner.NewHeuristicCleaner(ruleSet)
 
