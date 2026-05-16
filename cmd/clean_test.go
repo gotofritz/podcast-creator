@@ -1793,3 +1793,77 @@ func TestRunClean_EmptyRuleSet_ManualNote_Tags(t *testing.T) {
 		t.Error("podcast:cleaned must be added for manual note regardless of rule set size")
 	}
 }
+
+// htmlPathCleaner returns PathHTML with the configured output, simulating a
+// successful HTML-based clean (HTML fetched and processed).
+type htmlPathCleaner struct{ output string }
+
+func (c htmlPathCleaner) Clean(_ context.Context, _ articlecleaner.Input) (articlecleaner.Result, error) {
+	return articlecleaner.Result{
+		Output:      c.output,
+		Path:        articlecleaner.PathHTML,
+		RuleApplied: "example.com",
+	}, nil
+}
+
+// TestRunClean_OutputEqualsBody_HTMLPath_NoBackupExists_CreatesBackupAndTags
+// verifies that when an HTML clean produces output identical to the current note
+// body and no prior raw backup exists, cleanNote creates the backup from the
+// current body (which is the raw body — HTML cleaning was a no-op for this
+// content) and adds the cleaned tag. The previous error path was wrong for this
+// case: it assumed the body was already cleaned by a prior partial run, but
+// output == body on the HTML path simply means the cleaner left the content
+// unchanged on first clean.
+func TestRunClean_OutputEqualsBody_HTMLPath_NoBackupExists_CreatesBackupAndTags(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{} // no prior backup
+
+	err := runClean(context.Background(), client, htmlPathCleaner{"raw body"}, &fakeHTMLFetcher{html: "<html>...</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		backup:      true,
+		rulesLoaded: 1,
+	})
+	if err != nil {
+		t.Fatalf("HTML-path output==body with no prior backup must not error: %v", err)
+	}
+	if len(client.backupNotes) == 0 {
+		t.Error("CreateBackupNote must be called to capture raw body when --backup is set")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("podcast:cleaned must be added after backup is created")
+	}
+}
+
+// TestRunClean_OutputEqualsBody_HTMLPath_BackupExists_TagsWithoutNewBackup
+// verifies that when a prior run already captured the raw backup and the HTML
+// clean again produces output == body, cleanNote adds the tag without creating a
+// second backup.
+func TestRunClean_OutputEqualsBody_HTMLPath_BackupExists_TagsWithoutNewBackup(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{"raw body"} // prior backup exists
+
+	err := runClean(context.Background(), client, htmlPathCleaner{"raw body"}, &fakeHTMLFetcher{html: "<html>...</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		backup:      true,
+		rulesLoaded: 1,
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(client.backupNotes) != 0 {
+		t.Errorf("CreateBackupNote must not be called when backup already exists; backupNotes=%v", client.backupNotes)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("podcast:cleaned must be added")
+	}
+}
