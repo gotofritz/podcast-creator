@@ -88,33 +88,6 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		return nil, nil, nil, fmt.Errorf("list queued notes: %w", err)
 	}
 
-	// When cleaner.cleaned_tag is configured, gate synthesis to notes that carry
-	// that tag. Notes without it have not been cleaned and must not be published.
-	// Any skipped note is a hard error: silently succeeding with a partial queue
-	// hides a misconfiguration and is indistinguishable from "nothing to do".
-	if cleanedTag := viper.GetString("cleaner.cleaned_tag"); cleanedTag != "" {
-		var filtered []joplin.Note
-		var skipped []string
-		for _, note := range notes {
-			tagged, err := client.HasTag(ctx, note.ID, cleanedTag)
-			if err != nil {
-				return nil, nil, nil, fmt.Errorf("check cleaned tag for %s: %w", note.ID, err)
-			}
-			if !tagged {
-				skipped = append(skipped, note.ID)
-				continue
-			}
-			filtered = append(filtered, note)
-		}
-		if len(skipped) > 0 {
-			return nil, nil, nil, fmt.Errorf(
-				"%d queued note(s) lack the %q tag and cannot be generated: %s — run 'podcast clean' first",
-				len(skipped), cleanedTag, strings.Join(skipped, ", "),
-			)
-		}
-		notes = filtered
-	}
-
 	// Build a JoplinID → slug index from pre-existing meta files so we can
 	// detect a note that was synthesised under a different slug (e.g. renamed
 	// after a publish-success/tag-failure run) before generating a duplicate.
@@ -221,6 +194,34 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 				)
 			}
 			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: bodyHash(body), body: body})
+		}
+	}
+
+	// Cleaned-tag gate: only enforce for notes that require new synthesis.
+	// Notes with existing files (alreadySynthesised or isLegacyRegen) already have
+	// a committed episode in the output directory — prior synthesis is proven by the
+	// meta's JoplinID+hash match. Requiring the tag on these would block the
+	// publish-succeeded/tag-failed recovery path and the hash_version v2 migration
+	// for episodes created before the clean step existed.
+	if cleanedTag := viper.GetString("cleaner.cleaned_tag"); cleanedTag != "" {
+		var uncleaned []string
+		for _, task := range tasks {
+			if task.alreadySynthesised || task.isLegacyRegen {
+				continue
+			}
+			tagged, err := client.HasTag(ctx, task.note.ID, cleanedTag)
+			if err != nil {
+				return nil, nil, nil, fmt.Errorf("check cleaned tag for %s: %w", task.note.ID, err)
+			}
+			if !tagged {
+				uncleaned = append(uncleaned, task.note.ID)
+			}
+		}
+		if len(uncleaned) > 0 {
+			return nil, nil, nil, fmt.Errorf(
+				"%d queued note(s) lack the %q tag and cannot be generated: %s — run 'podcast clean' first",
+				len(uncleaned), cleanedTag, strings.Join(uncleaned, ", "),
+			)
 		}
 	}
 

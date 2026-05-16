@@ -1450,3 +1450,66 @@ func (s *snapCorruptingTTS) Synthesise(ctx context.Context, text, outPath string
 	}
 	return dur, err
 }
+
+// TestGenerateAssets_AlreadySynthesised_BypassesCleanedTagGate verifies that
+// a note whose MP3 and meta already exist in the output directory (alreadySynthesised
+// path) is processed even when cleaned_tag is set but not present on the note.
+// The existing files prove a prior successful synthesis; blocking on cleaned_tag
+// would prevent recovery from a publish-succeeded/tag-failed state for notes
+// that predate the clean step.
+func TestGenerateAssets_AlreadySynthesised_BypassesCleanedTagGate(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	dir := t.TempDir()
+	body := "# Rust Wins\n\nContent."
+	writeEpisodeFiles(t, dir, "rust-wins", "n1", "Rust Wins", body)
+
+	// n1 does NOT have podcast:cleaned tag — cleaned_tag gate must not block it.
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Rust Wins", Body: body},
+		},
+		tags: map[string][]string{
+			// n1 intentionally absent — no cleaned tag
+		},
+	}
+
+	tts := &failAfterTTS{succeedCount: 0} // synthesis must not be called
+	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	if err != nil {
+		t.Fatalf("alreadySynthesised note must bypass cleaned_tag gate: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "n1" {
+		t.Errorf("expected ids=[n1], got %v", ids)
+	}
+}
+
+// TestGenerateAssets_LegacyRegen_BypassesCleanedTagGate verifies that a note
+// with pre-v2 legacy files (isLegacyRegen path) is processed even when
+// cleaned_tag is set but absent from the note. Legacy files already prove prior
+// synthesis; requiring the clean tag would block all existing published episodes
+// from the hash_version v2 migration until every note is manually re-cleaned.
+func TestGenerateAssets_LegacyRegen_BypassesCleanedTagGate(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+
+	// n1 does NOT have podcast:cleaned tag.
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+		},
+		tags: map[string][]string{},
+	}
+
+	ids, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("legacy-regen note must bypass cleaned_tag gate: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "n1" {
+		t.Errorf("expected ids=[n1], got %v", ids)
+	}
+}
