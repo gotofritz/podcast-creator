@@ -1399,6 +1399,28 @@ func TestRollbackSnapEntry_RenameFailure_PropagatesError(t *testing.T) {
 	}
 }
 
+// TestRollbackSnapEntry_SnapMissing_DestPreserved verifies that when the snap
+// file does not exist, rollbackSnapEntry returns an error AND leaves the
+// destination file intact. Removing dest before confirming the snap is
+// available would destroy the new synthesis output with no recovery path.
+func TestRollbackSnapEntry_SnapMissing_DestPreserved(t *testing.T) {
+	dir := t.TempDir()
+	destPath := filepath.Join(dir, "article.mp3")
+	if err := os.WriteFile(destPath, []byte("new audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	// Snap file absent — simulates missing snap.
+	snapPath := filepath.Join(dir, "article.mp3.tmp-snap")
+
+	err := rollbackSnapEntry([]string{destPath}, []string{snapPath})
+	if err == nil {
+		t.Fatal("rollbackSnapEntry must return error when snap is missing")
+	}
+	if _, statErr := os.Stat(destPath); statErr != nil {
+		t.Errorf("destination must be preserved when snap is missing; got: %v", statErr)
+	}
+}
+
 // TestRollbackSnapEntry_RenameFailure_SurfacedByDefer verifies that when the
 // deferred rollback in runGenerateAssets encounters a snap rename failure, that
 // error is joined into the function's named return value so the caller sees a

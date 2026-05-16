@@ -412,11 +412,17 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 	var errs []error
 	for _, snap := range snaps {
 		dest := strings.TrimSuffix(snap, ".tmp-snap")
-		// Explicitly remove the destination before renaming so that the
-		// restore works on platforms where rename cannot replace an existing
-		// file. Ignore the Remove error: dest may not exist, and if Remove
-		// fails for another reason the subsequent Rename will also fail and
-		// surface a real error.
+		// Verify the snap exists before touching the destination. Removing dest
+		// first would destroy the new synthesis output if the snap is absent,
+		// leaving neither the old nor the new file on disk.
+		if _, err := os.Stat(snap); err != nil {
+			errs = append(errs, fmt.Errorf("restore snap %s: snap missing: %w", snap, err))
+			continue
+		}
+		// Remove dest before renaming so the restore works on platforms where
+		// rename cannot replace an existing file. Ignore the Remove error: dest
+		// may not exist, and if Remove fails for another reason the subsequent
+		// Rename will also fail and surface a real error.
 		_ = os.Remove(dest)
 		if err := os.Rename(snap, dest); err != nil {
 			errs = append(errs, fmt.Errorf("restore snap %s: %w", snap, err))
