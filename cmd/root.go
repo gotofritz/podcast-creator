@@ -83,6 +83,7 @@ func initConfig() {
 	viper.SetDefault("cleaner.timeout_secs", 60)
 	viper.SetDefault("cleaner.raw_backup_tag", "podcast:raw-backup")
 	viper.SetDefault("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.SetDefault("fetcher.enabled", true)
 	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
 	viper.AutomaticEnv()
 
