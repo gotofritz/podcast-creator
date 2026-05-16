@@ -274,12 +274,13 @@ func TestSearchNotes_ExcludesRawBackupNotes(t *testing.T) {
 	}
 }
 
-// TestSearchNotes_ExcludesOrphanedBackupByTitlePrefix verifies that a note
-// whose title starts with "[raw:" is excluded from SearchNotes results even
-// when it has no raw-backup tag. This covers the CreateBackupNote failure path
-// where tag-link fails and the subsequent delete also fails, leaving an orphan
-// note with the [raw:<id>] prefix and a copied source_url but no tag.
-func TestSearchNotes_ExcludesOrphanedBackupByTitlePrefix(t *testing.T) {
+// TestSearchNotes_OrphanedBackupWithoutTag_IsIncluded verifies that an
+// orphaned backup note (raw-backup tag lost due to a failure) is returned by
+// SearchNotes. Title-based exclusion is not used; only the raw-backup tag
+// (already in the excluded map) is authoritative. An orphaned backup appearing
+// in the select list is a recoverable nuisance; hiding a legitimate user note
+// with a similar title is a silent data loss.
+func TestSearchNotes_OrphanedBackupWithoutTag_IsIncluded(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
 		switch r.URL.Path {
@@ -292,7 +293,7 @@ func TestSearchNotes_ExcludesOrphanedBackupByTitlePrefix(t *testing.T) {
 				"has_more": false,
 			})
 		case "/tags":
-			// No tags exist — orphan has no raw-backup tag.
+			// No tags — orphan has no raw-backup tag.
 			encode(map[string]any{"items": []any{}, "has_more": false})
 		default:
 			http.NotFound(w, r)
@@ -306,41 +307,34 @@ func TestSearchNotes_ExcludesOrphanedBackupByTitlePrefix(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(notes) != 1 {
-		t.Fatalf("want 1 note (orphan excluded by title prefix), got %d: %+v", len(notes), notes)
-	}
-	if notes[0].ID != "n1" {
-		t.Errorf("wrong note returned: got %q", notes[0].ID)
+	// Orphaned backup has no tag; both notes must be returned.
+	if len(notes) != 2 {
+		t.Fatalf("want 2 notes (untagged orphan must not be hidden by title), got %d: %+v", len(notes), notes)
 	}
 }
 
-// TestSearchNotes_BackupTitleFilter_DoesNotExcludeLegitimateNotes verifies that
-// the backup-title filter is narrow enough to avoid hiding user notes whose
-// titles happen to start with "[raw:" but do not match the exact backup shape
-// produced by CreateBackupNote ("[raw:<alphanumeric-id>] <title>").
-// Cases tested: space in the ID portion, and a hyphen in the ID portion.
-func TestSearchNotes_BackupTitleFilter_DoesNotExcludeLegitimateNotes(t *testing.T) {
-	cases := []struct {
-		title      string
-		wantInList bool
-	}{
-		// Legitimate user notes — must NOT be excluded.
-		{"[raw: has space] My Article", true}, // space in ID
-		{"[raw:has-hyphen] My Article", true}, // hyphen in ID
-		{"[raw:] My Article", true},           // empty ID
-		{"[raw:abc123] My Article", false},    // valid backup shape — should be excluded
-		{"[raw:src1] Backup", false},          // valid backup shape — should be excluded
+// TestSearchNotes_NoteWithBackupShapeTitle_NotExcludedWithoutTag verifies that
+// notes whose titles happen to start with "[raw:" are included in SearchNotes
+// regardless of whether the ID portion is alphanumeric or contains other chars.
+// Only the raw-backup tag is authoritative for exclusion.
+func TestSearchNotes_NoteWithBackupShapeTitle_NotExcludedWithoutTag(t *testing.T) {
+	titles := []string{
+		"[raw: has space] My Article",
+		"[raw:has-hyphen] My Article",
+		"[raw:] My Article",
+		"[raw:abc123] My Article", // exact backup shape — but no tag, must be included
+		"[raw:src1] Backup",       // exact backup shape — but no tag, must be included
 	}
 
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.title, func(t *testing.T) {
+	for _, title := range titles {
+		title := title
+		t.Run(title, func(t *testing.T) {
 			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
 				switch r.URL.Path {
 				case "/notes":
 					encode(map[string]any{
-						"items":    []map[string]any{{"id": "n1", "title": tc.title}},
+						"items":    []map[string]any{{"id": "n1", "title": title}},
 						"has_more": false,
 					})
 				case "/tags":
@@ -357,11 +351,49 @@ func TestSearchNotes_BackupTitleFilter_DoesNotExcludeLegitimateNotes(t *testing.
 			if err != nil {
 				t.Fatal(err)
 			}
-			inList := len(notes) == 1
-			if inList != tc.wantInList {
-				t.Errorf("title %q: wantInList=%v but got len(notes)=%d", tc.title, tc.wantInList, len(notes))
+			if len(notes) != 1 {
+				t.Errorf("title %q: want 1 note (no tag = not excluded), got %d", title, len(notes))
 			}
 		})
+	}
+}
+
+// TestSearchNotes_LegitimateNoteWithBackupShapeTitle_IsIncluded verifies that a
+// user-authored note whose title happens to match the exact backup shape
+// ("[raw:<alphanumeric-id>] <title>") is NOT hidden from SearchNotes results
+// when the note carries no raw-backup tag. Title-only exclusion incorrectly
+// hides legitimate notes; the backup tag (already in the excluded map) is the
+// authoritative signal.
+func TestSearchNotes_LegitimateNoteWithBackupShapeTitle_IsIncluded(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "n1", "title": "Normal note"},
+					// Title matches backup shape but note has no backup tag — must appear.
+					{"id": "n2", "title": "[raw:abc123] My Article"},
+				},
+				"has_more": false,
+			})
+		case "/tags":
+			// No tags — neither note is tagged as a backup.
+			encode(map[string]any{"items": []any{}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c.SetRawBackupTag("podcast:raw-backup")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 2 {
+		t.Fatalf("want 2 notes (title-only filter must not hide untagged note), got %d: %+v", len(notes), notes)
 	}
 }
 

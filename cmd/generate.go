@@ -479,10 +479,15 @@ func runGenerate(ctx context.Context, client joplin.Client, provider tts.Provide
 // files in files that are not snap targets (e.g. slug.body.md written by
 // --save-artifacts). Used on error rollback for legacy-regen notes.
 //
-// All snap files are validated before any destination is mutated. If any snap
-// is missing the function returns an error and leaves every destination intact,
-// avoiding a mixed state (e.g. old MP3 + new meta) that is harder to recover
-// from than the current synthesis output.
+// Operates in two phases to guarantee no destination is ever left deleted
+// without a recovery path:
+//
+//  1. Stage: rename each current destination to a temp file within snapDir
+//     (same filesystem as both snap and dest). On any stage failure, undo all
+//     completed stages, leaving every destination intact.
+//  2. Restore: rename each snap to its destination. On any restore failure,
+//     undo completed restores and move all staged files back to their
+//     destinations so the entire set returns to its pre-call state.
 func rollbackSnapEntry(files []string, snaps []string) error {
 	// Validate the full snap set before touching any destination.
 	for _, snap := range snaps {
@@ -491,30 +496,57 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 		}
 	}
 
-	// Restore phase: rename each snap to its corresponding destination file.
-	// Snaps are positionally matched to files: snaps[i] → files[i]. Additional
-	// files beyond len(snaps) (e.g. slug.body.md from --save-artifacts) are
-	// non-snapped and are removed after all restores succeed.
-	// On any rename failure, roll back completed restores so no partial state
-	// is left — all dests have old content or none do.
-	type pair struct{ snap, dest string }
-	var completed []pair
-	for i, snap := range snaps {
-		dest := files[i]
-		// Remove dest before renaming so the restore works on platforms where
-		// rename cannot replace an existing file. Ignore the Remove error: dest
-		// may not exist, and if Remove fails for another reason the subsequent
-		// Rename will also fail and surface a real error.
-		_ = os.Remove(dest)
-		if err := os.Rename(snap, dest); err != nil {
-			// Roll back completed renames so no partial restore is left on disk.
-			for _, c := range completed {
-				_ = os.Rename(c.dest, c.snap)
-			}
-			return fmt.Errorf("restore snap %s: %w", snap, err)
-		}
-		completed = append(completed, pair{snap, dest})
+	type entry struct{ snap, dest, stage string }
+	entries := make([]entry, len(snaps))
+	snapDir := filepath.Dir(snaps[0])
+	for i := range entries {
+		entries[i] = entry{snap: snaps[i], dest: files[i]}
 	}
+
+	// Phase 1: stage every destination that currently exists. A dest may be
+	// absent when synthesis failed before writing it; in that case the dest
+	// slot is already vacant and no staging is needed.
+	// All-or-nothing: on failure undo completed stages, leaving dests intact.
+	for i := range entries {
+		e := &entries[i]
+		if !fileExists(e.dest) {
+			continue // no current synthesised file to stage
+		}
+		e.stage = filepath.Join(snapDir, filepath.Base(e.dest)+".stage")
+		if err := os.Rename(e.dest, e.stage); err != nil {
+			for j := 0; j < i; j++ {
+				if entries[j].stage != "" {
+					_ = os.Rename(entries[j].stage, entries[j].dest)
+				}
+			}
+			return fmt.Errorf("stage dest %s: %w", e.dest, err)
+		}
+	}
+
+	// Phase 2: rename each snap to its now-vacant destination. On failure,
+	// undo completed restores and return all staged files to their destinations
+	// so every destination is returned to its pre-call state.
+	for i := range entries {
+		e := &entries[i]
+		if err := os.Rename(e.snap, e.dest); err != nil {
+			for j := 0; j < i; j++ {
+				_ = os.Rename(entries[j].dest, entries[j].snap)
+				if entries[j].stage != "" {
+					_ = os.Rename(entries[j].stage, entries[j].dest)
+				}
+			}
+			for j := i; j < len(entries); j++ {
+				if entries[j].stage != "" {
+					_ = os.Rename(entries[j].stage, entries[j].dest)
+				}
+			}
+			return fmt.Errorf("restore snap %s: %w", e.snap, err)
+		}
+		if e.stage != "" {
+			_ = os.Remove(e.stage)
+		}
+	}
+
 	for _, f := range files[len(snaps):] {
 		_ = os.Remove(f)
 	}
