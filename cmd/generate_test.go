@@ -1377,6 +1377,99 @@ func writeLegacyEpisodeFiles(t *testing.T, dir, slug, joplinID string) {
 	}
 }
 
+// writeV2EpisodeFiles writes a published v2 (alreadySynthesised) MP3 and meta
+// for use in tests that exercise the source-URL-drift re-synthesis path.
+// title must match what markdown.Parse(bodyContent).Title returns so Phase 1
+// title-change detection does not reject the note before synthesis.
+func writeV2EpisodeFiles(t *testing.T, dir, slug, title, joplinID, bodyContent, sourceURL string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, slug+".mp3"), []byte("published audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	m := &episode.Meta{
+		Title:       title,
+		Slug:        slug,
+		JoplinID:    joplinID,
+		PublishedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+		BodyHash:    bodyHash(bodyContent),
+		HashVersion: "v2",
+		SourceURL:   sourceURL,
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestGenerateAssets_SourceURLDriftReSynthesis_RollbackRestoresFiles verifies
+// that when an alreadySynthesised note is re-routed into synthesis because its
+// source_url changed (and the store confirms the new URL), a later synthesis
+// failure rolls back by restoring the original MP3 and meta rather than simply
+// deleting them. Without snapshotting, a WriteTo/Synthesise failure would leave
+// the previously-published episode with no files — data loss for a published ep.
+func TestGenerateAssets_SourceURLDriftReSynthesis_RollbackRestoresFiles(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	const noteBody = "# Note One\n\nContent."
+	const oldURL = "https://old.example.com/article"
+	const newURL = "https://new.example.com/article"
+
+	// Store has the NEW URL (clean ran after URL changed).
+	store := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	if err := store.Set("n1", noteBody, newURL); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	dir := t.TempDir()
+	// Existing published v2 episode with OLD source_url in meta.
+	writeV2EpisodeFiles(t, dir, "note-one", "Note One", "n1", noteBody, oldURL)
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			// URL changed, body same.
+			{ID: "n1", Title: "Note One", Body: noteBody, SourceURL: newURL},
+		},
+		tags: map[string][]string{"n1": {"podcast:cleaned"}},
+	}
+
+	// Second note ensures the outer batch fails (synthesis error on n2
+	// triggers rollback for n1 whose files were already overwritten).
+	fakeJoplin.queuedNotes = append(fakeJoplin.queuedNotes,
+		joplin.Note{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nNew."},
+	)
+	fakeJoplin.tags["n2"] = []string{"podcast:cleaned"}
+	store.Set("n2", "# Note Two\n\nNew.", "") //nolint:errcheck
+
+	// TTS: succeed for n1 (re-synthesis), fail for n2 (triggers rollback).
+	tts := &failAfterTTS{succeedCount: 1}
+
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	if err == nil {
+		t.Fatal("expected error from n2 synthesis failure, got nil")
+	}
+
+	// Original MP3 must be restored for n1 — NOT deleted.
+	mp3, readErr := os.ReadFile(filepath.Join(dir, "note-one.mp3"))
+	if readErr != nil {
+		t.Fatalf("note-one.mp3 must exist after rollback: %v", readErr)
+	}
+	if string(mp3) != "published audio" {
+		t.Errorf("original mp3 must be restored on rollback; got content=%q", string(mp3))
+	}
+
+	// Original meta must be restored (old source_url).
+	meta, readErr := episode.ReadMeta(filepath.Join(dir, "note-one.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("note-one.meta.yaml must exist after rollback: %v", readErr)
+	}
+	if meta.SourceURL != oldURL {
+		t.Errorf("meta source_url = %q after rollback, want %q (original restored)", meta.SourceURL, oldURL)
+	}
+}
+
 // TestGenerateAssets_LegacyRegenRollback_RestoresOldFilesOnFailure verifies
 // that when a legacy-regen note is processed and a subsequent note's synthesis
 // fails, the rollback restores the original legacy files rather than deleting

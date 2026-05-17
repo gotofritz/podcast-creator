@@ -64,6 +64,7 @@ type noteTask struct {
 	existingSourceURL   string    // source_url from the existing meta (alreadySynthesised only)
 	existingPublishedAt time.Time // published_at from the existing meta (alreadySynthesised only)
 	isLegacyRegen       bool      // true when pre-existing files must be snapshotted before overwrite
+	needsSnapshot       bool      // true when existing v2 files must be snapshotted before re-synthesis
 	originalPublishedAt time.Time // non-zero: preserves published_at across forced re-synthesis
 }
 
@@ -253,7 +254,10 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 							if srcOK {
 								// Store confirms clean ran with new URL. Force re-synthesis so
 								// Phase 2 writes an updated meta carrying the new source_url.
+								// Snapshot existing files first so rollback can restore them
+								// rather than deleting a previously-published episode.
 								task.alreadySynthesised = false
+								task.needsSnapshot = true
 								task.originalPublishedAt = task.existingPublishedAt
 								continue
 							}
@@ -366,7 +370,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		// pre-registered in noteSnaps immediately so the outer defer can restore
 		// them even if synthesis fails for this same note.
 		var snaps []string
-		if task.isLegacyRegen {
+		if task.isLegacyRegen || task.needsSnapshot {
 			if snapDir == "" {
 				var mkErr error
 				snapDir, mkErr = os.MkdirTemp(filepath.Dir(outputDir), ".podcast-snaps-")
@@ -397,7 +401,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		if saveArtifacts {
 			paths = append(paths, filepath.Join(outputDir, task.slug+".body.md"))
 		}
-		if task.isLegacyRegen {
+		if task.isLegacyRegen || task.needsSnapshot {
 			noteFiles[len(noteFiles)-1] = paths // fill the pre-registered placeholder
 		} else {
 			noteFiles = append(noteFiles, paths)
