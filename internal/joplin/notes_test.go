@@ -43,7 +43,7 @@ func TestSearchNotes_ReturnsNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published", "")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -71,7 +71,7 @@ func TestSearchNotes_PassesTokenAndLimit(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "mytoken", "podcast:queued", "podcast:published")
+	c := joplin.NewHTTPClient(srv.URL, "mytoken", "podcast:queued", "podcast:published", "")
 	_, err := c.SearchNotes(context.Background(), 5)
 	if err != nil {
 		t.Fatal(err)
@@ -102,7 +102,7 @@ func TestSearchNotes_URLEncodesToken(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "tok en+with&special=chars", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "tok en+with&special=chars", "podcast:queued", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -141,7 +141,7 @@ func TestSearchNotes_PathEscapesTagID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -179,7 +179,7 @@ func TestSearchNotes_EmptyTagNamesDoNotExcludeNotes(t *testing.T) {
 
 	// tagQueued is non-empty so findTagIDs runs; tagPublished is empty (skipped by guard).
 	// The server has no "podcast:queued" tag, so nothing is excluded.
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -220,7 +220,7 @@ func TestSearchNotes_ExcludesQueuedAndPublished(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published", "")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -260,8 +260,7 @@ func TestSearchNotes_ExcludesRawBackupNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
-	c.SetRawBackupTag("podcast:raw-backup")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "podcast:raw-backup")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -301,8 +300,7 @@ func TestSearchNotes_OrphanedBackupWithoutTag_IsIncluded(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
-	c.SetRawBackupTag("podcast:raw-backup")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "podcast:raw-backup")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -345,8 +343,7 @@ func TestSearchNotes_NoteWithBackupShapeTitle_NotExcludedWithoutTag(t *testing.T
 			}))
 			defer srv.Close()
 
-			c := joplin.NewHTTPClient(srv.URL, "token", "", "")
-			c.SetRawBackupTag("podcast:raw-backup")
+			c := joplin.NewHTTPClient(srv.URL, "token", "", "", "podcast:raw-backup")
 			notes, err := c.SearchNotes(context.Background(), 10)
 			if err != nil {
 				t.Fatal(err)
@@ -386,8 +383,7 @@ func TestSearchNotes_LegitimateNoteWithBackupShapeTitle_IsIncluded(t *testing.T)
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
-	c.SetRawBackupTag("podcast:raw-backup")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "podcast:raw-backup")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -404,7 +400,7 @@ func TestSearchNotes_401ReturnsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "badtoken", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "badtoken", "", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err == nil {
 		t.Fatal("expected error for 401, got nil")
@@ -418,7 +414,7 @@ func TestSearchNotes_500ReturnsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err == nil {
 		t.Fatal("expected error for 500, got nil")
@@ -439,7 +435,7 @@ func TestSearchNotes_TagsEndpoint500ReturnsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err == nil {
 		t.Fatal("expected error when /tags returns 500, got nil")
@@ -466,7 +462,7 @@ func TestSearchNotes_TagNotesEndpoint500ReturnsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err == nil {
 		t.Fatal("expected error when /tags/{id}/notes returns 500, got nil")
@@ -474,7 +470,7 @@ func TestSearchNotes_TagNotesEndpoint500ReturnsError(t *testing.T) {
 }
 
 func TestSearchNotes_InvalidLimitReturnsError(t *testing.T) {
-	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "", "")
 	for _, limit := range []int{0, -1, -100} {
 		_, err := c.SearchNotes(context.Background(), limit)
 		if err == nil {
@@ -510,7 +506,7 @@ func TestSearchNotes_ClosesBodyAfterEachPage(t *testing.T) {
 	defer srv.Close()
 
 	tracker := &bodyTrackingTransport{inner: http.DefaultTransport}
-	c := joplin.NewHTTPClientWithTransport(srv.URL, "token", "podcast:queued", "", tracker)
+	c := joplin.NewHTTPClientWithTransport(srv.URL, "token", "podcast:queued", "", "", tracker)
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -556,7 +552,7 @@ func TestSearchNotes_PaginatesTags(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -595,7 +591,7 @@ func TestSearchNotes_PaginatesTagNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	notes, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -615,7 +611,7 @@ func TestSearchNotes_SkipsTagFetchWhenBothNamesEmpty(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Fatal(err)
@@ -636,7 +632,7 @@ func TestSearchNotes_TrailingSlashInBaseURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL+"/", "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL+"/", "token", "", "", "")
 	_, err := c.SearchNotes(context.Background(), 10)
 	if err != nil {
 		t.Errorf("trailing slash in baseURL caused error: %v", err)
@@ -673,7 +669,7 @@ func TestSearchNotes_PaginatesNotesUntilLimitMet(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	notes, err := c.SearchNotes(context.Background(), 2)
 	if err != nil {
 		t.Fatal(err)
@@ -708,7 +704,7 @@ func TestSearchNotes_StopsWhenLimitMet(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	notes, err := c.SearchNotes(context.Background(), 1)
 	if err != nil {
 		t.Fatal(err)
@@ -727,7 +723,7 @@ func TestGetNoteBody_ReturnsBody(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	body, err := c.GetNoteBody(context.Background(), "abc")
 	if err != nil {
 		t.Fatal(err)
@@ -745,7 +741,7 @@ func TestGetNoteBody_PassesTokenAndRequestsBodyField(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "mytoken", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "mytoken", "", "", "")
 	_, err := c.GetNoteBody(context.Background(), "abc")
 	if err != nil {
 		t.Fatal(err)
@@ -766,7 +762,7 @@ func TestGetNoteBody_UsesCorrectPath(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_, err := c.GetNoteBody(context.Background(), "note42")
 	if err != nil {
 		t.Fatal(err)
@@ -784,7 +780,7 @@ func TestGetNoteBody_PathEscapesNoteID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_, err := c.GetNoteBody(context.Background(), "../../evil")
 	if err != nil {
 		t.Fatal(err)
@@ -801,7 +797,7 @@ func TestGetNoteBody_NonOKReturnsError(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_, err := c.GetNoteBody(context.Background(), "missing")
 	if err == nil {
 		t.Fatal("expected error for 404, got nil")
@@ -809,7 +805,7 @@ func TestGetNoteBody_NonOKReturnsError(t *testing.T) {
 }
 
 func TestGetNoteBody_EmptyIDReturnsError(t *testing.T) {
-	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "", "")
 	_, err := c.GetNoteBody(context.Background(), "")
 	if err == nil {
 		t.Fatal("expected error for empty note ID, got nil")
@@ -839,7 +835,7 @@ func TestListQueuedNotes_ReturnsQueuedNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published", "")
 	notes, err := c.ListQueuedNotes(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -884,7 +880,7 @@ func TestListQueuedNotes_ExcludesUnqueuedNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "podcast:published", "")
 	notes, err := c.ListQueuedNotes(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -910,7 +906,7 @@ func TestListQueuedNotes_EmptyWhenTagMissing(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	notes, err := c.ListQueuedNotes(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -928,7 +924,7 @@ func TestListQueuedNotes_EmptyWhenTagNameIsEmpty(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	notes, err := c.ListQueuedNotes(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -963,7 +959,7 @@ func TestListQueuedNotes_PaginatesTagNotes(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	notes, err := c.ListQueuedNotes(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -979,7 +975,7 @@ func TestListQueuedNotes_TagsEndpointErrorPropagates(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	_, err := c.ListQueuedNotes(context.Background())
 	if err == nil {
 		t.Fatal("expected error when /tags returns 500, got nil")
@@ -1017,7 +1013,7 @@ func TestListQueuedNotes_UnionsAllDuplicateTagIDs(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "podcast:queued", "", "")
 	notes, err := c.ListQueuedNotes(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -1051,7 +1047,7 @@ func TestGetNote_ReturnsTitleAndSourceURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	note, err := c.GetNote(context.Background(), "abc")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1065,7 +1061,7 @@ func TestGetNote_ReturnsTitleAndSourceURL(t *testing.T) {
 }
 
 func TestGetNote_EmptyIDReturnsError(t *testing.T) {
-	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "", "")
 	_, err := c.GetNote(context.Background(), "")
 	if err == nil {
 		t.Fatal("expected error for empty noteID, got nil")
@@ -1081,7 +1077,7 @@ func TestHasTag_ReturnsTrueWhenTagPresent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	got, err := c.HasTag(context.Background(), "note1", "podcast:cleaned")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1100,7 +1096,7 @@ func TestHasTag_ReturnsFalseWhenTagAbsent(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	got, err := c.HasTag(context.Background(), "note1", "podcast:cleaned")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1130,7 +1126,7 @@ func TestHasTag_PaginatesNoteTags(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	got, err := c.HasTag(context.Background(), "note1", "podcast:cleaned")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1154,7 +1150,7 @@ func TestNoteTagTitles_RequestsExplicitFields(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_, err := c.HasTag(context.Background(), "note1", "my-tag")
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -1192,7 +1188,7 @@ func TestFindRawBackupBodies_ReturnsBodyWhenFound(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
 	if err != nil {
 		t.Fatal(err)
@@ -1228,7 +1224,7 @@ func TestFindRawBackupBodies_ReturnsEmptyWhenNoteIDDiffers(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
 	if err != nil {
 		t.Fatal(err)
@@ -1265,7 +1261,7 @@ func TestFindRawBackupBodies_ReturnsAllBodies(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
 	if err != nil {
 		t.Fatal(err)
@@ -1313,7 +1309,7 @@ func TestFindRawBackupBodies_SearchesAllTagIDs(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
 	if err != nil {
 		t.Fatal(err)
@@ -1333,7 +1329,7 @@ func TestFindRawBackupBodies_ReturnsEmptyWhenTagMissing(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
 	if err != nil {
 		t.Fatal(err)
@@ -1373,7 +1369,7 @@ func TestFindRawBackupBodies_ReturnsAllMatchingBodies(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	bodies, err := c.FindRawBackupBodies(context.Background(), "src1", "podcast:raw-backup")
 	if err != nil {
 		t.Fatal(err)
@@ -1386,5 +1382,46 @@ func TestFindRawBackupBodies_ReturnsAllMatchingBodies(t *testing.T) {
 	}
 	if bodies[1] != "current raw body" {
 		t.Errorf("bodies[1] = %q, want %q", bodies[1], "current raw body")
+	}
+}
+
+// TestNewHTTPClient_RawBackupTagExcludedViaConstructor verifies that the
+// raw-backup tag passed to the constructor is used by SearchNotes to exclude
+// backup notes, without requiring a separate SetRawBackupTag call.
+func TestNewHTTPClient_RawBackupTagExcludedViaConstructor(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
+		switch r.URL.Path {
+		case "/notes":
+			encode(map[string]any{
+				"items": []map[string]any{
+					{"id": "n1", "title": "Normal note"},
+					{"id": "rb1", "title": "Backup note"},
+				},
+				"has_more": false,
+			})
+		case "/tags":
+			encode(map[string]any{
+				"items":    []map[string]any{{"id": "tr", "title": "podcast:raw-backup"}},
+				"has_more": false,
+			})
+		case "/tags/tr/notes":
+			encode(map[string]any{"items": []map[string]any{{"id": "rb1"}}, "has_more": false})
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer srv.Close()
+
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "podcast:raw-backup")
+	notes, err := c.SearchNotes(context.Background(), 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(notes) != 1 {
+		t.Fatalf("want 1 note (backup excluded via constructor tag), got %d: %+v", len(notes), notes)
+	}
+	if notes[0].ID != "n1" {
+		t.Errorf("wrong note returned: got %q, want %q", notes[0].ID, "n1")
 	}
 }

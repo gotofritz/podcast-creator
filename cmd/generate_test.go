@@ -1052,21 +1052,21 @@ func TestGenerateAssets_SucceedsWhenAllNotesAreCleaned(t *testing.T) {
 // cleaner.cleaned_tag is not set, generate processes all queued notes without
 // any tag check, preserving backward-compatible behavior for users who have not
 // yet configured the clean step.
-func TestGenerateAssets_NoCleanedTagGate_ProcessesAll(t *testing.T) {
+func TestGenerateAssets_EmptyCleanedTag_ReturnsError(t *testing.T) {
 	t.Cleanup(viper.Reset)
-	// cleaner.cleaned_tag intentionally not set.
+	viper.Set("cleaner.cleaned_tag", "") // explicitly empty — misconfiguration
 
 	dir := t.TempDir()
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article", Body: "# Article\n\nBody."},
 	}}
 
-	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
-	if err != nil {
-		t.Fatalf("unexpected error when cleaned_tag not set: %v", err)
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when cleaner.cleaned_tag is explicitly empty, got nil")
 	}
-	if len(ids) != 1 {
-		t.Errorf("expected 1 processed note, got %v", ids)
+	if !strings.Contains(err.Error(), "cleaner.cleaned_tag") {
+		t.Errorf("error must mention cleaner.cleaned_tag; got: %v", err)
 	}
 }
 

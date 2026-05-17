@@ -27,8 +27,8 @@ func newJoplinClient() (*joplin.HTTPClient, error) {
 		token,
 		viper.GetString("joplin.tag_queued"),
 		viper.GetString("joplin.tag_published"),
+		viper.GetString("cleaner.raw_backup_tag"),
 	)
-	c.SetRawBackupTag(viper.GetString("cleaner.raw_backup_tag"))
 	return c, nil
 }
 

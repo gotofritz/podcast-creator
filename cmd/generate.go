@@ -229,7 +229,12 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	// fetched URL content, not the Joplin body, so we cannot prove the current body
 	// is unchanged or was ever cleaned. A body edit since the original publish would
 	// otherwise let uncleaned content bypass the gate and go straight to TTS.
-	if cleanedTag := viper.GetString("cleaner.cleaned_tag"); cleanedTag != "" {
+	cleanedTag := viper.GetString("cleaner.cleaned_tag")
+	if cleanedTag == "" && viper.IsSet("cleaner.cleaned_tag") {
+		// Explicitly set to empty string — misconfiguration; fail just like podcast clean does.
+		return nil, nil, nil, "", fmt.Errorf("cleaner.cleaned_tag is not set — add it to config or set CLEANER_CLEANED_TAG (default: podcast:cleaned)")
+	}
+	if cleanedTag != "" {
 		// Load fingerprint store; propagate error so enforcement is never silently disabled.
 		hs, herr := resolveHashStore()
 		if herr != nil {

@@ -2,8 +2,11 @@ package cmd
 
 import (
 	"context"
+	"path/filepath"
 	"testing"
 
+	"github.com/spf13/viper"
+	"github.com/user/podcast-creator/internal/cleanhash"
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
@@ -33,13 +36,28 @@ func TestAllCmd_NoCleanFlagDeprecated(t *testing.T) {
 	}
 }
 
-// TestGenerateAssets_NoCleanerParam asserts runGenerateAssets runs without a
-// cleaner parameter and calls markdown.Parse directly on the note body.
-func TestGenerateAssets_NoCleanerParam(t *testing.T) {
+// TestGenerateAssets_WithCleanedTag asserts runGenerateAssets processes a
+// cleaned note (carrying the cleaned tag and a matching fingerprint) and calls
+// markdown.Parse directly on the note body.
+func TestGenerateAssets_WithCleanedTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	noteBody := "# Article One\n\nBody text."
+	hs := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	if err := hs.Set("n1", noteBody, ""); err != nil {
+		t.Fatalf("seed hash store: %v", err)
+	}
+
 	dir := t.TempDir()
-	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
-		{ID: "n1", Title: "Article One", Body: "# Article One\n\nBody text."},
-	}}
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Article One", Body: noteBody},
+		},
+		tags: map[string][]string{"n1": {"podcast:cleaned"}},
+	}
 	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)

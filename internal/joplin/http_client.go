@@ -21,23 +21,20 @@ type HTTPClient struct {
 	http         *http.Client
 }
 
-// SetRawBackupTag configures the tag name used to identify raw backup notes.
-// SearchNotes will exclude notes carrying this tag.
-func (c *HTTPClient) SetRawBackupTag(tag string) { c.tagRawBackup = tag }
-
 // NewHTTPClient returns a Client backed by the Joplin HTTP API at baseURL.
-func NewHTTPClient(baseURL, token, tagQueued, tagPublished string) *HTTPClient {
-	return NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished, http.DefaultTransport)
+func NewHTTPClient(baseURL, token, tagQueued, tagPublished, tagRawBackup string) *HTTPClient {
+	return NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished, tagRawBackup, http.DefaultTransport)
 }
 
 // NewHTTPClientWithTransport returns a Client using the provided RoundTripper.
 // Useful in tests to inject a transport with specific connection limits.
-func NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished string, rt http.RoundTripper) *HTTPClient {
+func NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished, tagRawBackup string, rt http.RoundTripper) *HTTPClient {
 	return &HTTPClient{
 		baseURL:      strings.TrimRight(baseURL, "/"),
 		token:        token,
 		tagQueued:    tagQueued,
 		tagPublished: tagPublished,
+		tagRawBackup: tagRawBackup,
 		http:         &http.Client{Transport: rt},
 	}
 }

@@ -159,7 +159,7 @@ func newBackupTestServer(t *testing.T, notes ...*fakeNote) *backupTestServer {
 }
 
 func newTestClient(bts *backupTestServer) joplin.Client {
-	return joplin.NewHTTPClient(bts.srv.URL, "test-token", "podcast:queued", "podcast:published")
+	return joplin.NewHTTPClient(bts.srv.URL, "test-token", "podcast:queued", "podcast:published", "")
 }
 
 // TestUpdateNoteBody_WritesBodyToJoplin verifies the PUT request is sent.
@@ -384,7 +384,7 @@ func TestUpdateNoteBody_PathEscapesNoteID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_ = c.UpdateNoteBody(context.Background(), "../../evil", "body")
 	if strings.Contains(gotPath, "../") {
 		t.Errorf("noteID not path-escaped; raw path = %q", gotPath)
@@ -433,7 +433,7 @@ func TestCreateBackupNote_PaginatesSourceTags(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "", "")
 	_, err := c.CreateBackupNote(context.Background(), "src1", "raw body", joplin.BackupOpts{
 		TitlePrefix: "[raw] ",
 		StripTags:   []string{"podcast:queued"},
@@ -479,7 +479,7 @@ func TestCreateBackupNote_PreservesSourceURL(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "", "")
 	_, err := c.CreateBackupNote(context.Background(), "src1", "raw body", joplin.BackupOpts{
 		TitlePrefix: "[raw] ",
 	})
@@ -512,7 +512,7 @@ func TestCreateBackupNote_FetchesExplicitFields(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "", "")
 	_, err := c.CreateBackupNote(context.Background(), "src1", "raw", joplin.BackupOpts{TitlePrefix: "[raw] "})
 	if err != nil {
 		t.Fatalf("CreateBackupNote returned error: %v", err)
@@ -546,7 +546,7 @@ func TestCreateBackupNote_PathEscapesSourceID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	_, _ = c.CreateBackupNote(context.Background(), "../../evil", "body", joplin.BackupOpts{})
 	for _, p := range paths {
 		if strings.Contains(p, "../") {
@@ -576,7 +576,7 @@ func TestCreateBackupNote_TagFetchFailure_DoesNotCreateNote(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "", "")
 	id, err := c.CreateBackupNote(context.Background(), "src1", "raw", joplin.BackupOpts{})
 	if err == nil {
 		t.Fatal("expected error when tag fetch fails")
@@ -625,7 +625,7 @@ func TestCreateBackupNote_AddTagFailure_DeletesBackupNote(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "", "")
 	id, err := c.CreateBackupNote(context.Background(), "src1", "raw", joplin.BackupOpts{
 		AddTags: []string{"my-tag"},
 	})
@@ -678,7 +678,7 @@ func TestCreateBackupNote_AddTagFailure_DeleteFails_ReturnsBothErrors(t *testing
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "test-token", "", "", "")
 	_, err := c.CreateBackupNote(context.Background(), "src1", "raw", joplin.BackupOpts{
 		AddTags: []string{"my-tag"},
 	})

@@ -31,7 +31,7 @@ func TestAddTag_CreatesTagAndLinksNote(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "podcast:queued"); err != nil {
 		t.Fatal(err)
 	}
@@ -64,7 +64,7 @@ func TestAddTag_UsesExistingTag(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "podcast:queued"); err != nil {
 		t.Fatal(err)
 	}
@@ -91,7 +91,7 @@ func TestAddTag_PassesTokenInAllRequests(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "mytoken", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "mytoken", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "newtag"); err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestAddTag_PathEscapesTagID(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "newtag"); err != nil {
 		t.Fatal(err)
 	}
@@ -134,14 +134,14 @@ func TestAddTag_PathEscapesTagID(t *testing.T) {
 }
 
 func TestAddTag_EmptyNoteIDReturnsError(t *testing.T) {
-	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "", "")
 	if err := c.AddTag(context.Background(), "", "podcast:queued"); err == nil {
 		t.Fatal("expected error for empty noteID, got nil")
 	}
 }
 
 func TestAddTag_EmptyTagNameReturnsError(t *testing.T) {
-	c := joplin.NewHTTPClient("http://localhost", "token", "", "")
+	c := joplin.NewHTTPClient("http://localhost", "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", ""); err == nil {
 		t.Fatal("expected error for empty tagName, got nil")
 	}
@@ -153,7 +153,7 @@ func TestAddTag_GetTagsErrorPropagates(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "podcast:queued"); err == nil {
 		t.Fatal("expected error when GET /tags fails, got nil")
 	}
@@ -173,7 +173,7 @@ func TestAddTag_CreateTagErrorPropagates(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "podcast:queued"); err == nil {
 		t.Fatal("expected error when POST /tags fails, got nil")
 	}
@@ -196,7 +196,7 @@ func TestAddTag_LinkNoteErrorPropagates(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "podcast:queued"); err == nil {
 		t.Fatal("expected error when POST /tags/{id}/notes fails, got nil")
 	}
@@ -229,7 +229,7 @@ func TestAddTag_PaginatesToFindTag(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	c := joplin.NewHTTPClient(srv.URL, "token", "", "")
+	c := joplin.NewHTTPClient(srv.URL, "token", "", "", "")
 	if err := c.AddTag(context.Background(), "note1", "podcast:queued"); err != nil {
 		t.Fatal(err)
 	}
