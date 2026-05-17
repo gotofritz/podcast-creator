@@ -1041,3 +1041,51 @@ func TestSet_Len_OverrideDoesNotDouble(t *testing.T) {
 		t.Errorf("Len() = %d after same-domain override, want 1", got)
 	}
 }
+
+// makeDanglingSymlink creates a tombstone entry whose ReadFile will fail by
+// symlinking to a non-existent target, exercising the read-error path without
+// requiring chmod tricks that break under root.
+func makeDanglingSymlink(t *testing.T, dir, name string) {
+	t.Helper()
+	if err := os.Symlink(filepath.Join(dir, "nonexistent"), filepath.Join(dir, name)); err != nil {
+		t.Fatalf("symlink: %v", err)
+	}
+}
+
+// TestLoadStrict_UnreadableTombstone_ReturnsError verifies that an unreadable
+// tombstone file in a strict directory surfaces as an error. Previously,
+// ReadFile failures were silently treated as empty-file and fell back to the
+// filename, violating LoadStrict's contract.
+func TestLoadStrict_UnreadableTombstone_ReturnsError(t *testing.T) {
+	low := t.TempDir()
+	strict := t.TempDir()
+
+	writeFile(t, low, "example.com.yaml", simpleRule)
+	makeDanglingSymlink(t, strict, "_example.com.yaml")
+
+	_, err := rules.LoadStrict([]string{low}, strict)
+	if err == nil {
+		t.Fatal("LoadStrict must return error for unreadable tombstone in strict directory")
+	}
+}
+
+// TestLoad_UnreadableTombstone_LogsAndFallsBackToFilename verifies that an
+// unreadable tombstone in a lenient directory is logged and falls back to the
+// filename-derived domain, masking the lower-layer rule rather than silently
+// accepting the unreadable entry as a no-op.
+func TestLoad_UnreadableTombstone_LogsAndFallsBackToFilename(t *testing.T) {
+	low := t.TempDir()
+	high := t.TempDir()
+
+	writeFile(t, low, "example.com.yaml", simpleRule)
+	makeDanglingSymlink(t, high, "_example.com.yaml")
+
+	set, err := rules.Load([]string{low, high})
+	if err != nil {
+		t.Fatalf("Load must not error for unreadable tombstone in lenient directory: %v", err)
+	}
+	// Filename fallback derives "example.com" → rule must be masked.
+	if set.Match("https://example.com/") != nil {
+		t.Error("unreadable tombstone in lenient dir must still mask rule via filename fallback")
+	}
+}

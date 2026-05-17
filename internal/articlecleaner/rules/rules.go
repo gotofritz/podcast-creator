@@ -270,8 +270,11 @@ func tombstoneFallback(e os.DirEntry) string {
 func tombstoneDomain(dir string, e os.DirEntry) (string, error) {
 	path := filepath.Join(dir, e.Name())
 	data, err := os.ReadFile(path)
-	if err != nil || len(data) == 0 {
-		return "", nil // file missing or empty: use filename fallback
+	if err != nil {
+		return "", err // read failure: caller decides strict vs lenient
+	}
+	if len(data) == 0 {
+		return "", nil // empty file: use filename fallback
 	}
 	var stub struct {
 		Domain string `yaml:"domain"`
