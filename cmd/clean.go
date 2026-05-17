@@ -259,6 +259,14 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 		return nil
 	}
 
+	// Skip HTML fetch entirely when the cleaner has no rule for this URL.
+	// Fetching for unsupported domains is wasted network work, and on --force
+	// it would turn a benign no-rule passthrough into a hard fetch error.
+	wantsHTML := true
+	if checker, ok := cleaner.(articlecleaner.HTMLNeedChecker); ok {
+		wantsHTML = checker.NeedsHTML(note.SourceURL)
+	}
+
 	// Fetch raw HTML. On a non-forced clean, treat fetch failures or empty HTML
 	// as "no HTML" so the cleaner can fall back to the markdown-only path using
 	// the current note body. On a forced re-clean we require fresh HTML: both
@@ -266,17 +274,19 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 	// falling back to markdown-only contradicts --force's promise of a fresh
 	// HTML-based re-clean.
 	var html string
-	if fetchErr := func() error {
-		var err error
-		html, err = fetcher.FetchHTML(ctx, note.SourceURL)
-		return err
-	}(); fetchErr != nil {
-		if opts.force {
-			return fmt.Errorf("fetch HTML for %s: %w", note.SourceURL, fetchErr)
+	if wantsHTML {
+		if fetchErr := func() error {
+			var err error
+			html, err = fetcher.FetchHTML(ctx, note.SourceURL)
+			return err
+		}(); fetchErr != nil {
+			if opts.force {
+				return fmt.Errorf("fetch HTML for %s: %w", note.SourceURL, fetchErr)
+			}
+			log.Printf("clean note %s: fetch failed (%v); trying markdown-only path", noteID, fetchErr)
+		} else if html == "" && opts.force {
+			return fmt.Errorf("fetch HTML for %s: fetcher returned no HTML (is fetcher.enabled set?)", note.SourceURL)
 		}
-		log.Printf("clean note %s: fetch failed (%v); trying markdown-only path", noteID, fetchErr)
-	} else if html == "" && opts.force {
-		return fmt.Errorf("fetch HTML for %s: fetcher returned no HTML (is fetcher.enabled set?)", note.SourceURL)
 	}
 
 	// Run heuristic cleaner.

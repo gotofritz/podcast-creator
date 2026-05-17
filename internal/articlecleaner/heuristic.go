@@ -24,6 +24,15 @@ func NewHeuristicCleaner(set *rules.Set) ArticleCleaner {
 	return &HeuristicCleaner{ruleSet: set}
 }
 
+// NeedsHTML implements HTMLNeedChecker. Returns true when sourceURL matches a
+// rule that can use HTML input, so callers can skip FetchHTML for other URLs.
+func (h *HeuristicCleaner) NeedsHTML(sourceURL string) bool {
+	if sourceURL == "" {
+		return false
+	}
+	return h.ruleSet.Match(sourceURL) != nil
+}
+
 // Clean implements ArticleCleaner.
 func (h *HeuristicCleaner) Clean(_ context.Context, in Input) (Result, error) {
 	start := time.Now()

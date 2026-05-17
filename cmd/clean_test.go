@@ -2723,3 +2723,71 @@ func TestRunClean_HTMLPath_OverwriteGuard_MatchingBackupUnblocksClean(t *testing
 		t.Errorf("UpdateNoteBody body = %q, want %q", client.lastPutBody, cleanedBody)
 	}
 }
+
+// trackingFetcher records whether FetchHTML was called, returning configured values.
+type trackingFetcher struct {
+	called bool
+	html   string
+	err    error
+}
+
+func (f *trackingFetcher) FetchHTML(_ context.Context, _ string) (string, error) {
+	f.called = true
+	return f.html, f.err
+}
+
+// TestRunClean_NoRule_SkipsFetch verifies that when the cleaner has no rule for
+// the note's source URL, FetchHTML is never called. Fetching for unsupported
+// domains does unnecessary network work and, on --force, can block a passthrough
+// path that should succeed without HTML.
+func TestRunClean_NoRule_SkipsFetch(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "body", SourceURL: "https://no-rule.example.org/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t) // has rule for example.com but not no-rule.example.org
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	fetcher := &trackingFetcher{err: errors.New("fetch must not be called")}
+
+	err := runClean(context.Background(), client, c, fetcher, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+	})
+	if err != nil {
+		t.Fatalf("no-rule note must succeed without fetch, got: %v", err)
+	}
+	if fetcher.called {
+		t.Error("FetchHTML must not be called when cleaner has no rule for the source URL")
+	}
+}
+
+// TestRunClean_Force_NoRule_SucceedsWithoutFetch verifies the regression: before
+// the fix, --force on a note with no matching rule failed with a hard error when
+// FetchHTML returned an error (fetch disabled / offline). After the fix, cleanNote
+// skips the fetch for no-rule URLs, so --force succeeds with a no_rule passthrough.
+func TestRunClean_Force_NoRule_SucceedsWithoutFetch(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: "body", SourceURL: "https://no-rule.example.org/article"}
+	client := newCleanFakeClient(note)
+
+	ruleSet := loadTestRuleSet(t)
+	c := articlecleaner.NewHeuristicCleaner(ruleSet)
+	// Fetcher errors: simulates disabled fetcher or offline state.
+	fetcher := &trackingFetcher{err: errors.New("fetcher disabled")}
+
+	err := runClean(context.Background(), client, c, fetcher, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		force:       true,
+	})
+	if err != nil {
+		t.Fatalf("--force + no rule must not fail when fetcher errors, got: %v", err)
+	}
+	if fetcher.called {
+		t.Error("FetchHTML must not be called when cleaner has no rule for the source URL")
+	}
+}

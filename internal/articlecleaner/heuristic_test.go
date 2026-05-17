@@ -477,3 +477,42 @@ html:
 		t.Errorf("RuleApplied must be set when a rule matched; got empty")
 	}
 }
+
+// TestHeuristicCleaner_NeedsHTML_KnownDomain returns true for a URL whose
+// domain has a matching rule, so the caller knows to fetch HTML before cleaning.
+func TestHeuristicCleaner_NeedsHTML_KnownDomain(t *testing.T) {
+	c := newHeuristic(t)
+	checker, ok := c.(articlecleaner.HTMLNeedChecker)
+	if !ok {
+		t.Fatal("HeuristicCleaner must implement HTMLNeedChecker")
+	}
+	if !checker.NeedsHTML("https://example.com/article") {
+		t.Error("NeedsHTML = false for known domain, want true")
+	}
+}
+
+// TestHeuristicCleaner_NeedsHTML_UnknownDomain returns false for a URL with no
+// matching rule; callers can skip the HTML fetch entirely.
+func TestHeuristicCleaner_NeedsHTML_UnknownDomain(t *testing.T) {
+	c := newHeuristic(t)
+	checker, ok := c.(articlecleaner.HTMLNeedChecker)
+	if !ok {
+		t.Fatal("HeuristicCleaner must implement HTMLNeedChecker")
+	}
+	if checker.NeedsHTML("https://no-rule.example.org/article") {
+		t.Error("NeedsHTML = true for unknown domain, want false")
+	}
+}
+
+// TestHeuristicCleaner_NeedsHTML_EmptyURL returns false when the source URL is
+// empty (manually authored notes): no fetch is needed.
+func TestHeuristicCleaner_NeedsHTML_EmptyURL(t *testing.T) {
+	c := newHeuristic(t)
+	checker, ok := c.(articlecleaner.HTMLNeedChecker)
+	if !ok {
+		t.Fatal("HeuristicCleaner must implement HTMLNeedChecker")
+	}
+	if checker.NeedsHTML("") {
+		t.Error("NeedsHTML = true for empty URL, want false")
+	}
+}

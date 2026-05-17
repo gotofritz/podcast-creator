@@ -42,6 +42,15 @@ type ArticleCleaner interface {
 	Clean(ctx context.Context, in Input) (Result, error)
 }
 
+// HTMLNeedChecker is an optional interface that ArticleCleaner implementations
+// can satisfy to report whether a given source URL has a matching rule that
+// requires HTML. Callers use this to skip FetchHTML for unsupported domains,
+// avoiding unnecessary network round-trips and allowing --force to succeed on
+// the no-rule passthrough path even when the fetcher is disabled or offline.
+type HTMLNeedChecker interface {
+	NeedsHTML(sourceURL string) bool
+}
+
 // NoOpCleaner is a pass-through ArticleCleaner that always returns the live
 // body unchanged. Useful as a safe default and in tests.
 type NoOpCleaner struct{}
