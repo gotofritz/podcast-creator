@@ -1232,6 +1232,57 @@ func TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_RejectsNote(t *testi
 	}
 }
 
+// TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_NoStore_RejectsNote
+// verifies that the source URL drift check for alreadySynthesised notes does
+// NOT depend on clean-hashes.yaml being present. When the store file is absent
+// the note must still be rejected because the meta already carries the old
+// source_url and the Joplin note carries a new one.
+func TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_NoStore_RejectsNote(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	// Intentionally no clean-hashes.yaml — store absent.
+
+	const noteBody = "# Article\n\nBody."
+	dir := t.TempDir()
+	// Write v2 meta with old source URL.
+	m := &episode.Meta{
+		Title:       "Article",
+		Slug:        "article",
+		JoplinID:    "n1",
+		PublishedAt: time.Now().UTC(),
+		BodyHash:    bodyHash(noteBody),
+		HashVersion: "v2",
+		SourceURL:   "https://old.example.com/article",
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatalf("WriteTo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "article.mp3"), []byte("audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			// SourceURL drifted — body unchanged.
+			{ID: "n1", Title: "Article", Body: noteBody, SourceURL: "https://new.example.com/article"},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when source_url drifted with no clean-hashes.yaml, got nil")
+	}
+	if !strings.Contains(err.Error(), "n1") {
+		t.Errorf("error must mention the note ID; got: %v", err)
+	}
+}
+
 // writeLegacyEpisodeFiles creates pre-v2 MP3 and meta.yaml files for a note,
 // mimicking what the old fetch-based pipeline produced. The meta has no
 // hash_version field, triggering the legacy-regen path in runGenerateAssets.

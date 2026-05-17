@@ -61,6 +61,7 @@ type noteTask struct {
 	bodyHash            string    // SHA-256 hex of the note body fed to TTS
 	body                string    // note body fed to TTS (fetched or Joplin body)
 	alreadySynthesised  bool      // true when files exist from a previous run
+	existingSourceURL   string    // source_url from the existing meta (alreadySynthesised only)
 	isLegacyRegen       bool      // true when pre-existing files must be snapshotted before overwrite
 	originalPublishedAt time.Time // non-zero for legacy-regen: preserves the existing published_at
 }
@@ -172,7 +173,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 			// Files belong to this note and the content is unchanged. Mark the
 			// task so Phase 2 skips synthesis and reuses the existing files.
-			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, body: body, alreadySynthesised: true})
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, body: body, alreadySynthesised: true, existingSourceURL: existing.SourceURL})
 		case mp3Exists || metaExists:
 			// Exactly one of the two files exists — partial/corrupt state. Treat
 			// as a hard conflict to avoid silently building on broken output.
@@ -218,16 +219,14 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		for _, task := range tasks {
 			// alreadySynthesised notes skip tag + body checks (content unchanged from
 			// a prior clean run) but must still pass the source URL check: if the
-			// source URL drifted after cleaning the note must be re-cleaned.
+			// source URL drifted after the last synthesis the note must be re-cleaned.
+			// Compare against the URL stored in the existing meta rather than
+			// clean-hashes.yaml: the meta is always present (we just read it) and
+			// does not have the VerifySource backward-compat hole where a missing
+			// entry silently returns true.
 			if task.alreadySynthesised {
-				if hs != nil {
-					srcOK, serr := hs.VerifySource(task.note.ID, task.note.SourceURL)
-					if serr != nil {
-						return nil, nil, nil, "", fmt.Errorf("verify source URL for %s: %w", task.note.ID, serr)
-					}
-					if !srcOK {
-						uncleaned = append(uncleaned, task.note.ID)
-					}
+				if task.note.SourceURL != task.existingSourceURL {
+					uncleaned = append(uncleaned, task.note.ID)
 				}
 				continue
 			}
