@@ -78,9 +78,9 @@ var cleanCmd = &cobra.Command{
 			}
 		}
 
-		var hs *cleanhash.Store
-		if home, err := os.UserHomeDir(); err == nil {
-			hs = cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+		hs, err := resolveHashStore()
+		if err != nil {
+			return err
 		}
 
 		return runClean(cmd.Context(), client, cleaner, f, runCleanOpts{
@@ -425,8 +425,9 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 			switch {
 			case hasMatchingBackup:
 				// A backup of the current body already exists — nothing more to capture.
-			case result.Path == articlecleaner.PathHTML:
-				// HTML clean was a no-op: body is still raw. Create backup as requested.
+			case result.Path == articlecleaner.PathHTML && len(backupBodies) == 0:
+				// HTML clean was a no-op with no prior backup: body is still raw.
+				// Create backup as requested.
 				if !opts.dryRun {
 					if _, err := client.CreateBackupNote(ctx, noteID, note.Body, joplin.BackupOpts{
 						TitlePrefix: fmt.Sprintf("[raw:%s] ", noteID),

@@ -2147,3 +2147,30 @@ func TestGenerateAssets_LegacyRegen_WithCleanedTag_Proceeds(t *testing.T) {
 		t.Errorf("expected ids=[n1], got %v", ids)
 	}
 }
+
+// TestGenerateAssets_HomeDirFailure_ReturnsError verifies that when
+// os.UserHomeDir fails and cleaner.cleaned_tag is configured, runGenerateAssets
+// returns a hard error instead of silently disabling fingerprint enforcement.
+func TestGenerateAssets_HomeDirFailure_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	orig := osUserHomeDir
+	osUserHomeDir = func() (string, error) { return "", errors.New("no home dir available") }
+	t.Cleanup(func() { osUserHomeDir = orig })
+
+	dir := t.TempDir()
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Note", Body: "# Note\n\nBody."},
+		},
+	}
+
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err == nil {
+		t.Fatal("expected error when home dir resolution fails, got nil")
+	}
+	if !strings.Contains(err.Error(), "home") {
+		t.Errorf("error must mention home dir; got: %v", err)
+	}
+}

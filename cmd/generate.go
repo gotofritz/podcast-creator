@@ -52,6 +52,21 @@ func init() {
 	rootCmd.AddCommand(generateCmd)
 }
 
+// osUserHomeDir is a package-level variable so tests can override it to simulate
+// home-directory resolution failures without modifying the real environment.
+var osUserHomeDir = os.UserHomeDir
+
+// resolveHashStore returns a Store rooted at the default path. Returns an error
+// when the home directory cannot be determined so callers can propagate it as a
+// hard failure rather than silently disabling fingerprint enforcement.
+func resolveHashStore() (*cleanhash.Store, error) {
+	home, err := osUserHomeDir()
+	if err != nil {
+		return nil, fmt.Errorf("resolve home dir for fingerprint store: %w", err)
+	}
+	return cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml")), nil
+}
+
 // noteTask holds the parsed data for one queued note after the pre-validation
 // pass, ready for synthesis.
 type noteTask struct {
@@ -211,10 +226,10 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 	// is unchanged or was ever cleaned. A body edit since the original publish would
 	// otherwise let uncleaned content bypass the gate and go straight to TTS.
 	if cleanedTag := viper.GetString("cleaner.cleaned_tag"); cleanedTag != "" {
-		// Load fingerprint store if available; nil store skips hash enforcement.
-		var hs *cleanhash.Store
-		if home, herr := os.UserHomeDir(); herr == nil {
-			hs = cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+		// Load fingerprint store; propagate error so enforcement is never silently disabled.
+		hs, herr := resolveHashStore()
+		if herr != nil {
+			return nil, nil, nil, "", herr
 		}
 
 		var uncleaned []string

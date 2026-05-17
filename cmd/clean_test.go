@@ -2114,13 +2114,14 @@ func TestRunClean_OutputEqualsBody_HTMLPath_BackupExists_TagsWithoutNewBackup(t 
 	}
 }
 
-// TestRunClean_OutputEqualsBody_HTMLPath_StaleBackupExists_CreatesNewBackup
-// verifies that when an HTML clean produces output == body and an existing
-// backup does NOT match the current body (stale — from an older note version),
-// cleanNote creates a new backup of the current raw body and tags the note.
-// Accepting a stale backup as proof would suppress capturing the current raw
-// body, making future --force re-cleans impossible from source.
-func TestRunClean_OutputEqualsBody_HTMLPath_StaleBackupExists_CreatesNewBackup(t *testing.T) {
+// TestRunClean_OutputEqualsBody_HTMLPath_StaleBackupExists_CannotConfirmReturnsError
+// verifies that when an HTML clean produces output == body and a non-matching
+// backup exists that cannot be confirmed as the source of a prior partial run
+// (re-cleaning the backup does not reproduce the current body), cleanNote returns
+// an error directing the user to --force. Without this check the code would
+// create a new backup labelled "raw" from an already-cleaned body and silently
+// tag the note, destroying the trustworthy raw backup.
+func TestRunClean_OutputEqualsBody_HTMLPath_StaleBackupExists_CannotConfirmReturnsError(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
 	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
@@ -2130,19 +2131,23 @@ func TestRunClean_OutputEqualsBody_HTMLPath_StaleBackupExists_CreatesNewBackup(t
 	// Stale backup from an older version of the note — body differs from current.
 	client.rawBackupBodies = []string{"old version of body"}
 
-	err := runClean(context.Background(), client, htmlPathCleaner{"raw body"}, &fakeHTMLFetcher{html: "<html>...</html>"}, runCleanOpts{
+	// htmlMapCleaner{}: passthrough (in.Markdown returned unchanged).
+	// Initial call: Markdown="raw body" → "raw body" = note.Body (no-op).
+	// Guard call: Markdown="old version of body" → "old version of body" ≠ note.Body.
+	// Cannot confirm partial success → must return error.
+	err := runClean(context.Background(), client, htmlMapCleaner{}, &fakeHTMLFetcher{html: "<html>...</html>"}, runCleanOpts{
 		noteIDs:     []string{"n1"},
 		backup:      true,
 		rulesLoaded: 1,
 	})
-	if err != nil {
-		t.Fatalf("HTML-path output==body with stale backup must not error: %v", err)
+	if err == nil {
+		t.Fatal("stale backup that cannot confirm prior clean must return error, got nil")
 	}
-	if len(client.backupNotes) == 0 {
-		t.Error("CreateBackupNote must be called to capture current raw body when existing backup is stale")
+	if !strings.Contains(err.Error(), "force") {
+		t.Errorf("error must mention --force; got: %v", err)
 	}
-	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
-		t.Error("podcast:cleaned must be added after backup is created")
+	if len(client.backupNotes) > 0 {
+		t.Error("must not create a new backup when confirmation fails (would mislabel cleaned body as raw)")
 	}
 }
 
@@ -2595,5 +2600,88 @@ func TestRunClean_HTMLPath_PartialSuccess_ForceOverridesGuard(t *testing.T) {
 	}
 	if client.lastPutID != "n1" {
 		t.Errorf("UpdateNoteBody must be called when --force; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// TestRunClean_HTMLPath_NoOpClean_NonMatchingBackup_ConfirmedRecovery verifies
+// that when an HTML clean returns Output == note.Body (no-op) and a non-matching
+// raw backup exists, cleanNote does NOT create a new backup from the already-cleaned
+// body. Instead it runs the partial-success guard: re-cleaning the backup with the
+// live HTML confirms the prior run wrote the current body, so cleanNote re-tags
+// without overwriting and without creating a misleadingly-labelled backup.
+func TestRunClean_HTMLPath_NoOpClean_NonMatchingBackup_ConfirmedRecovery(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: cleanedBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	// Non-matching backup: original raw body from before the prior HTML clean.
+	client.rawBackupBodies = []string{rawBody}
+
+	// htmlMapCleaner: note.Body (cleanedBody) → passthrough (= cleanedBody):
+	// triggers result.Output == note.Body on the initial clean call.
+	// rawBody → cleanedBody: confirms the prior partial-success run.
+	c := htmlMapCleaner{
+		rawBody: cleanedBody,
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		backup:      true,
+	})
+	if err != nil {
+		t.Fatalf("confirmed partial-success must not error, got: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must NOT be called on confirmed partial-success recovery")
+	}
+	if len(client.backupNotes) > 0 {
+		t.Error("must not create a new backup when non-matching backup already exists (would overwrite raw with cleaned body)")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("recovered note must be tagged as cleaned")
+	}
+}
+
+// TestRunClean_HTMLPath_NoOpClean_NonMatchingBackup_AmbiguousReturnsError
+// verifies that when an HTML clean is a no-op and a non-matching backup exists
+// but re-cleaning it does not reproduce the current note body (site changed),
+// cleanNote returns an error. Without this guard the code would create a new
+// backup labelled "raw" from an already-cleaned body and silently tag the note.
+func TestRunClean_HTMLPath_NoOpClean_NonMatchingBackup_AmbiguousReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: cleanedBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{rawBody}
+
+	// rawBody → "something else": cannot confirm prior partial run.
+	c := htmlMapCleaner{
+		rawBody: "something else",
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		backup:      true,
+	})
+	if err == nil {
+		t.Fatal("ambiguous non-matching backup on HTML no-op must return error, got nil")
+	}
+	if !strings.Contains(err.Error(), "force") {
+		t.Errorf("error must mention --force; got: %v", err)
+	}
+	if len(client.backupNotes) > 0 {
+		t.Error("must not create a new backup when ambiguous (would overwrite raw with cleaned body)")
 	}
 }
