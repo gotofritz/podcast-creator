@@ -1,6 +1,6 @@
 # cleanNote state-machine refactor plan
 
-Status: planned (not started).
+Status: done. Commit: 574225e (branch claude/heuristic-article-cleaner-995mR). Step 6 (collapse duplicate tests) skipped — not required by acceptance criteria.
 Author: design pass after ~100 review/fix iterations on the heuristic-article-cleaner branch.
 
 ## Why
