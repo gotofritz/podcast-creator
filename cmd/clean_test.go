@@ -2685,3 +2685,41 @@ func TestRunClean_HTMLPath_NoOpClean_NonMatchingBackup_AmbiguousReturnsError(t *
 		t.Error("must not create a new backup when ambiguous (would overwrite raw with cleaned body)")
 	}
 }
+
+// TestRunClean_HTMLPath_OverwriteGuard_MatchingBackupUnblocksClean verifies
+// that the HTML overwrite guard does not block a normal clean when at least one
+// raw backup matches the current note body (proving the note is still pre-clean)
+// even if another older backup does not match. Without tracking anyBackupMatchesNoteBody,
+// the guard fires on the non-matching backup alone and returns a spurious --force error.
+func TestRunClean_HTMLPath_OverwriteGuard_MatchingBackupUnblocksClean(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: rawBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	// Two backups: one matches current body (proves pre-clean state), one stale.
+	client.rawBackupBodies = []string{rawBody, "old stale backup"}
+
+	// htmlMapCleaner: rawBody → cleanedBody (HTML path clean succeeds).
+	c := htmlMapCleaner{
+		rawBody: cleanedBody,
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+	})
+	if err != nil {
+		t.Fatalf("matching backup proves pre-clean state; must not block with --force error, got: %v", err)
+	}
+	if client.lastPutID != "n1" {
+		t.Errorf("UpdateNoteBody must be called; lastPutID=%q", client.lastPutID)
+	}
+	if client.lastPutBody != cleanedBody {
+		t.Errorf("UpdateNoteBody body = %q, want %q", client.lastPutBody, cleanedBody)
+	}
+}

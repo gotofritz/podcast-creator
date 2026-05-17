@@ -536,8 +536,10 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 			return fmt.Errorf("check backup before HTML overwrite for %s: %w", noteID, findErr)
 		}
 		hasNonIdenticalBackup := false
+		anyBackupMatchesNoteBody := false
 		for _, backupBody := range backupBodies {
 			if backupBody == note.Body {
+				anyBackupMatchesNoteBody = true
 				continue // backup equals current body — note is in pre-clean state
 			}
 			hasNonIdenticalBackup = true
@@ -564,7 +566,7 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 				return nil
 			}
 		}
-		if hasNonIdenticalBackup {
+		if hasNonIdenticalBackup && !anyBackupMatchesNoteBody {
 			return fmt.Errorf("note %s: raw backup exists but current body cannot be confirmed as the output of a prior HTML clean; use --force to overwrite with fresh HTML or verify and tag manually", noteID)
 		}
 	}
