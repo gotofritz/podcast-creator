@@ -3094,3 +3094,37 @@ func (s *failingHashStore) Has(_ string) (bool, error)             { return fals
 func (s *failingHashStore) Verify(_, _ string) (bool, error)       { return true, nil }
 func (s *failingHashStore) VerifySource(_, _ string) (bool, error) { return true, nil }
 func (s *failingHashStore) Set(_, _, _ string) error               { return s.setErr }
+
+// TestRunClean_Apply_HTML_NoBackup_RawBackupTagSet_CreatesBackup is a
+// regression test for the backupNone + HTML partial-success overwrite risk.
+// When rawBackupTag is configured, the first HTML write must always create a
+// raw backup to prove pre-clean state — even without the --backup flag.
+// Dispatch table cell: C-AP × HTML × BN (rawBackupTag set, no --backup).
+func TestRunClean_Apply_HTML_NoBackup_RawBackupTagSet_CreatesBackup(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Body: rawBody, SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// No existing backups (backupNone state).
+
+	// htmlMapCleaner: rawBody → cleanedBody (Apply outcome, HTML path).
+	err := runClean(context.Background(), client, htmlMapCleaner{rawBody: cleanedBody}, &fakeHTMLFetcher{html: "<html><body>" + rawBody + "</body></html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		// backup flag intentionally false — rawBackupTag alone should trigger backup.
+	})
+	if err != nil {
+		t.Fatalf("apply + HTML + no backup + rawBackupTag must succeed: %v", err)
+	}
+	if len(client.backupOpts) == 0 {
+		t.Error("backup must be created for first HTML write when rawBackupTag is configured, even without --backup flag")
+	}
+	if client.lastPutID != "n1" {
+		t.Error("UpdateNoteBody must be called on apply path")
+	}
+}

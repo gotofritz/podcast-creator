@@ -180,11 +180,15 @@ func execApply(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 
 	switch in.decision.state {
 	case backupNone:
-		// No stale backup to check: no evidence of a prior partial run.
+		// No stale backup: no evidence of a prior partial run. For HTML cleans,
+		// always create a backup when rawBackupTag is configured — this proves the
+		// pre-clean state and prevents a later retry from silently overwriting an
+		// already-cleaned body with fresh live-site output if the previous run
+		// failed between UpdateNoteBody and AddTag/hashStore.Set.
 		if in.opts.dryRun {
 			return nil
 		}
-		if needsBackup {
+		if needsBackup || (in.decision.path == articlecleaner.PathHTML && in.rawBackupTag != "") {
 			if err := in.createBackup(ctx, client); err != nil {
 				return err
 			}

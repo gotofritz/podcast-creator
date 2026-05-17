@@ -230,6 +230,16 @@ func TestStore_VerifySource_BothEmpty_ReturnsTrue(t *testing.T) {
 	}
 }
 
+// TestStore_Set_DirSyncDoesNotError verifies that the directory fsync added
+// after os.Rename does not cause Set to return an error on a normal tmpfs/ext4
+// directory. This is a smoke test; crash-durability cannot be verified in-process.
+func TestStore_Set_DirSyncDoesNotError(t *testing.T) {
+	s := cleanhash.NewStore(filepath.Join(t.TempDir(), "hashes.yaml"))
+	if err := s.Set("n1", "body", "https://example.com"); err != nil {
+		t.Fatalf("Set must not error after dir sync: %v", err)
+	}
+}
+
 func TestStore_LegacyFormat_LoadsHashOnly(t *testing.T) {
 	// Old format: plain noteID → hash string map. Simulate by writing it directly.
 	dir := t.TempDir()

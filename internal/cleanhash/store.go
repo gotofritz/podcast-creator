@@ -176,6 +176,21 @@ func (s *Store) save() error {
 	if err := os.Rename(tmpName, s.path); err != nil {
 		return fmt.Errorf("rename clean-hashes into place: %w", err)
 	}
+	// Sync the parent directory so the renamed entry is flushed to disk. Without
+	// this, a crash between Rename and the directory flush can lose the file even
+	// though Rename itself is atomic on POSIX.
+	dirFd, err := os.Open(dir)
+	if err != nil {
+		return fmt.Errorf("sync clean-hashes dir: open: %w", err)
+	}
+	syncErr := dirFd.Sync()
+	closeErr := dirFd.Close()
+	if syncErr != nil {
+		return fmt.Errorf("sync clean-hashes dir: %w", syncErr)
+	}
+	if closeErr != nil {
+		return fmt.Errorf("close clean-hashes dir: %w", closeErr)
+	}
 	committed = true
 	return nil
 }
