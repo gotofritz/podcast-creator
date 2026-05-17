@@ -617,9 +617,12 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 // existing / skip" so callers that pipe only enough input for earlier prompts
 // do not see an error.
 func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetcherFields {
-	defaultVal := "N"
-	if existing != nil && existing.Enabled {
-		defaultVal = "y"
+	// Default to enabled when no existing config: aligns with the runtime default
+	// (viper SetDefault + config template both use true) so pressing Enter on a
+	// fresh config gives the same result as the non-interactive path.
+	defaultVal := "y"
+	if existing != nil && !existing.Enabled {
+		defaultVal = "N"
 	}
 	fmt.Printf("Enable source URL fetching? (y/N) [%s]: ", defaultVal)
 	if !scanner.Scan() {
@@ -637,9 +640,14 @@ func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetch
 		}
 		return f
 	}
-	// Write explicit enabled: false so the viper default of true does not
-	// silently re-enable fetching for users who explicitly declined it.
-	return &fetcherFields{Enabled: false}
+	// Disabled: preserve existing non-enabled fields so a no-op refresh does
+	// not silently drop timeout_secs / user_agent the user may want to keep.
+	f := &fetcherFields{Enabled: false}
+	if existing != nil {
+		f.TimeoutSecs = existing.TimeoutSecs
+		f.UserAgent = existing.UserAgent
+	}
+	return f
 }
 
 func marshalConfig(cfg podcastConfig) (string, error) {

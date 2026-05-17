@@ -1486,3 +1486,90 @@ func TestRunConfigInit_Interactive_FetcherDeclined_WritesDisabled(t *testing.T) 
 		t.Errorf("fetcher.enabled must be false when user declined, got:\n%s", string(data))
 	}
 }
+
+// TestRunConfigInit_Interactive_FreshConfig_FetcherDefaultsToEnabled verifies
+// that on a fresh (no existing) config, pressing Enter at the fetcher prompt
+// writes fetcher.enabled: true. The interactive default must align with the
+// runtime default (viper + config template both default to true), so a user
+// who accepts all defaults gets a consistent result.
+func TestRunConfigInit_Interactive_FreshConfig_FetcherDefaultsToEnabled(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	// Blanks for all prompts including fetcher — accept every default.
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, false); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Fetcher == nil {
+		t.Fatal("fetcher section must be present when default is accepted on fresh config")
+	}
+	if !cfg.Fetcher.Enabled {
+		t.Error("fetcher.enabled must be true when user accepts default on fresh config; got false")
+	}
+}
+
+// TestRunConfigInit_Interactive_PreservesExistingFetcherFieldsWhenDisabled verifies
+// that accepting the default (keep disabled) on an existing config with
+// fetcher.enabled: false preserves timeout_secs and user_agent. Rewriting only
+// {enabled: false} on a no-op refresh silently drops settings the user expects
+// to survive for later re-enablement.
+func TestRunConfigInit_Interactive_PreservesExistingFetcherFieldsWhenDisabled(t *testing.T) {
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "config.yaml")
+
+	existing := "podcast:\n  title: T\n  description: D\n  author: A\n  email: e@e.com\n  language: en\n  base_url: http://x.com\n  image_url: http://x.com/img.png\ntts:\n  provider: pocket-tts\n  url: http://localhost:8000\noutput:\n  dir: .\npublish:\n  branch: main\njoplin:\n  api_url: http://localhost:41184\n  api_token: \"\"\n  tag_queued: podcast:queued\n  tag_published: podcast:published\nfetcher:\n  enabled: false\n  timeout_secs: 30\n  user_agent: MyBot/1.0\n"
+	if err := os.WriteFile(dest, []byte(existing), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Blanks for all prompts + cleaner (skip) + fetcher (accept default N → keep disabled).
+	inputs := strings.Repeat("\n", len(configPrompts)) + "\n\n"
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.WriteString(inputs); err != nil {
+		t.Fatal(err)
+	}
+	_ = w.Close()
+
+	if err := runConfigInitTo(r, dest, false, true, true); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	_ = r.Close()
+
+	data, _ := os.ReadFile(dest)
+	var cfg podcastConfig
+	if err := yaml.Unmarshal(data, &cfg); err != nil {
+		t.Fatalf("generated YAML invalid: %v", err)
+	}
+	if cfg.Fetcher == nil {
+		t.Fatal("fetcher section must be preserved")
+	}
+	if cfg.Fetcher.Enabled {
+		t.Error("fetcher.enabled must stay false")
+	}
+	if cfg.Fetcher.TimeoutSecs != 30 {
+		t.Errorf("timeout_secs = %d, want 30 (must be preserved)", cfg.Fetcher.TimeoutSecs)
+	}
+	if cfg.Fetcher.UserAgent != "MyBot/1.0" {
+		t.Errorf("user_agent = %q, want \"MyBot/1.0\" (must be preserved)", cfg.Fetcher.UserAgent)
+	}
+}
