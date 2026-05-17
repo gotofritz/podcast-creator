@@ -388,6 +388,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		// repo) so that git add -A never stages them during publish. They are
 		// pre-registered in noteSnaps immediately so the outer defer can restore
 		// them even if synthesis fails for this same note.
+		bodyDestPath := filepath.Join(outputDir, task.slug+".body.md")
 		var snaps []string
 		if task.isLegacyRegen || task.needsSnapshot {
 			if snapDir == "" {
@@ -407,6 +408,19 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 				return nil, nil, nil, "", fmt.Errorf("snapshot legacy meta %s: %w", task.slug, err)
 			}
 			snaps = []string{mp3Snap, metaSnap}
+			// If a body.md from a prior --save-artifacts run exists, include it in
+			// the snapshot so rollback can restore it and success can remove it
+			// consistently. Without this, rollback deletes it (saveArtifacts=true)
+			// or leaves it stale (saveArtifacts=false).
+			if fileExists(bodyDestPath) {
+				bodySnap := filepath.Join(snapDir, task.slug+".body.md")
+				if err := os.Rename(bodyDestPath, bodySnap); err != nil {
+					_ = os.Rename(mp3Snap, outPath)
+					_ = os.Rename(metaSnap, metaPath)
+					return nil, nil, nil, "", fmt.Errorf("snapshot legacy body %s: %w", task.slug, err)
+				}
+				snaps = append(snaps, bodySnap)
+			}
 			// Pre-register so the outer defer restores on any subsequent failure.
 			// noteFiles placeholder (nil) is filled in after synthesis succeeds.
 			noteFiles = append(noteFiles, nil)
@@ -415,10 +429,11 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 
 		// Build the full path list and register it before any write so the
 		// deferred rollback can clean up partial files if Synthesise or any
-		// subsequent write fails.
+		// subsequent write fails. bodyDestPath must be in paths when snapped
+		// (len(snaps)>2) so rollbackSnapEntry maps it to its snap correctly.
 		paths := []string{outPath, metaPath}
-		if saveArtifacts {
-			paths = append(paths, filepath.Join(outputDir, task.slug+".body.md"))
+		if saveArtifacts || len(snaps) > 2 {
+			paths = append(paths, bodyDestPath)
 		}
 		if task.isLegacyRegen || task.needsSnapshot {
 			noteFiles[len(noteFiles)-1] = paths // fill the pre-registered placeholder
@@ -432,8 +447,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			return nil, nil, nil, "", fmt.Errorf("synthesise %s: %w", task.slug, err)
 		}
 		if saveArtifacts {
-			bodyPath := paths[2]
-			if err := os.WriteFile(bodyPath, []byte(task.body), 0644); err != nil {
+			if err := os.WriteFile(bodyDestPath, []byte(task.body), 0644); err != nil {
 				return nil, nil, nil, "", fmt.Errorf("write body artifact %s: %w", task.slug, err)
 			}
 		}

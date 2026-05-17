@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/andybalholm/cascadia"
 	"gopkg.in/yaml.v3"
 )
 
@@ -288,6 +289,24 @@ func tombstoneDomain(dir string, e os.DirEntry) (string, error) {
 	return strings.ToLower(stub.Domain), nil
 }
 
+// validateHTMLSpec checks that all html.keep and html.strip entries are valid
+// CSS selectors. A malformed selector is accepted by YAML and goquery but
+// panics or returns wrong results at clean time; rejecting it at load time
+// mirrors the existing regex validation for Markdown patterns.
+func validateHTMLSpec(spec HTMLSpec) error {
+	for _, sel := range spec.Keep {
+		if _, err := cascadia.ParseGroup(sel); err != nil {
+			return fmt.Errorf("invalid html.keep selector %q: %w", sel, err)
+		}
+	}
+	for _, sel := range spec.Strip {
+		if _, err := cascadia.ParseGroup(sel); err != nil {
+			return fmt.Errorf("invalid html.strip selector %q: %w", sel, err)
+		}
+	}
+	return nil
+}
+
 // validateMarkdownSpec checks that all strip_lines and strip_blocks patterns in
 // spec are non-empty valid regular expressions. Empty patterns compile to
 // regexp("") which matches every line and would silently strip all content.
@@ -339,6 +358,9 @@ func loadFile(path string) (*Rule, error) {
 			return nil, fmt.Errorf("invalid path_regex %q: %w", rule.Match.PathRegex, err)
 		}
 		rule.pathRe = re
+	}
+	if err := validateHTMLSpec(rule.HTML); err != nil {
+		return nil, err
 	}
 	if err := validateMarkdownSpec(rule.MarkdownPost); err != nil {
 		return nil, fmt.Errorf("markdown_post: %w", err)

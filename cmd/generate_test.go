@@ -1758,6 +1758,83 @@ func TestGenerateAssets_LegacyRegen_CleansBodyArtifactOnRollback(t *testing.T) {
 }
 
 // TestGenerateCmd_LegacyRegen_CleansBodyArtifactOnSubsequentAddTagFailure
+
+// TestGenerateAssets_LegacyRegen_RestoresPreExistingBodyArtifact is a
+// regression test for the case where body.md exists from a prior
+// --save-artifacts run and a new regen with save_artifacts=true overwrites it
+// then rolls back. Before the fix the old body.md was lost: the current run's
+// os.WriteFile replaced it, then rollback removed files[2] without restoring
+// the original content.
+func TestGenerateAssets_LegacyRegen_RestoresPreExistingBodyArtifact(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.save_artifacts", true) // current run writes new body.md
+
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+	const oldBodyMd = "# Note One\n\nOld cleaned body."
+	if err := os.WriteFile(filepath.Join(dir, "note-one.body.md"), []byte(oldBodyMd), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+		{ID: "n2", Title: "Note Two", Body: "# Note Two\n\nNew note."},
+	}}
+
+	tts := &failAfterTTS{succeedCount: 1} // n1 succeeds; n2 fails → rollback n1
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, tts, dir)
+	if err == nil {
+		t.Fatal("expected synthesis failure for n2")
+	}
+
+	mp3, _ := os.ReadFile(filepath.Join(dir, "note-one.mp3"))
+	if string(mp3) != "old audio" {
+		t.Errorf("old mp3 must be restored; got %q", string(mp3))
+	}
+	got, readErr := os.ReadFile(filepath.Join(dir, "note-one.body.md"))
+	if readErr != nil {
+		t.Errorf("pre-existing note-one.body.md must be restored on rollback: %v", readErr)
+	} else if string(got) != oldBodyMd {
+		t.Errorf("restored body.md = %q, want %q", string(got), oldBodyMd)
+	}
+}
+
+// TestGenerateAssets_LegacyRegen_RemovesStaleBodyWhenSaveArtifactsFalse verifies
+// that when save_artifacts is false and body.md already exists from a prior run,
+// a successful regen removes it so it does not silently diverge from the new episode.
+func TestGenerateAssets_LegacyRegen_RemovesStaleBodyWhenSaveArtifactsFalse(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.save_artifacts", false)
+
+	dir := t.TempDir()
+	writeLegacyEpisodeFiles(t, dir, "note-one", "n1")
+	if err := os.WriteFile(filepath.Join(dir, "note-one.body.md"), []byte("old body"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
+		{ID: "n1", Title: "Note One", Body: "# Note One\n\nContent."},
+	}}
+
+	_, _, noteSnaps, snapDir, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	// Simulate caller snap cleanup on success.
+	for _, snaps := range noteSnaps {
+		for _, f := range snaps {
+			_ = os.Remove(f)
+		}
+	}
+	if snapDir != "" {
+		_ = os.Remove(snapDir)
+	}
+
+	if _, statErr := os.Stat(filepath.Join(dir, "note-one.body.md")); statErr == nil {
+		t.Error("stale note-one.body.md must be removed when save_artifacts is false")
+	}
+}
+
 // verifies that when AddTag fails for note i and a subsequent note j is a
 // legacy-regen, the rollback for j restores old files AND removes body.md.
 func TestGenerateCmd_LegacyRegen_CleansBodyArtifactOnSubsequentAddTagFailure(t *testing.T) {

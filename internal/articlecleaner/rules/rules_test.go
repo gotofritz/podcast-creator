@@ -1089,3 +1089,90 @@ func TestLoad_UnreadableTombstone_LogsAndFallsBackToFilename(t *testing.T) {
 		t.Error("unreadable tombstone in lenient dir must still mask rule via filename fallback")
 	}
 }
+
+const invalidKeepSelectorRule = `
+domain: example.com
+match:
+  hosts:
+    - example.com
+html:
+  keep:
+    - "article[unclosed"
+`
+
+const invalidStripSelectorRule = `
+domain: example.com
+match:
+  hosts:
+    - example.com
+html:
+  keep:
+    - "article"
+  strip:
+    - "div[unclosed"
+`
+
+// TestLoad_InvalidHTMLKeepSelector_SkipsWithWarning verifies that a rule with
+// an invalid CSS selector in html.keep is rejected at load time in a lenient
+// directory. A malformed selector would otherwise panic or return wrong results
+// at clean time, turning a rule typo into a runtime failure.
+func TestLoad_InvalidHTMLKeepSelector_SkipsWithWarning(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "bad.yaml", invalidKeepSelectorRule)
+	writeFile(t, dir, "other.net.yaml", anotherRule)
+
+	set, err := rules.Load([]string{dir})
+	if err != nil {
+		t.Fatalf("invalid html.keep selector must not cause Load to error in lenient dir: %v", err)
+	}
+	if set.Match("https://other.net") == nil {
+		t.Error("sibling rule must load even when html.keep selector is invalid")
+	}
+	if set.Match("https://example.com") != nil {
+		t.Error("rule with invalid html.keep selector must be skipped")
+	}
+}
+
+// TestLoad_InvalidHTMLStripSelector_SkipsWithWarning verifies that a rule with
+// an invalid CSS selector in html.strip is rejected at load time in a lenient
+// directory.
+func TestLoad_InvalidHTMLStripSelector_SkipsWithWarning(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "bad.yaml", invalidStripSelectorRule)
+	writeFile(t, dir, "other.net.yaml", anotherRule)
+
+	set, err := rules.Load([]string{dir})
+	if err != nil {
+		t.Fatalf("invalid html.strip selector must not cause Load to error in lenient dir: %v", err)
+	}
+	if set.Match("https://other.net") == nil {
+		t.Error("sibling rule must load even when html.strip selector is invalid")
+	}
+	if set.Match("https://example.com") != nil {
+		t.Error("rule with invalid html.strip selector must be skipped")
+	}
+}
+
+// TestLoadStrict_InvalidHTMLKeepSelector_ReturnsError verifies that an invalid
+// css selector in html.keep surfaces as an error in a strict directory.
+func TestLoadStrict_InvalidHTMLKeepSelector_ReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "example.com.yaml", invalidKeepSelectorRule)
+
+	_, err := rules.LoadStrict(nil, dir)
+	if err == nil {
+		t.Fatal("LoadStrict must return error for invalid html.keep selector")
+	}
+}
+
+// TestLoadStrict_InvalidHTMLStripSelector_ReturnsError verifies that an invalid
+// CSS selector in html.strip surfaces as an error in a strict directory.
+func TestLoadStrict_InvalidHTMLStripSelector_ReturnsError(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "example.com.yaml", invalidStripSelectorRule)
+
+	_, err := rules.LoadStrict(nil, dir)
+	if err == nil {
+		t.Fatal("LoadStrict must return error for invalid html.strip selector")
+	}
+}
