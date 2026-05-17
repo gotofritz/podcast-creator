@@ -14,9 +14,9 @@ func TestAllCmd_CallsStepsInOrder(t *testing.T) {
 	var taggedIDs []string
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			called = append(called, "generate")
-			return []string{"n1", "n2"}, nil, nil
+			return []string{"n1", "n2"}, nil, nil, nil
 		},
 		feed: func() (string, string, error) {
 			called = append(called, "feed")
@@ -47,7 +47,7 @@ func TestAllCmd_TagNotCalledOnFeedFailure(t *testing.T) {
 	tagCalled := false
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) { return []string{"n1"}, nil, nil },
+		generateAssets: func() ([]string, [][]string, [][]string, error) { return []string{"n1"}, nil, nil, nil },
 		feed:           func() (string, string, error) { return "", "", errors.New("feed failed") },
 		publish:        func() (bool, error) { return false, nil },
 		tag: func(ids []string) error {
@@ -67,7 +67,7 @@ func TestAllCmd_TagNotCalledOnPublishFailure(t *testing.T) {
 	tagCalled := false
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) { return []string{"n1"}, nil, nil },
+		generateAssets: func() ([]string, [][]string, [][]string, error) { return []string{"n1"}, nil, nil, nil },
 		feed:           func() (string, string, error) { return "", "", nil },
 		publish:        func() (bool, error) { return false, errors.New("publish failed") },
 		tag: func(ids []string) error {
@@ -87,9 +87,9 @@ func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 	var called []string
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			called = append(called, "generate")
-			return nil, nil, errors.New("generate failed")
+			return nil, nil, nil, errors.New("generate failed")
 		},
 		feed: func() (string, string, error) {
 			called = append(called, "feed")
@@ -121,10 +121,10 @@ func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-one.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil, nil
 		},
 		feed:    func() (string, string, error) { return "", "", errors.New("feed failed") },
 		publish: func() (bool, error) { return false, nil },
@@ -154,10 +154,10 @@ func TestAllCmd_RollsBackFilesWhenPublishFailsBeforeCommit(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-two.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil, nil
 		},
 		feed:    func() (string, string, error) { return "", "", nil },
 		publish: func() (bool, error) { return false, errors.New("git not a repository") },
@@ -187,10 +187,10 @@ func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-three.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil, nil
 		},
 		feed:    func() (string, string, error) { return "", "", nil },
 		publish: func() (bool, error) { return true, errors.New("git push failed") },
@@ -218,10 +218,10 @@ func TestAllCmd_RollsBackFeedXMLWhenPublishFailsBeforeCommit(t *testing.T) {
 	feedPath := filepath.Join(dir, "feed.xml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil, nil
 		},
 		feed: func() (string, string, error) {
 			_ = os.WriteFile(feedPath, []byte("<rss/>"), 0644)
@@ -267,10 +267,10 @@ func TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit(t *testing.T) {
 	metaPath := filepath.Join(dir, "article.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil, nil
 		},
 		feed: func() (string, string, error) {
 			// Simulate backup-then-replace that the real closure performs.
@@ -321,7 +321,7 @@ func TestRunAll_SurfacesRestoreErrorAlongsidePublishError(t *testing.T) {
 	publishErr := errors.New("simulated publish failure")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) { return nil, nil, nil },
+		generateAssets: func() ([]string, [][]string, [][]string, error) { return nil, nil, nil, nil },
 		feed: func() (string, string, error) {
 			// Return a nonexistent prevPath to force restoreFeed to fail when
 			// runAll tries to read it during rollback.
@@ -408,7 +408,7 @@ func TestAllCmd_BackupNotStagedByPublish(t *testing.T) {
 
 	var dirContentsAtPublish []string
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) { return nil, nil, nil },
+		generateAssets: func() ([]string, [][]string, [][]string, error) { return nil, nil, nil, nil },
 		feed: func() (string, string, error) {
 			// Backup must go outside outputDir (dir) so git add -A never sees it.
 			backupPath, backupErr := backupFeed(feedPath, os.TempDir())
@@ -458,10 +458,10 @@ func TestAllCmd_PreservesEpisodeFilesWhenFeedRestoreFails(t *testing.T) {
 	publishErr := errors.New("simulated publish failure")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil, nil
 		},
 		feed: func() (string, string, error) {
 			// Nonexistent backup forces restoreFeed to fail during rollback.
@@ -504,7 +504,7 @@ func TestAllCmd_KeepsBackupWhenRestoreFails(t *testing.T) {
 	publishErr := errors.New("simulated publish failure")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) { return nil, nil, nil },
+		generateAssets: func() ([]string, [][]string, [][]string, error) { return nil, nil, nil, nil },
 		feed:           func() (string, string, error) { return newFeedPath, backupPath, nil },
 		publish:        func() (bool, error) { return false, publishErr },
 		tag:            func(ids []string) error { return nil },
@@ -515,6 +515,67 @@ func TestAllCmd_KeepsBackupWhenRestoreFails(t *testing.T) {
 	// Backup must still exist — it is the only intact copy of the previous feed.
 	if _, statErr := os.Stat(backupPath); statErr != nil {
 		t.Errorf("backup must be preserved when restore fails, got stat error: %v", statErr)
+	}
+}
+
+// TestAllCmd_LegacyRegen_KeepsSnapsWhenFeedRestoreFails verifies that when a
+// legacy-regen episode's new files are preserved because feed.xml restore failed,
+// the corresponding .tmp-snap files (the only copy of the previous MP3/meta) are
+// also preserved. Deleting them would destroy the user's only rollback path even
+// though the backup feed is deliberately kept for manual recovery.
+func TestAllCmd_LegacyRegen_KeepsSnapsWhenFeedRestoreFails(t *testing.T) {
+	dir := t.TempDir()
+
+	// Simulate a legacy-regen note: old MP3/meta renamed to .tmp-snap before
+	// synthesis; new files written in place.
+	oldMP3 := filepath.Join(dir, "article.mp3")
+	oldMeta := filepath.Join(dir, "article.meta.yaml")
+	snapMP3 := filepath.Join(dir, "article.mp3.tmp-snap")
+	snapMeta := filepath.Join(dir, "article.meta.yaml.tmp-snap")
+
+	if err := os.WriteFile(snapMP3, []byte("old audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snapMeta, []byte("old meta"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	feedPath := filepath.Join(dir, "feed.xml")
+	if err := os.WriteFile(feedPath, []byte("<rss>new</rss>"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	publishErr := errors.New("simulated publish failure")
+
+	err := runAll(allRunner{
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
+			// Write new files (synthesis output).
+			_ = os.WriteFile(oldMP3, []byte("new audio"), 0644)
+			_ = os.WriteFile(oldMeta, []byte("new meta"), 0644)
+			// noteFiles = new paths; noteSnaps = snap paths (legacy-regen pattern).
+			return []string{"n1"},
+				[][]string{{oldMP3, oldMeta}},
+				[][]string{{snapMP3, snapMeta}},
+				nil
+		},
+		feed: func() (string, string, error) {
+			// Nonexistent backup forces restoreFeed to fail.
+			return feedPath, filepath.Join(dir, "nonexistent-backup.xml"), nil
+		},
+		publish: func() (bool, error) { return false, publishErr },
+		tag:     func(ids []string) error { return nil },
+	})
+
+	if err == nil {
+		t.Fatal("expected error, got nil")
+	}
+
+	// Snap files must be preserved: they are the only copy of the old MP3/meta.
+	if _, statErr := os.Stat(snapMP3); statErr != nil {
+		t.Errorf("snapMP3 (%s) must be preserved when feed restore fails: %v", snapMP3, statErr)
+	}
+	if _, statErr := os.Stat(snapMeta); statErr != nil {
+		t.Errorf("snapMeta (%s) must be preserved when feed restore fails: %v", snapMeta, statErr)
 	}
 }
 
@@ -555,10 +616,10 @@ func TestAllCmd_PreservesFilesOnTagFailure(t *testing.T) {
 	metaPath := filepath.Join(dir, "article-four.meta.yaml")
 
 	err := runAll(allRunner{
-		generateAssets: func() ([]string, [][]string, error) {
+		generateAssets: func() ([]string, [][]string, [][]string, error) {
 			_ = os.WriteFile(mp3Path, []byte("fake"), 0644)
 			_ = os.WriteFile(metaPath, []byte("fake"), 0644)
-			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil
+			return []string{"n1"}, [][]string{{mp3Path, metaPath}}, nil, nil
 		},
 		feed:    func() (string, string, error) { return "", "", nil },
 		publish: func() (bool, error) { return true, nil },

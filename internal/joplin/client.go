@@ -30,4 +30,7 @@ type Client interface {
 
 	// AddTag adds a tag to a note by tag name, creating the tag if needed.
 	AddTag(ctx context.Context, noteID string, tagName string) error
+
+	// HasTag reports whether noteID currently carries tagName.
+	HasTag(ctx context.Context, noteID, tagName string) (bool, error)
 }

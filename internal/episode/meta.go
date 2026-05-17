@@ -19,6 +19,7 @@ type Meta struct {
 	FileSizeBytes   int64     `yaml:"file_size_bytes"`
 	Description     string    `yaml:"description,omitempty"`
 	BodyHash        string    `yaml:"body_hash,omitempty"`
+	HashVersion     string    `yaml:"hash_version,omitempty"` // "v2" = SHA-256 of Joplin body; absent = legacy pipeline
 }
 
 func (m *Meta) WriteTo(dir string) error {

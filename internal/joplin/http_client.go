@@ -17,22 +17,24 @@ type HTTPClient struct {
 	token        string
 	tagQueued    string
 	tagPublished string
+	tagRawBackup string
 	http         *http.Client
 }
 
 // NewHTTPClient returns a Client backed by the Joplin HTTP API at baseURL.
-func NewHTTPClient(baseURL, token, tagQueued, tagPublished string) *HTTPClient {
-	return NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished, http.DefaultTransport)
+func NewHTTPClient(baseURL, token, tagQueued, tagPublished, tagRawBackup string) *HTTPClient {
+	return NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished, tagRawBackup, http.DefaultTransport)
 }
 
 // NewHTTPClientWithTransport returns a Client using the provided RoundTripper.
 // Useful in tests to inject a transport with specific connection limits.
-func NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished string, rt http.RoundTripper) *HTTPClient {
+func NewHTTPClientWithTransport(baseURL, token, tagQueued, tagPublished, tagRawBackup string, rt http.RoundTripper) *HTTPClient {
 	return &HTTPClient{
 		baseURL:      strings.TrimRight(baseURL, "/"),
 		token:        token,
 		tagQueued:    tagQueued,
 		tagPublished: tagPublished,
+		tagRawBackup: tagRawBackup,
 		http:         &http.Client{Transport: rt},
 	}
 }
@@ -77,6 +79,51 @@ func (c *HTTPClient) fetchPage(ctx context.Context, rawURL string, out any) erro
 		return fmt.Errorf("joplin API error: %s: %s", resp.Status, body)
 	}
 	return json.NewDecoder(resp.Body).Decode(out)
+}
+
+// putJSON marshals payload and PUTs to rawURL; the response body is discarded.
+func (c *HTTPClient) putJSON(ctx context.Context, rawURL string, payload any) error {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPut, rawURL, bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("joplin API error: %s: %s", resp.Status, b)
+	}
+	return nil
+}
+
+// DeleteNote sends DELETE /notes/<id> and discards the response body.
+func (c *HTTPClient) DeleteNote(ctx context.Context, noteID string) error {
+	rawURL, err := c.buildURL("/notes/"+url.PathEscape(noteID), nil)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, rawURL, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close() //nolint:errcheck
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		b, _ := io.ReadAll(resp.Body)
+		return fmt.Errorf("joplin API error: %s: %s", resp.Status, b)
+	}
+	return nil
 }
 
 // postJSON marshals payload, POSTs to rawURL, checks status, and optionally

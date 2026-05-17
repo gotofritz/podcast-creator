@@ -3,7 +3,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 
@@ -21,7 +20,7 @@ import (
 // returns commitMade=true when a local git commit was created so runAll can
 // decide whether rollback is safe.
 type allRunner struct {
-	generateAssets func() ([]string, [][]string, error)
+	generateAssets func() ([]string, [][]string, [][]string, error)
 	feed           func() (newPath, prevPath string, err error)
 	publish        func() (commitMade bool, err error)
 	tag            func(ids []string) error
@@ -45,17 +44,10 @@ var allCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		noClean, _ := cmd.Flags().GetBool("noclean")
 		saveArtifacts, _ := cmd.Flags().GetBool("save-artifacts")
 		if saveArtifacts {
 			viper.Set("cleaner.save_artifacts", true)
 		}
-		var verboseLog io.Writer
-		if verbose {
-			verboseLog = cmd.ErrOrStderr()
-		}
-		c, collector := buildCleaner(noClean, cmd.ErrOrStderr(), verboseLog)
-		f := buildFetcher(verboseLog)
 		feedCfg := feed.Config{
 			Title:       viper.GetString("podcast.title"),
 			Description: viper.GetString("podcast.description"),
@@ -68,9 +60,23 @@ var allCmd = &cobra.Command{
 		outputDir := viper.GetString("output.dir")
 		tagPublished := viper.GetString("joplin.tag_published")
 
+		// snapDir is created inside runGenerateAssets (sibling of outputDir, outside
+		// git repo) and must be removed after the full pipeline completes. It is
+		// captured here so the defer fires after runAll returns, by which point all
+		// snap files have been either restored or deleted by runAll.
+		// snapDir is always empty by the time runAll returns: deleteSnaps removes all
+		// snap files on the success path, and rollback restores them to outputDir on
+		// the failure path. os.Remove (not RemoveAll) is intentional: it is a no-op
+		// on an empty string, and an empty dir is the only case we expect here.
+		var snapDir string
+		defer func() { _ = os.Remove(snapDir) }()
+
 		err = runAll(allRunner{
-			generateAssets: func() ([]string, [][]string, error) {
-				return runGenerateAssets(ctx, client, provider, outputDir, c, f)
+			generateAssets: func() ([]string, [][]string, [][]string, error) {
+				var ids []string
+				var files, snaps [][]string
+				ids, files, snaps, snapDir, err = runGenerateAssets(ctx, client, provider, outputDir)
+				return ids, files, snaps, err
 			},
 			feed: func() (string, string, error) {
 				feedXML := filepath.Join(outputDir, "feed.xml")
@@ -108,17 +114,15 @@ var allCmd = &cobra.Command{
 				return nil
 			},
 		})
-		if verbose && collector != nil {
-			printCleanerStats(cmd.ErrOrStderr(), collector.Stats())
-		}
 		return err
 	},
 }
 
 func init() {
 	allCmd.Flags().BoolP("verbose", "v", false, "Print TTS request/response details to stderr")
-	allCmd.Flags().Bool("noclean", false, "Skip LLM cleaning even when cleaner.endpoint is configured")
-	allCmd.Flags().Bool("save-artifacts", false, "Save raw.md and cleaned.md alongside each episode")
+	allCmd.Flags().Bool("save-artifacts", false, "Save body.md alongside each episode")
+	allCmd.Flags().Bool("noclean", false, "")
+	_ = allCmd.Flags().MarkDeprecated("noclean", "cleaning is now a separate step ('podcast clean'); this flag is a no-op and will be removed in a future release")
 	rootCmd.AddCommand(allCmd)
 }
 
@@ -132,23 +136,47 @@ func init() {
 // files are preserved: they are already in the local history and removing them
 // would leave the repo dirty. Tag failures always preserve files.
 func runAll(r allRunner) error {
-	ids, noteFiles, err := r.generateAssets()
+	ids, noteFiles, noteSnaps, err := r.generateAssets()
 	if err != nil {
 		return err
 	}
 
-	removeAll := func() {
-		for _, files := range noteFiles {
-			for _, f := range files {
-				_ = os.Remove(f)
+	// deleteSnaps removes all snapshot files; called when new files become
+	// authoritative (publish committed or rollback path that keeps new files).
+	deleteSnaps := func() {
+		for _, snaps := range noteSnaps {
+			for _, snap := range snaps {
+				_ = os.Remove(snap)
 			}
 		}
+	}
+
+	// removeAll removes new episode files, restoring old legacy files from
+	// snapshots where applicable, and removes any non-snapped files (e.g.
+	// body.md) for rolled-back legacy-regen notes. Called when the run is
+	// rolled back before any git commit so the batch can be retried cleanly.
+	removeAll := func() error {
+		var errs []error
+		for i, files := range noteFiles {
+			if i < len(noteSnaps) && len(noteSnaps[i]) > 0 {
+				if rollErr := rollbackSnapEntry(files, noteSnaps[i]); rollErr != nil {
+					errs = append(errs, rollErr)
+				}
+			} else {
+				for _, f := range files {
+					_ = os.Remove(f)
+				}
+			}
+		}
+		return errors.Join(errs...)
 	}
 
 	newFeedPath, prevFeedPath, err := r.feed()
 	if err != nil {
 		// No git operations have occurred — safe to remove generated files.
-		removeAll()
+		if rollErr := removeAll(); rollErr != nil {
+			err = errors.Join(err, rollErr)
+		}
 		return err
 	}
 	defer func() {
@@ -174,26 +202,39 @@ func runAll(r allRunner) error {
 					// deleting them would break the feed. Preserve episode files and
 					// keep the backup — it is the only intact copy of the previous
 					// feed and must remain available for manual recovery.
+					// Also preserve snapshot files: they are the only copy of the
+					// previous MP3/meta for legacy-regen episodes, and the user
+					// needs them to fully roll back to the old published state.
 					prevFeedPath = "" // prevent defer from deleting the intact backup
 					err = errors.Join(err, restoreErr)
-				} else {
-					// feed.xml restored to previous state — safe to remove episode
-					// files. Explicitly remove the backup now and zero prevFeedPath
-					// so the defer does not attempt a redundant second removal.
-					removeAll()
-					_ = os.Remove(prevFeedPath)
-					prevFeedPath = ""
+					return err
 				}
+				// feed.xml restored to previous state — safe to remove episode
+				// files. Explicitly remove the backup now and zero prevFeedPath
+				// so the defer does not attempt a redundant second removal.
+				if rollErr := removeAll(); rollErr != nil {
+					err = errors.Join(err, rollErr)
+				}
+				_ = os.Remove(prevFeedPath)
+				prevFeedPath = ""
 			} else if newFeedPath != "" {
 				_ = os.Remove(newFeedPath) // no previous feed — remove new one
-				removeAll()
+				if rollErr := removeAll(); rollErr != nil {
+					err = errors.Join(err, rollErr)
+				}
 			} else {
-				removeAll()
+				if rollErr := removeAll(); rollErr != nil {
+					err = errors.Join(err, rollErr)
+				}
 			}
 		}
 		// commitMade=true: files are already in local git history; must not remove.
+		// Snapshots are no longer needed: new files are committed.
+		deleteSnaps()
 		return err
 	}
+	// Publish succeeded: snapshots no longer needed (new files committed).
+	deleteSnaps()
 	return r.tag(ids)
 }
 

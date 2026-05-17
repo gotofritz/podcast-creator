@@ -1,0 +1,16 @@
+domain: example.com
+match:
+  hosts:
+    - example.com
+    - www.example.com
+html:
+  keep:
+    - "article.post"
+  strip:
+    - ".sidebar"
+    - "nav"
+markdown_post:
+  strip_lines:
+    - "^Subscribe to.*"
+  strip_blocks:
+    - between: ["^## Related", "^## "]

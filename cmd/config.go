@@ -47,16 +47,20 @@ joplin:
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
 
-# cleaner:
+cleaner:
+  cleaned_tag: "podcast:cleaned"        # tag applied after a successful clean
+  raw_backup_tag: "podcast:raw-backup"  # tag applied to raw-body backup notes
+
+# cleaner (LLM — optional):
 #   endpoint: "http://localhost:8080"   # llama-server default port; set to enable
 #   model: ""                           # leave empty for llama-server; required for Ollama
 #   timeout_secs: 60
 #   max_input_chars: 120000             # 0 or omit to use the built-in default
 
-# fetcher:
-#   enabled: false                      # set to true to fetch HTML from note source URL
-#   timeout_secs: 30                    # HTTP fetch timeout; 0 = use built-in default (30s)
-#   user_agent: ""                      # "" = "podcast-creator/1.0"
+fetcher:
+  enabled: true                       # fetch HTML from note source URL for cleaning rules
+  timeout_secs: 30                    # HTTP fetch timeout; 0 = use built-in default (30s)
+  user_agent: ""                      # "" = "podcast-creator/1.0"
 `
 
 // scaffoldGlobalOutputDir returns the absolute output path to embed in a global
@@ -350,10 +354,12 @@ type fetcherFields struct {
 }
 
 type cleanerFields struct {
-	Endpoint      string `yaml:"endpoint"`
+	Endpoint      string `yaml:"endpoint,omitempty"`
 	Model         string `yaml:"model,omitempty"`
 	TimeoutSecs   int    `yaml:"timeout_secs,omitempty"`
 	MaxInputChars int    `yaml:"max_input_chars,omitempty"`
+	CleanedTag    string `yaml:"cleaned_tag,omitempty"`
+	RawBackupTag  string `yaml:"raw_backup_tag,omitempty"`
 }
 
 type podcastFields struct {
@@ -480,6 +486,10 @@ func defaultPodcastConfig(global bool) (podcastConfig, error) {
 			TagQueued:    "podcast:queued",
 			TagPublished: "podcast:published",
 		},
+		Cleaner: &cleanerFields{
+			CleanedTag:   "podcast:cleaned",
+			RawBackupTag: "podcast:raw-backup",
+		},
 	}, nil
 }
 
@@ -553,7 +563,11 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 		endpoint = defaultEndpoint
 	}
 	if endpoint == "" {
-		return nil // no endpoint — disable cleaner
+		// No LLM endpoint — keep tag fields so they appear in the output.
+		if existing != nil && (existing.CleanedTag != "" || existing.RawBackupTag != "") {
+			return &cleanerFields{CleanedTag: existing.CleanedTag, RawBackupTag: existing.RawBackupTag}
+		}
+		return nil
 	}
 	for {
 		if err := validateHTTPURL(endpoint); err == nil {
@@ -570,6 +584,10 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 			endpoint = defaultEndpoint
 		}
 		if endpoint == "" {
+			// No endpoint after retry — same tag-preserving logic as first empty check.
+			if existing != nil && (existing.CleanedTag != "" || existing.RawBackupTag != "") {
+				return &cleanerFields{CleanedTag: existing.CleanedTag, RawBackupTag: existing.RawBackupTag}
+			}
 			return nil
 		}
 	}
@@ -588,6 +606,8 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 	if existing != nil {
 		f.TimeoutSecs = existing.TimeoutSecs
 		f.MaxInputChars = existing.MaxInputChars
+		f.CleanedTag = existing.CleanedTag
+		f.RawBackupTag = existing.RawBackupTag
 	}
 	return f
 }
@@ -597,11 +617,18 @@ func promptCleanerConfig(scanner *bufio.Scanner, existing *cleanerFields) *clean
 // existing / skip" so callers that pipe only enough input for earlier prompts
 // do not see an error.
 func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetcherFields {
-	defaultVal := "N"
-	if existing != nil && existing.Enabled {
-		defaultVal = "y"
+	// Default to enabled when no existing config: aligns with the runtime default
+	// (viper SetDefault + config template both use true) so pressing Enter on a
+	// fresh config gives the same result as the non-interactive path.
+	defaultVal := "y"
+	if existing != nil && !existing.Enabled {
+		defaultVal = "N"
 	}
-	fmt.Printf("Enable source URL fetching? (y/N) [%s]: ", defaultVal)
+	hint := "y/N"
+	if strings.ToLower(defaultVal) == "y" {
+		hint = "Y/n"
+	}
+	fmt.Printf("Enable source URL fetching? (%s) [%s]: ", hint, defaultVal)
 	if !scanner.Scan() {
 		return existing // EOF → keep existing
 	}
@@ -617,7 +644,14 @@ func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetch
 		}
 		return f
 	}
-	return nil
+	// Disabled: preserve existing non-enabled fields so a no-op refresh does
+	// not silently drop timeout_secs / user_agent the user may want to keep.
+	f := &fetcherFields{Enabled: false}
+	if existing != nil {
+		f.TimeoutSecs = existing.TimeoutSecs
+		f.UserAgent = existing.UserAgent
+	}
+	return f
 }
 
 func marshalConfig(cfg podcastConfig) (string, error) {

@@ -270,3 +270,100 @@ func TestNormalizeOutputDir_WiresIntoViper(t *testing.T) {
 		t.Errorf("got %q, want %q", got, configDir)
 	}
 }
+
+// TestNormalizeCleanerRulesDir_ResolvesAgainstConfigDir verifies that a relative
+// cleaner.rules_dir from a config file is resolved against the config file's
+// directory, not the caller's CWD.
+func TestNormalizeCleanerRulesDir_ResolvesAgainstConfigDir(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("cleaner:\n  rules_dir: rules\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	normalizeCleanerRulesDir()
+
+	got := viper.GetString("cleaner.rules_dir")
+	want := filepath.Join(configDir, "rules")
+	if got != want {
+		t.Errorf("got %q, want %q (relative rules_dir must resolve against config dir)", got, want)
+	}
+}
+
+// TestNormalizeCleanerRulesDir_EnvVarNotRebased verifies that a relative path
+// supplied via CLEANER_RULES_DIR is left unchanged (caller's CWD resolves it).
+func TestNormalizeCleanerRulesDir_EnvVarNotRebased(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	t.Setenv("CLEANER_RULES_DIR", "../rules")
+
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("cleaner:\n  rules_dir: config-rules\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
+	viper.AutomaticEnv()
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	normalizeCleanerRulesDir()
+
+	got := viper.GetString("cleaner.rules_dir")
+	if got != "../rules" {
+		t.Errorf("got %q, want %q (env-var relative path must not be rebased)", got, "../rules")
+	}
+}
+
+// TestNormalizeCleanerRulesDir_EmptyIsNoOp verifies that an unset rules_dir
+// leaves viper unchanged (no panic, no empty string written).
+func TestNormalizeCleanerRulesDir_EmptyIsNoOp(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	normalizeCleanerRulesDir()
+	if got := viper.GetString("cleaner.rules_dir"); got != "" {
+		t.Errorf("expected empty, got %q", got)
+	}
+}
+
+// TestNormalizeCleanerRulesDir_AbsolutePathUnchanged verifies that an absolute
+// cleaner.rules_dir is not modified.
+func TestNormalizeCleanerRulesDir_AbsolutePathUnchanged(t *testing.T) {
+	t.Cleanup(viper.Reset)
+
+	abs := t.TempDir() // already absolute
+	configDir := t.TempDir()
+	configFile := filepath.Join(configDir, "config.yaml")
+	if err := os.WriteFile(configFile, []byte("cleaner:\n  rules_dir: "+abs+"\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	viper.SetConfigFile(configFile)
+	if err := viper.ReadInConfig(); err != nil {
+		t.Fatal(err)
+	}
+	normalizeCleanerRulesDir()
+
+	if got := viper.GetString("cleaner.rules_dir"); got != abs {
+		t.Errorf("got %q, want %q (absolute path must not be modified)", got, abs)
+	}
+}
+
+// TestInitConfig_SetsCleanedTagDefault verifies that initConfig registers
+// "podcast:cleaned" as the default for cleaner.cleaned_tag. Without this
+// default the generate gate is silently disabled on installs that have not
+// explicitly added the key to their config file.
+func TestInitConfig_SetsCleanedTagDefault(t *testing.T) {
+	viper.Reset()
+	t.Cleanup(viper.Reset)
+	initConfig()
+	if got := viper.GetString("cleaner.cleaned_tag"); got != "podcast:cleaned" {
+		t.Errorf("cleaner.cleaned_tag default = %q, want %q", got, "podcast:cleaned")
+	}
+}

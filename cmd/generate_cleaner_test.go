@@ -10,44 +10,8 @@ import (
 	"testing"
 
 	"github.com/spf13/viper"
-	"github.com/user/podcast-creator/internal/fetcher"
 	"github.com/user/podcast-creator/internal/joplin"
 )
-
-// passThroughCleaner satisfies markdown.Cleaner and returns input unchanged.
-// Used in existing tests that don't care about cleaning behaviour.
-type passThroughCleaner struct{}
-
-func (passThroughCleaner) Clean(_ context.Context, md string) (string, error) {
-	return md, nil
-}
-
-// spyCleaner records how many times Clean was called.
-type spyCleaner struct{ calls int }
-
-func (s *spyCleaner) Clean(_ context.Context, md string) (string, error) {
-	s.calls++
-	return md, nil
-}
-
-// prefixCleaner prepends a fixed string so tests can distinguish raw from cleaned.
-type prefixCleaner struct{ prefix string }
-
-func (p prefixCleaner) Clean(_ context.Context, md string) (string, error) {
-	return p.prefix + md, nil
-}
-
-func TestGenerateCmd_NoCleanFlagRegistered(t *testing.T) {
-	if f := generateCmd.Flags().Lookup("noclean"); f == nil {
-		t.Error("--noclean flag not registered on generate command")
-	}
-}
-
-func TestAllCmd_NoCleanFlagRegistered(t *testing.T) {
-	if f := allCmd.Flags().Lookup("noclean"); f == nil {
-		t.Error("--noclean flag not registered on all command")
-	}
-}
 
 func TestGenerateCmd_SaveArtifactsFlagRegistered(t *testing.T) {
 	if f := generateCmd.Flags().Lookup("save-artifacts"); f == nil {
@@ -61,57 +25,28 @@ func TestAllCmd_SaveArtifactsFlagRegistered(t *testing.T) {
 	}
 }
 
-func TestGenerateAssets_CleanerIsInvokedPerNote(t *testing.T) {
-	dir := t.TempDir()
-	spy := &spyCleaner{}
-	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
-		{ID: "n1", Title: "Article One", Body: "# Article One\n\nBody text."},
-		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nBody text."},
-	}}
-
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, spy, fetcher.NoOpFetcher{})
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	if spy.calls != 2 {
-		t.Errorf("cleaner called %d times, want 2 (once per note)", spy.calls)
-	}
-}
-
-func TestGenerateAssets_SaveArtifacts_WritesRawAndCleanedFiles(t *testing.T) {
+func TestGenerateAssets_SaveArtifacts_WritesBodyFile(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.save_artifacts", true)
 
 	dir := t.TempDir()
 	rawBody := "# Article One\n\nOriginal body."
-	c := prefixCleaner{prefix: "CLEANED: "}
 
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: rawBody},
 	}}
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, c, fetcher.NoOpFetcher{})
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	rawFile := filepath.Join(dir, "article-one.raw.md")
-	cleanedFile := filepath.Join(dir, "article-one.cleaned.md")
-
-	rawData, err := os.ReadFile(rawFile)
+	bodyFile := filepath.Join(dir, "article-one.body.md")
+	data, err := os.ReadFile(bodyFile)
 	if err != nil {
-		t.Fatalf("raw artifact not written: %v", err)
+		t.Fatalf("body artifact not written: %v", err)
 	}
-	if string(rawData) != rawBody {
-		t.Errorf("raw artifact content = %q, want %q", string(rawData), rawBody)
-	}
-
-	cleanedData, err := os.ReadFile(cleanedFile)
-	if err != nil {
-		t.Fatalf("cleaned artifact not written: %v", err)
-	}
-	want := "CLEANED: " + rawBody
-	if string(cleanedData) != want {
-		t.Errorf("cleaned artifact content = %q, want %q", string(cleanedData), want)
+	if string(data) != rawBody {
+		t.Errorf("body artifact content = %q, want %q", string(data), rawBody)
 	}
 }
 
@@ -123,16 +58,13 @@ func TestGenerateAssets_NoSaveArtifacts_NoArtifactFiles(t *testing.T) {
 	fakeJoplin := &fakeClient{queuedNotes: []joplin.Note{
 		{ID: "n1", Title: "Article One", Body: "# Article One\n\nBody text."},
 	}}
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	if _, err := os.Stat(filepath.Join(dir, "article-one.raw.md")); err == nil {
-		t.Error("raw artifact should not be written when save_artifacts is false")
-	}
-	if _, err := os.Stat(filepath.Join(dir, "article-one.cleaned.md")); err == nil {
-		t.Error("cleaned artifact should not be written when save_artifacts is false")
+	if _, err := os.Stat(filepath.Join(dir, "article-one.body.md")); err == nil {
+		t.Error("body artifact should not be written when save_artifacts is false")
 	}
 }
 
@@ -146,16 +78,13 @@ func TestGenerateAssets_SaveArtifacts_RolledBackOnFailure(t *testing.T) {
 		{ID: "n2", Title: "Article Two", Body: "# Article Two\n\nBody two."},
 	}}
 	// Fails on second synthesis — first note's files (including artifacts) must be removed.
-	_, _, err := runGenerateAssets(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir, passThroughCleaner{}, fetcher.NoOpFetcher{})
+	_, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &failAfterTTS{succeedCount: 1}, dir)
 	if err == nil {
 		t.Fatal("expected error from failing TTS, got nil")
 	}
 
-	if _, statErr := os.Stat(filepath.Join(dir, "article-one.raw.md")); statErr == nil {
-		t.Error("raw artifact for first note should be rolled back on failure")
-	}
-	if _, statErr := os.Stat(filepath.Join(dir, "article-one.cleaned.md")); statErr == nil {
-		t.Error("cleaned artifact for first note should be rolled back on failure")
+	if _, statErr := os.Stat(filepath.Join(dir, "article-one.body.md")); statErr == nil {
+		t.Error("body artifact for first note should be rolled back on failure")
 	}
 }
 
@@ -182,13 +111,6 @@ func TestGenerateCmd_NoClean_LLMNotCalled(t *testing.T) {
 	viper.Set("output.dir", t.TempDir())
 	viper.Set("cleaner.endpoint", llmSrv.URL)
 
-	if err := generateCmd.Flags().Set("noclean", "true"); err != nil {
-		t.Fatalf("set noclean flag: %v", err)
-	}
-	t.Cleanup(func() {
-		_ = generateCmd.Flags().Set("noclean", "false")
-	})
-
 	generateCmd.SetContext(context.Background())
 	t.Cleanup(func() { generateCmd.SetContext(context.TODO()) })
 
@@ -196,6 +118,6 @@ func TestGenerateCmd_NoClean_LLMNotCalled(t *testing.T) {
 		t.Fatalf("RunE returned error: %v", err)
 	}
 	if llmHit {
-		t.Error("LLM server must not be contacted when --noclean is set")
+		t.Error("LLM server must not be contacted by generate")
 	}
 }

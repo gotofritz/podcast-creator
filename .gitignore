@@ -1,6 +1,5 @@
 bin/
-coverage.out
-cover.out
+*.out
 
 # output/ is a standalone git repo on disk pointing at GitHub Pages; not part of this repo
 output/
