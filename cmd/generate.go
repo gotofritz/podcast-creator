@@ -56,6 +56,10 @@ func init() {
 // home-directory resolution failures without modifying the real environment.
 var osUserHomeDir = os.UserHomeDir
 
+// osRename is a package-level variable so tests can inject failures into
+// rollbackSnapEntry's restore phase without modifying the real filesystem.
+var osRename = os.Rename
+
 // resolveHashStore returns a Store rooted at the default path. Returns an error
 // when the home directory cannot be determined so callers can propagate it as a
 // hard failure rather than silently disabling fingerprint enforcement.
@@ -574,12 +578,13 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 		}
 	}
 
-	// Phase 2: rename each snap to its now-vacant destination. On failure,
-	// undo completed restores and return all staged files to their destinations
-	// so every destination is returned to its pre-call state.
+	// Phase 2: rename each snap to its now-vacant destination. Stage files are
+	// kept alive until the entire loop succeeds so that a mid-loop failure can
+	// return every "new" file to its destination — deleting a stage early would
+	// lose the current synthesised file if a later restore fails.
 	for i := range entries {
 		e := &entries[i]
-		if err := os.Rename(e.snap, e.dest); err != nil {
+		if err := osRename(e.snap, e.dest); err != nil {
 			for j := 0; j < i; j++ {
 				_ = os.Rename(entries[j].dest, entries[j].snap)
 				if entries[j].stage != "" {
@@ -593,8 +598,11 @@ func rollbackSnapEntry(files []string, snaps []string) error {
 			}
 			return fmt.Errorf("restore snap %s: %w", e.snap, err)
 		}
-		if e.stage != "" {
-			_ = os.Remove(e.stage)
+	}
+	// Phase 2 commit: all restores succeeded — now safe to discard staged files.
+	for i := range entries {
+		if entries[i].stage != "" {
+			_ = os.Remove(entries[i].stage)
 		}
 	}
 

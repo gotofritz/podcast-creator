@@ -2174,3 +2174,71 @@ func TestGenerateAssets_HomeDirFailure_ReturnsError(t *testing.T) {
 		t.Errorf("error must mention home dir; got: %v", err)
 	}
 }
+
+// TestRollbackSnapEntry_SecondRestoreFailure_StageFilesReturnedToDest verifies
+// that when rollbackSnapEntry succeeds in restoring the first snap but then
+// fails on the second, it returns ALL staged "new" files back to their
+// destinations. The bug: stage files were deleted immediately after each
+// successful restore, so when the second restore failed the recovery code tried
+// to move an already-deleted stage file, leaving the first dest slot empty.
+func TestRollbackSnapEntry_SecondRestoreFailure_StageFilesReturnedToDest(t *testing.T) {
+	snapDir := t.TempDir()
+	destDir := t.TempDir()
+
+	// Two files were synthesised (the "new" versions currently on disk).
+	newMP3 := filepath.Join(destDir, "ep.mp3")
+	newMeta := filepath.Join(destDir, "ep.meta.yaml")
+	if err := os.WriteFile(newMP3, []byte("new audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(newMeta, []byte("new meta"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Two snaps hold the prior published versions.
+	snap0 := filepath.Join(snapDir, "ep.mp3")
+	snap1 := filepath.Join(snapDir, "ep.meta.yaml")
+	if err := os.WriteFile(snap0, []byte("old audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(snap1, []byte("old meta"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	// Override osRename: succeed for the first call, fail on the second.
+	origRename := osRename
+	t.Cleanup(func() { osRename = origRename })
+	calls := 0
+	osRename = func(oldpath, newpath string) error {
+		calls++
+		if calls == 2 {
+			return fmt.Errorf("injected rename failure on call %d", calls)
+		}
+		return os.Rename(oldpath, newpath)
+	}
+
+	files := []string{newMP3, newMeta}
+	snaps := []string{snap0, snap1}
+	err := rollbackSnapEntry(files, snaps)
+	if err == nil {
+		t.Fatal("expected error from second restore failure, got nil")
+	}
+
+	// The key invariant: both dest files must still exist after rollback fails.
+	// Before the fix, newMP3 (dest[0]) would be absent because its stage file
+	// was deleted immediately after the first restore, leaving no recovery path.
+	mp3Data, readErr := os.ReadFile(newMP3)
+	if readErr != nil {
+		t.Fatalf("ep.mp3 must exist after rollback failure (stage not deleted prematurely): %v", readErr)
+	}
+	if string(mp3Data) != "new audio" {
+		t.Errorf("ep.mp3 content = %q, want %q (new file must be returned to dest)", string(mp3Data), "new audio")
+	}
+	metaData, readErr := os.ReadFile(newMeta)
+	if readErr != nil {
+		t.Fatalf("ep.meta.yaml must exist after rollback failure: %v", readErr)
+	}
+	if string(metaData) != "new meta" {
+		t.Errorf("ep.meta.yaml content = %q, want %q", string(metaData), "new meta")
+	}
+}
