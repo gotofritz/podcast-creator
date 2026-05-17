@@ -2791,3 +2791,306 @@ func TestRunClean_Force_NoRule_SucceedsWithoutFetch(t *testing.T) {
 		t.Error("FetchHTML must not be called when cleaner has no rule for the source URL")
 	}
 }
+
+// TestRunClean_PassthroughBenign_DryRun verifies that --dry-run skips tagging
+// on the passthrough-benign path (no_rule with rules loaded = tag withheld).
+// Dispatch table cell: C-PT × any backup state × dryRun.
+func TestRunClean_PassthroughBenign_DryRun(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		dryRun:      true,
+	})
+	if err != nil {
+		t.Fatalf("passthrough-benign dry-run must not error: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("--dry-run must not add podcast:cleaned on passthrough-benign path")
+	}
+}
+
+// TestRunClean_NoOp_HTML_NoBackup_DryRun verifies that dry-run on the HTML
+// no-op path (output == body, no prior backups) skips backup creation and
+// tagging.
+// Dispatch table cell: C-NO × HTML × BN × dryRun.
+func TestRunClean_NoOp_HTML_NoBackup_DryRun(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	err := runClean(context.Background(), client, htmlPathCleaner{"raw body"}, &fakeHTMLFetcher{html: "<html>...</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		dryRun:      true,
+	})
+	if err != nil {
+		t.Fatalf("HTML no-op dry-run must not error: %v", err)
+	}
+	if len(client.backupNotes) != 0 {
+		t.Error("--dry-run must not call CreateBackupNote")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("--dry-run must not add podcast:cleaned")
+	}
+}
+
+// TestRunClean_NoOp_MdOnly_NoBackupTag_ReturnsError verifies that a markdown-only
+// no-op (output == body) with no raw_backup_tag set returns an error.
+// Dispatch table cell: C-NO × MdOnly × BN × validation.
+func TestRunClean_NoOp_MdOnly_NoBackupTag_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	// raw_backup_tag deliberately unset
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	// Markdown-only cleaner returning the same body (no-op).
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"body"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+	})
+	if err == nil {
+		t.Fatal("expected error when rawBackupTag unset on markdown-only no-op path")
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must not be called")
+	}
+}
+
+// TestRunClean_Apply_MatchingBackup_DryRun verifies that --dry-run skips
+// writes when a matching backup already exists and the cleaner produces a
+// different output.
+// Dispatch table cell: C-AP × any path × BM × dryRun.
+func TestRunClean_Apply_MatchingBackup_DryRun(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Body: rawBody, SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Backup exists that matches the current (raw) body.
+	client.rawBackupBodies = []string{rawBody}
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{cleanedBody}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		dryRun:      true,
+	})
+	if err != nil {
+		t.Fatalf("apply + matching backup + dry-run must not error: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Error("--dry-run must not call UpdateNoteBody")
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("--dry-run must not add podcast:cleaned")
+	}
+}
+
+// TestRunClean_Apply_Force_StaleBackup_MdOnly verifies that --force on the
+// markdown-only apply path with stale backups creates a new backup and writes.
+// Dispatch table cell: C-AP × MdOnly × BS × force.
+func TestRunClean_Apply_Force_StaleBackup_MdOnly(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const staleBody = "stale backup body"
+	const noteBody = "current body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Body: noteBody, SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{staleBody} // stale: doesn't match noteBody
+
+	// Provide HTML so --force doesn't fail with "fetcher returned no HTML".
+	// The markdownOnlyCleaner ignores HTML and always returns PathMarkdownOnly.
+	err := runClean(context.Background(), client, markdownOnlyCleaner{cleanedBody}, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		force:       true,
+	})
+	if err != nil {
+		t.Fatalf("--force on md-only apply with stale backup must succeed: %v", err)
+	}
+	if client.lastPutID != "n1" {
+		t.Error("UpdateNoteBody must be called with --force")
+	}
+	if len(client.backupNotes) == 0 {
+		t.Error("CreateBackupNote must be called (markdown-only always requires backup)")
+	}
+}
+
+// TestRunClean_PartialSuccess_DryRun_Confirmed_DoesNotTag verifies that when
+// confirmPriorRun confirms a stale backup and dryRun is active, the tag is not added.
+// Dispatch table cell: C-NO/C-AP × BS × confirmed × dryRun (line 78 in confirmOrTag).
+func TestRunClean_PartialSuccess_DryRun_Confirmed_DoesNotTag(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const rawBody = "raw body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Body: cleanedBody, SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	// Stale backup: rawBody cleans to cleanedBody — confirms prior run.
+	client.rawBackupBodies = []string{rawBody}
+
+	// markdownMapCleaner: rawBody → cleanedBody, cleanedBody → cleanedBody (no-op).
+	c := markdownMapCleaner{rawBody: cleanedBody}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		dryRun:      true,
+	})
+	if err != nil {
+		t.Fatalf("confirmed partial success + dry-run must not error: %v", err)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); tagged {
+		t.Error("--dry-run must not add podcast:cleaned even on confirmed partial success")
+	}
+}
+
+// TestRunClean_Apply_Force_StaleBackup_DryRun verifies that force + stale backup +
+// dryRun returns nil without writing.
+// Dispatch table cell: C-AP × BS × force × dryRun (lines 219-221 in execApply).
+func TestRunClean_Apply_Force_StaleBackup_DryRun(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const staleBody = "stale backup body"
+	const noteBody = "current body"
+	const cleanedBody = "cleaned body"
+
+	note := joplin.Note{ID: "n1", Body: noteBody, SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{staleBody}
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{cleanedBody}, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		force:       true,
+		dryRun:      true,
+	})
+	if err != nil {
+		t.Fatalf("force + stale backup + dry-run must not error: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Error("--dry-run must not call UpdateNoteBody")
+	}
+}
+
+// TestRunClean_NoOp_HTML_CreateBackupError propagates CreateBackupNote failure
+// on the HTML no-op path with backup requested.
+// Dispatch table cell: C-NO × HTML × BN × createBackup error.
+func TestRunClean_NoOp_HTML_CreateBackupError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "raw body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.backupErr = fmt.Errorf("backup storage full")
+
+	err := runClean(context.Background(), client, htmlPathCleaner{"raw body"}, &fakeHTMLFetcher{html: "<html>...</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		backup:      true,
+	})
+	if err == nil {
+		t.Fatal("expected error when CreateBackupNote fails on HTML no-op path")
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must not be called after backup failure")
+	}
+}
+
+// TestRunClean_AddTagError_Passthrough propagates AddTag failure on the
+// passthrough-benign path (covers tagAndHash error branch).
+func TestRunClean_AddTagError_Passthrough(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.addTagErrFor = "podcast:cleaned"
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+	})
+	if err == nil {
+		t.Fatal("expected error when AddTag fails on passthrough-benign path")
+	}
+}
+
+// TestRunClean_Apply_Force_StaleBackup_CreateBackupError propagates CreateBackupNote
+// failure when --force bypasses the stale-backup guard.
+// Dispatch table cell: C-AP × BS × force × createBackup error.
+func TestRunClean_Apply_Force_StaleBackup_CreateBackupError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	note := joplin.Note{ID: "n1", Body: "current body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{"stale body"}
+	client.backupErr = fmt.Errorf("disk full")
+
+	err := runClean(context.Background(), client, markdownOnlyCleaner{"cleaned body"}, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		force:       true,
+	})
+	if err == nil {
+		t.Fatal("expected error when CreateBackupNote fails on force path")
+	}
+	if client.lastPutID != "" {
+		t.Error("UpdateNoteBody must not be called after backup failure")
+	}
+}
+
+// TestRunClean_TagAndHash_HashStoreSetError propagates hashStore.Set failure on
+// a clean apply path (covers tagAndHash hashStore error branch).
+func TestRunClean_TagAndHash_HashStoreSetError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	note := joplin.Note{ID: "n1", Body: "original body", SourceURL: "https://example.com/a"}
+	client := newCleanFakeClient(note)
+
+	store := &failingHashStore{setErr: fmt.Errorf("disk full")}
+
+	err := runClean(context.Background(), client, passthroughWithReasonCleaner{"no_rule"}, &fakeHTMLFetcher{}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		hashStore:   store,
+	})
+	if err == nil {
+		t.Fatal("expected error when hashStore.Set fails")
+	}
+}
+
+// failingHashStore satisfies hashStorer; fails on Set.
+type failingHashStore struct{ setErr error }
+
+func (s *failingHashStore) Has(_ string) (bool, error)             { return false, nil }
+func (s *failingHashStore) Verify(_, _ string) (bool, error)       { return true, nil }
+func (s *failingHashStore) VerifySource(_, _ string) (bool, error) { return true, nil }
+func (s *failingHashStore) Set(_, _, _ string) error               { return s.setErr }
