@@ -516,3 +516,64 @@ func TestHeuristicCleaner_NeedsHTML_EmptyURL(t *testing.T) {
 		t.Error("NeedsHTML = true for empty URL, want false")
 	}
 }
+
+// TestHeuristicCleaner_NeedsHTML_MarkdownOnlyRule_ReturnsFalse verifies that
+// NeedsHTML returns false for a pure markdown_only rule (no html or
+// markdown_post sections). Fetching HTML for such a rule is wasteful and
+// breaks --force when the URL is unavailable.
+func TestHeuristicCleaner_NeedsHTML_MarkdownOnlyRule_ReturnsFalse(t *testing.T) {
+	dir := t.TempDir()
+	writeRuleFile(t, dir, "md-only.com.yaml", `
+domain: md-only.com
+match:
+  hosts:
+    - md-only.com
+markdown_only:
+  strip_lines:
+    - "^Subscribe.*"
+`)
+	set, _ := rules.Load([]string{dir})
+	c := articlecleaner.NewHeuristicCleaner(set)
+	checker, ok := c.(articlecleaner.HTMLNeedChecker)
+	if !ok {
+		t.Fatal("HeuristicCleaner must implement HTMLNeedChecker")
+	}
+	if checker.NeedsHTML("https://md-only.com/article") {
+		t.Error("NeedsHTML = true for markdown_only rule, want false")
+	}
+}
+
+// TestHeuristicCleaner_MarkdownOnlyRule_HTMLPresent_TakesMarkdownPath is a
+// regression test: a markdown_only rule must use PathMarkdownOnly even when
+// HTML is available. Previously, non-empty HTML unconditionally triggered the
+// HTML→Markdown conversion path, ignoring the rule's markdown_only intent.
+func TestHeuristicCleaner_MarkdownOnlyRule_HTMLPresent_TakesMarkdownPath(t *testing.T) {
+	dir := t.TempDir()
+	writeRuleFile(t, dir, "md-only2.com.yaml", `
+domain: md-only2.com
+match:
+  hosts:
+    - md-only2.com
+markdown_only:
+  strip_lines:
+    - "^Subscribe.*"
+`)
+	set, _ := rules.Load([]string{dir})
+	c := articlecleaner.NewHeuristicCleaner(set)
+
+	result, err := c.Clean(context.Background(), articlecleaner.Input{
+		SourceURL: "https://md-only2.com/article",
+		HTML:      sampleHTML, // HTML is present but rule is markdown_only
+		Markdown:  "# Title\n\nGood content.\n\nSubscribe to our newsletter.",
+		LiveBody:  "# Title\n\nGood content.\n\nSubscribe to our newsletter.",
+	})
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if result.Path != articlecleaner.PathMarkdownOnly {
+		t.Errorf("Path = %q, want PathMarkdownOnly for markdown_only rule even with HTML present", result.Path)
+	}
+	if strings.Contains(result.Output, "Subscribe") {
+		t.Errorf("markdown_only strip_lines must remove Subscribe line; output: %q", result.Output)
+	}
+}

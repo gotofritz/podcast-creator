@@ -25,12 +25,14 @@ func NewHeuristicCleaner(set *rules.Set) ArticleCleaner {
 }
 
 // NeedsHTML implements HTMLNeedChecker. Returns true when sourceURL matches a
-// rule that can use HTML input, so callers can skip FetchHTML for other URLs.
+// rule that requires HTML input. Returns false for pure markdown_only rules
+// (no html or markdown_post sections) so callers skip the fetch entirely.
 func (h *HeuristicCleaner) NeedsHTML(sourceURL string) bool {
 	if sourceURL == "" {
 		return false
 	}
-	return h.ruleSet.Match(sourceURL) != nil
+	rule := h.ruleSet.Match(sourceURL)
+	return rule != nil && !rule.IsMarkdownOnly()
 }
 
 // Clean implements ArticleCleaner.
@@ -49,7 +51,7 @@ func (h *HeuristicCleaner) Clean(_ context.Context, in Input) (Result, error) {
 
 	rule := h.ruleSet.Match(in.SourceURL)
 
-	if in.HTML != "" && rule != nil {
+	if in.HTML != "" && rule != nil && !rule.IsMarkdownOnly() {
 		result, err := h.cleanHTML(in, rule, start)
 		return result, err
 	}

@@ -986,6 +986,44 @@ func TestSet_Len_AllRulesTombstoned_ReturnsZero(t *testing.T) {
 	}
 }
 
+// TestLoadStrict_MalformedTombstone_ReturnsError verifies that a tombstone
+// file with malformed YAML in the strict directory surfaces as an error
+// instead of silently masking the wrong domain via filename fallback.
+func TestLoadStrict_MalformedTombstone_ReturnsError(t *testing.T) {
+	low := t.TempDir()
+	strict := t.TempDir()
+
+	writeFile(t, low, "example.com.yaml", simpleRule)
+	// Malformed YAML in tombstone: parse will fail.
+	writeFile(t, strict, "_example.com.yaml", "domain: [not: valid: yaml")
+
+	_, err := rules.LoadStrict([]string{low}, strict)
+	if err == nil {
+		t.Fatal("LoadStrict must return error for malformed tombstone YAML in strict directory")
+	}
+}
+
+// TestLoad_MalformedTombstone_FallsBackToFilename verifies that a tombstone
+// file with malformed YAML in a lenient directory falls back to the filename
+// instead of erroring, preserving existing lenient-load behaviour.
+func TestLoad_MalformedTombstone_FallsBackToFilename(t *testing.T) {
+	low := t.TempDir()
+	high := t.TempDir()
+
+	writeFile(t, low, "example.com.yaml", simpleRule)
+	// Malformed tombstone named _example.com.yaml: basename fallback should
+	// mask example.com just as a well-formed tombstone would.
+	writeFile(t, high, "_example.com.yaml", "domain: [not: valid: yaml")
+
+	set, err := rules.Load([]string{low, high})
+	if err != nil {
+		t.Fatalf("Load must not error for malformed tombstone in lenient directory: %v", err)
+	}
+	if set.Match("https://example.com/") != nil {
+		t.Error("malformed tombstone in lenient dir must still mask rule via filename fallback")
+	}
+}
+
 // TestSet_Len_OverrideDoesNotDouble verifies that overriding a rule in a
 // higher layer replaces rather than adds to the effective count.
 func TestSet_Len_OverrideDoesNotDouble(t *testing.T) {

@@ -33,6 +33,18 @@ type StripBlock struct {
 	Between [2]string `yaml:"between"`
 }
 
+// IsMarkdownOnly reports whether this rule has no HTML fetch/conversion stage.
+// A rule is markdown-only when it has no html.keep/strip selectors and no
+// markdown_post transforms (which are applied after HTML-to-markdown
+// conversion). Such rules operate entirely on the existing Joplin markdown
+// body; fetching HTML for them is unnecessary and incorrect.
+func (r *Rule) IsMarkdownOnly() bool {
+	return len(r.HTML.Keep) == 0 &&
+		len(r.HTML.Strip) == 0 &&
+		len(r.MarkdownPost.StripLines) == 0 &&
+		len(r.MarkdownPost.StripBlocks) == 0
+}
+
 // Match holds the host list and optional path regex for a rule.
 type Match struct {
 	Hosts     []string `yaml:"hosts"`
@@ -159,7 +171,17 @@ func loadDirs(dirs []string, strict map[string]bool) (*Set, error) {
 
 		// Apply tombstones first.
 		for _, e := range tombstones {
-			domain := tombstoneDomain(dir, e)
+			domain, err := tombstoneDomain(dir, e)
+			if err != nil {
+				if isStrict {
+					return nil, fmt.Errorf("rules: malformed tombstone %s: %w", filepath.Join(dir, e.Name()), err)
+				}
+				log.Printf("rules: malformed tombstone %s: %v; falling back to filename", filepath.Join(dir, e.Name()), err)
+				domain = tombstoneFallback(e)
+			}
+			if domain == "" {
+				domain = tombstoneFallback(e)
+			}
 			if domain == "" {
 				continue
 			}
@@ -233,23 +255,34 @@ func loadDirs(dirs []string, strict map[string]bool) (*Set, error) {
 	return set, nil
 }
 
-// tombstoneDomain resolves the domain a tombstone file suppresses.
-// Priority: domain: field in the YAML body; fallback: basename minus leading _
-// and trailing .yaml.
-func tombstoneDomain(dir string, e os.DirEntry) string {
-	path := filepath.Join(dir, e.Name())
-	data, err := os.ReadFile(path)
-	if err == nil && len(data) > 0 {
-		var stub struct {
-			Domain string `yaml:"domain"`
-		}
-		if yerr := yaml.Unmarshal(data, &stub); yerr == nil && stub.Domain != "" {
-			return strings.ToLower(stub.Domain)
-		}
-	}
-	// Fallback: strip leading _ and trailing .yaml from filename.
+// tombstoneFallback derives a domain from the tombstone filename by stripping
+// the leading _ and trailing .yaml suffix.
+func tombstoneFallback(e os.DirEntry) string {
 	base := strings.TrimSuffix(strings.TrimPrefix(e.Name(), "_"), ".yaml")
 	return strings.ToLower(base)
+}
+
+// tombstoneDomain resolves the domain a tombstone file suppresses.
+// Returns (domain, nil) when the YAML body contains a valid domain: field.
+// Returns ("", nil) when the file is empty or has no domain: field (caller
+// should fall back to tombstoneFallback).
+// Returns ("", err) when the YAML is malformed (caller decides how to handle).
+func tombstoneDomain(dir string, e os.DirEntry) (string, error) {
+	path := filepath.Join(dir, e.Name())
+	data, err := os.ReadFile(path)
+	if err != nil || len(data) == 0 {
+		return "", nil // file missing or empty: use filename fallback
+	}
+	var stub struct {
+		Domain string `yaml:"domain"`
+	}
+	if yerr := yaml.Unmarshal(data, &stub); yerr != nil {
+		return "", yerr // parse failure: caller decides strict vs lenient
+	}
+	if stub.Domain == "" {
+		return "", nil // no domain field: use filename fallback
+	}
+	return strings.ToLower(stub.Domain), nil
 }
 
 // validateMarkdownSpec checks that all strip_lines and strip_blocks patterns in
