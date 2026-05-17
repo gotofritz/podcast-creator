@@ -518,6 +518,56 @@ func cleanNote(ctx context.Context, client cleanClient, cleaner articlecleaner.A
 		}
 	}
 
+	// Partial-success detection for the HTML path: a previous run may have
+	// written a cleaned body (UpdateNoteBody succeeded) but failed to add
+	// cleanedTag. If a raw backup exists with a body that differs from the
+	// current note body, check whether re-cleaning that backup with the same
+	// live HTML produces the current body — which proves the prior run wrote it.
+	//
+	// Confirmed: re-tag without overwriting, preserving the reviewed content.
+	// Ambiguous (re-cleaning does not reproduce the current body): the site may
+	// have changed since the prior run; overwriting silently would discard
+	// previously reviewed content. Return an error and require --force.
+	// --force skips this guard: the caller explicitly wants a fresh re-clean.
+	if result.Path == articlecleaner.PathHTML && !opts.force && rawBackupTag != "" {
+		backupBodies, findErr := client.FindRawBackupBodies(ctx, noteID, rawBackupTag)
+		if findErr != nil {
+			return fmt.Errorf("check backup before HTML overwrite for %s: %w", noteID, findErr)
+		}
+		hasNonIdenticalBackup := false
+		for _, backupBody := range backupBodies {
+			if backupBody == note.Body {
+				continue // backup equals current body — note is in pre-clean state
+			}
+			hasNonIdenticalBackup = true
+			recoveryResult, cleanErr := cleaner.Clean(ctx, articlecleaner.Input{
+				SourceURL: note.SourceURL,
+				HTML:      html,
+				Markdown:  backupBody,
+				LiveBody:  backupBody,
+			})
+			if cleanErr == nil && recoveryResult.Output == note.Body {
+				// Re-cleaning the backup with the same live HTML produces the current
+				// note body: the prior run wrote this body and the site is unchanged.
+				// Re-tag without overwriting.
+				if !opts.dryRun {
+					if err := client.AddTag(ctx, noteID, cleanedTag); err != nil {
+						return fmt.Errorf("re-tag partial-success note %s: %w", noteID, err)
+					}
+					if opts.hashStore != nil {
+						if herr := opts.hashStore.Set(noteID, note.Body, note.SourceURL); herr != nil {
+							return fmt.Errorf("persist fingerprint for %s: %w", noteID, herr)
+						}
+					}
+				}
+				return nil
+			}
+		}
+		if hasNonIdenticalBackup {
+			return fmt.Errorf("note %s: raw backup exists but current body cannot be confirmed as the output of a prior HTML clean; use --force to overwrite with fresh HTML or verify and tag manually", noteID)
+		}
+	}
+
 	if opts.dryRun {
 		return nil
 	}

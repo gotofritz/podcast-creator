@@ -824,6 +824,20 @@ func (c markdownMapCleaner) Clean(_ context.Context, in articlecleaner.Input) (a
 	return articlecleaner.Result{Output: out, Path: articlecleaner.PathMarkdownOnly, RuleApplied: "example.com"}, nil
 }
 
+// htmlMapCleaner is like markdownMapCleaner but returns PathHTML. Used to test
+// HTML-path partial-success recovery where the cleaner uses the Markdown field
+// as a key so different call sites (note.Body vs backup body) can return
+// distinct outputs.
+type htmlMapCleaner map[string]string
+
+func (c htmlMapCleaner) Clean(_ context.Context, in articlecleaner.Input) (articlecleaner.Result, error) {
+	out, ok := c[in.Markdown]
+	if !ok {
+		out = in.Markdown
+	}
+	return articlecleaner.Result{Output: out, Path: articlecleaner.PathHTML, RuleApplied: "example.com"}, nil
+}
+
 // emptyOutputCleaner returns a non-passthrough result with an empty body,
 // simulating a cleaner bug where the empty_output guard in the cleaner itself
 // fails to fire.
@@ -2457,5 +2471,129 @@ func TestRunClean_TaggedNoFingerprint_ReCleansWithoutForce(t *testing.T) {
 	// Body must have been written (cleaner ran).
 	if client.lastPutID != "n1" {
 		t.Error("UpdateNoteBody must be called when tagged note has no fingerprint")
+	}
+}
+
+// TestRunClean_HTMLPath_PartialSuccess_SiteUnchanged_ReTagsWithoutOverwrite
+// verifies the HTML-path partial-success recovery path: a prior clean run wrote
+// the cleaned body (UpdateNoteBody succeeded) but failed to add cleanedTag.
+// On retry the cleaner produces a different result for the already-cleaned body
+// (cleaner is not idempotent w.r.t. markdown input), but re-cleaning the raw
+// backup with the same live HTML produces the current note body — proving the
+// prior run wrote it. cleanNote must re-tag without calling UpdateNoteBody again,
+// preserving the previously-reviewed clean content.
+func TestRunClean_HTMLPath_PartialSuccess_SiteUnchanged_ReTagsWithoutOverwrite(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const originalBody = "original body"
+	const cleanedBody = "cleaned body"   // written by prior UpdateNoteBody
+	const freshResult = "fresh re-clean" // what cleaner returns for cleaned body as input
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: cleanedBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	// Prior partial run already created a backup of the original body.
+	client.rawBackupBodies = []string{originalBody}
+
+	// Cleaner: cleaned body → fresh re-clean (not equal to cleanedBody → guard triggers)
+	//          original body → cleaned body (confirms prior partial run)
+	c := htmlMapCleaner{
+		cleanedBody:  freshResult,
+		originalBody: cleanedBody,
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		backup:      true, // opts.backup so rawBackupTag is relevant
+	})
+	if err != nil {
+		t.Fatalf("recovery path must not error, got: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody must NOT be called on confirmed recovery; lastPutID=%q", client.lastPutID)
+	}
+	if tagged, _ := client.HasTag(context.Background(), "n1", "podcast:cleaned"); !tagged {
+		t.Error("recovered note must be tagged as cleaned")
+	}
+}
+
+// TestRunClean_HTMLPath_PartialSuccess_SiteChanged_ReturnsError verifies that
+// when a raw backup exists with a different body but re-cleaning it with the
+// current live HTML does NOT produce the current note body (site changed since
+// the prior partial run), cleanNote returns an error directing the user to
+// --force. Without this guard, the retry would silently overwrite the
+// previously-reviewed clean content with whatever the changed site now returns.
+func TestRunClean_HTMLPath_PartialSuccess_SiteChanged_ReturnsError(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const originalBody = "original body"
+	const cleanedBody = "cleaned body"      // written by prior UpdateNoteBody
+	const freshResult = "fresh re-clean"    // cleaner result for note.Body (= cleanedBody)
+	const backupResult = "different result" // cleaner result for backup (site changed, new output)
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: cleanedBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{originalBody}
+
+	// Cleaner: cleaned body → fresh re-clean (guard triggers)
+	//          original body → different result (not cleanedBody → cannot confirm prior run)
+	c := htmlMapCleaner{
+		cleanedBody:  freshResult,
+		originalBody: backupResult,
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		backup:      true,
+	})
+	if err == nil {
+		t.Fatal("ambiguous HTML-path partial success must return error, got nil")
+	}
+	if !strings.Contains(err.Error(), "force") {
+		t.Errorf("error must mention --force; got: %v", err)
+	}
+	if client.lastPutID != "" {
+		t.Errorf("UpdateNoteBody must NOT be called when ambiguous; lastPutID=%q", client.lastPutID)
+	}
+}
+
+// TestRunClean_HTMLPath_PartialSuccess_ForceOverridesGuard verifies that --force
+// skips the HTML-path ambiguity guard and proceeds with UpdateNoteBody even when
+// a raw backup exists with a body that cannot be confirmed as the output of a
+// prior HTML clean. --force explicitly opts in to overwriting.
+func TestRunClean_HTMLPath_PartialSuccess_ForceOverridesGuard(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+	viper.Set("cleaner.raw_backup_tag", "podcast:raw-backup")
+
+	const originalBody = "original body"
+	const cleanedBody = "cleaned body"
+	const freshResult = "fresh re-clean"
+
+	note := joplin.Note{ID: "n1", Title: "Article", Body: cleanedBody, SourceURL: "https://example.com/article"}
+	client := newCleanFakeClient(note)
+	client.rawBackupBodies = []string{originalBody}
+
+	c := htmlMapCleaner{
+		cleanedBody:  freshResult,
+		originalBody: "something else", // would trigger error without --force
+	}
+
+	err := runClean(context.Background(), client, c, &fakeHTMLFetcher{html: "<html>article</html>"}, runCleanOpts{
+		noteIDs:     []string{"n1"},
+		rulesLoaded: 1,
+		backup:      true,
+		force:       true, // must bypass the guard
+	})
+	if err != nil {
+		t.Fatalf("--force must bypass HTML-path guard, got: %v", err)
+	}
+	if client.lastPutID != "n1" {
+		t.Errorf("UpdateNoteBody must be called when --force; lastPutID=%q", client.lastPutID)
 	}
 }
