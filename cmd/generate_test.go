@@ -1283,6 +1283,79 @@ func TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_NoStore_RejectsNote(
 	}
 }
 
+// TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_AfterClean_Succeeds
+// is a regression test for the "permanent blocker" scenario: a published note
+// whose source_url changed after synthesis. If podcast clean ran and updated
+// clean-hashes.yaml with the new URL, generate must accept the note and
+// re-synthesize it (updating the meta source_url), rather than permanently
+// rejecting it with "run podcast clean again" — which is a no-op because
+// clean already finished.
+func TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_AfterClean_Succeeds(t *testing.T) {
+	t.Cleanup(viper.Reset)
+	viper.Set("cleaner.cleaned_tag", "podcast:cleaned")
+
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+
+	const noteBody = "# Article\n\nBody."
+	const oldURL = "https://old.example.com/article"
+	const newURL = "https://new.example.com/article"
+
+	// Simulate: podcast clean ran and stored the new URL.
+	store := cleanhash.NewStore(filepath.Join(home, ".podcast", "clean-hashes.yaml"))
+	if err := store.Set("n1", noteBody, newURL); err != nil {
+		t.Fatalf("store.Set: %v", err)
+	}
+
+	dir := t.TempDir()
+	// Existing meta still has OLD source_url (synthesis predated the URL change).
+	m := &episode.Meta{
+		Title:       "Article",
+		Slug:        "article",
+		JoplinID:    "n1",
+		PublishedAt: time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC),
+		BodyHash:    bodyHash(noteBody),
+		HashVersion: "v2",
+		SourceURL:   oldURL,
+	}
+	if err := m.WriteTo(dir); err != nil {
+		t.Fatalf("WriteTo: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "article.mp3"), []byte("old audio"), 0644); err != nil {
+		t.Fatal(err)
+	}
+
+	fakeJoplin := &fakeClient{
+		queuedNotes: []joplin.Note{
+			{ID: "n1", Title: "Article", Body: noteBody, SourceURL: newURL},
+		},
+		tags: map[string][]string{
+			"n1": {"podcast:cleaned"},
+		},
+	}
+
+	ids, _, _, _, err := runGenerateAssets(context.Background(), fakeJoplin, &fakeTTS{}, dir)
+	if err != nil {
+		t.Fatalf("expected success when store has new URL, got: %v", err)
+	}
+	if len(ids) != 1 || ids[0] != "n1" {
+		t.Errorf("note n1 must be processed; got ids=%v", ids)
+	}
+
+	// Meta must be updated with the new source_url.
+	updatedMeta, readErr := episode.ReadMeta(filepath.Join(dir, "article.meta.yaml"))
+	if readErr != nil {
+		t.Fatalf("meta must exist after re-synthesis: %v", readErr)
+	}
+	if updatedMeta.SourceURL != newURL {
+		t.Errorf("meta source_url = %q, want %q", updatedMeta.SourceURL, newURL)
+	}
+	// Original published_at must be preserved across the forced re-synthesis.
+	if !updatedMeta.PublishedAt.Equal(time.Date(2024, 1, 1, 0, 0, 0, 0, time.UTC)) {
+		t.Errorf("published_at = %v, want 2024-01-01 (must be preserved)", updatedMeta.PublishedAt)
+	}
+}
+
 // writeLegacyEpisodeFiles creates pre-v2 MP3 and meta.yaml files for a note,
 // mimicking what the old fetch-based pipeline produced. The meta has no
 // hash_version field, triggering the legacy-regen path in runGenerateAssets.

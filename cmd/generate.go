@@ -62,8 +62,9 @@ type noteTask struct {
 	body                string    // note body fed to TTS (fetched or Joplin body)
 	alreadySynthesised  bool      // true when files exist from a previous run
 	existingSourceURL   string    // source_url from the existing meta (alreadySynthesised only)
+	existingPublishedAt time.Time // published_at from the existing meta (alreadySynthesised only)
 	isLegacyRegen       bool      // true when pre-existing files must be snapshotted before overwrite
-	originalPublishedAt time.Time // non-zero for legacy-regen: preserves the existing published_at
+	originalPublishedAt time.Time // non-zero: preserves published_at across forced re-synthesis
 }
 
 // bodyHash returns the SHA-256 hex digest of s.
@@ -173,7 +174,7 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			}
 			// Files belong to this note and the content is unchanged. Mark the
 			// task so Phase 2 skips synthesis and reuses the existing files.
-			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, body: body, alreadySynthesised: true, existingSourceURL: existing.SourceURL})
+			tasks = append(tasks, noteTask{note: note, article: article, slug: slug, bodyHash: hash, body: body, alreadySynthesised: true, existingSourceURL: existing.SourceURL, existingPublishedAt: existing.PublishedAt})
 		case mp3Exists || metaExists:
 			// Exactly one of the two files exists — partial/corrupt state. Treat
 			// as a hard conflict to avoid silently building on broken output.
@@ -216,7 +217,8 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 		}
 
 		var uncleaned []string
-		for _, task := range tasks {
+		for i := range tasks {
+			task := &tasks[i]
 			// alreadySynthesised notes skip tag + body checks (content unchanged from
 			// a prior clean run) but must still pass the source URL check: if the
 			// source URL drifted after the last synthesis the note must be re-cleaned.
@@ -225,9 +227,40 @@ func runGenerateAssets(ctx context.Context, client joplin.Client, provider tts.P
 			// does not have the VerifySource backward-compat hole where a missing
 			// entry silently returns true.
 			if task.alreadySynthesised {
-				if task.note.SourceURL != task.existingSourceURL {
-					uncleaned = append(uncleaned, task.note.ID)
+				if task.note.SourceURL == task.existingSourceURL {
+					continue // URL unchanged — safe to reuse existing files
 				}
+				// Source URL drifted. Check the fingerprint store: if podcast clean
+				// already ran and stored the new URL, the note is clean and should be
+				// accepted. To update the stale meta source_url, force re-synthesis
+				// (same body → same audio) by un-marking alreadySynthesised and
+				// preserving the original published_at across the new write.
+				if hs != nil {
+					has, herr := hs.Has(task.note.ID)
+					if herr != nil {
+						return nil, nil, nil, "", fmt.Errorf("check fingerprint for %s: %w", task.note.ID, herr)
+					}
+					if has {
+						bodyOK, verr := hs.Verify(task.note.ID, task.body)
+						if verr != nil {
+							return nil, nil, nil, "", fmt.Errorf("verify hash for %s: %w", task.note.ID, verr)
+						}
+						if bodyOK {
+							srcOK, serr := hs.VerifySource(task.note.ID, task.note.SourceURL)
+							if serr != nil {
+								return nil, nil, nil, "", fmt.Errorf("verify source URL for %s: %w", task.note.ID, serr)
+							}
+							if srcOK {
+								// Store confirms clean ran with new URL. Force re-synthesis so
+								// Phase 2 writes an updated meta carrying the new source_url.
+								task.alreadySynthesised = false
+								task.originalPublishedAt = task.existingPublishedAt
+								continue
+							}
+						}
+					}
+				}
+				uncleaned = append(uncleaned, task.note.ID)
 				continue
 			}
 			tagged, err := client.HasTag(ctx, task.note.ID, cleanedTag)
