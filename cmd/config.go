@@ -624,7 +624,11 @@ func promptFetcherConfig(scanner *bufio.Scanner, existing *fetcherFields) *fetch
 	if existing != nil && !existing.Enabled {
 		defaultVal = "N"
 	}
-	fmt.Printf("Enable source URL fetching? (y/N) [%s]: ", defaultVal)
+	hint := "y/N"
+	if strings.ToLower(defaultVal) == "y" {
+		hint = "Y/n"
+	}
+	fmt.Printf("Enable source URL fetching? (%s) [%s]: ", hint, defaultVal)
 	if !scanner.Scan() {
 		return existing // EOF → keep existing
 	}
