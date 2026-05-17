@@ -228,7 +228,7 @@ Each step keeps `make check` green.
   `executeDecision`.
 - After each cell, run full test suite.
 
-### Step 4 — collapse `cleanNote` into the orchestrator
+### Step 4 — collapse `cleanNote` into the orchestrator ✓ done (f7cae28)
 - `cleanNote` shrinks to: GetNote → early-exits → maybeFetchHTML →
   cleaner.Clean → classify → executeDecision.
 - Delete the now-dead nested switches, the no-op block, both old
