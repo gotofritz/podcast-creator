@@ -1,65 +1,64 @@
 ---
-name: caveman-commit
+name: commit
 description: >
-  Ultra-compressed commit message generator. Cuts noise from commit messages while preserving
-  intent and reasoning. Conventional Commits format. Subject ≤50 chars, body only when "why"
-  isn't obvious. Use when user says "write a commit", "commit message", "generate commit",
-  "/commit", or invokes /caveman-commit. Auto-triggers when staging changes.
+  Full commit workflow: run make check, stage files, create atomic conventional commits with
+  correct split-verification. Use when user runs /commit, /caveman-commit, or asks to commit work.
+  Includes commit message format rules (Conventional Commits, ≤72 chars, imperative, no AI attribution).
+version: 3.0.0
 ---
 
-Write commit messages terse and exact. Conventional Commits format. No fluff. Why over what.
+# /commit [description]
+
+## Pre-flight
+
+1. `git status` + `git diff` — no changes: error and stop. Wrong branch: warn + require confirmation.
+2. `make check` — **hard stop on any failure**. Fix before proceeding. Never pass `--no-verify`.
+
+## Splitting
+
+Determine if staged/unstaged changes are logically distinct. If yes, split into atomic commits.
+
+**For each logical subset:**
+
+1. Reset the index to empty: `git reset HEAD`
+2. Stage exactly that subset's files/hunks: `git add <files>` (use `git add -p` for hunk-level splits)
+3. Stash everything not staged (including untracked): `git stash --keep-index --include-untracked`
+4. Run `make check` to verify the subset compiles and passes in isolation
+5. If check fails: `git stash pop`, fix, restart from step 1
+6. Commit (see message format below)
+7. `git stash pop`
+8. Re-stage if hooks modified files, then verify commit succeeded
+
+If changes are not logically distinct, skip splitting — one commit.
+
+## Message format
+
+`<type>(<scope>): <imperative summary>` — scope optional
+
+Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `chore`, `build`, `ci`, `style`, `revert`
+
+- Imperative mood: "add", "fix", "remove" — not "added", "adds", "adding"
+- Subject ≤50 chars preferred, hard cap 72
+- No trailing period
+- Match project capitalization convention after the colon
+
+**Body — only when needed:**
+- Non-obvious *why*, breaking changes, migration notes, linked issues
+- Skip when subject is self-explanatory
+- Wrap at 72 chars; bullets `-` not `*`
+- References at end: `Closes #42`, `Refs #17`
+
+**Never include:**
+- "This commit does X", "I", "we", "now", "currently" — the diff says what
+- "Generated with Claude Code" or any AI attribution
+- Emoji (unless project convention requires)
+- File name restatement when scope already says it
+
+**Always include body for:** breaking changes, security fixes, data migrations, reverts.
 
 ## Rules
 
-**Subject line:**
-- `<type>(<scope>): <imperative summary>` — `<scope>` optional
-- Types: `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `chore`, `build`, `ci`, `style`, `revert`
-- Imperative mood: "add", "fix", "remove" — not "added", "adds", "adding"
-- ≤50 chars when possible, hard cap 72
-- No trailing period
-- Match project convention for capitalization after the colon
-
-**Body (only if needed):**
-- Skip entirely when subject is self-explanatory
-- Add body only for: non-obvious *why*, breaking changes, migration notes, linked issues
-- Wrap at 72 chars
-- Bullets `-` not `*`
-- Reference issues/PRs at end: `Closes #42`, `Refs #17`
-
-**What NEVER goes in:**
-- "This commit does X", "I", "we", "now", "currently" — the diff says what
-- "As requested by..." — use Co-authored-by trailer
-- "Generated with Claude Code" or any AI attribution
-- Emoji (unless project convention requires)
-- Restating the file name when scope already says it
-
-## Examples
-
-Diff: new endpoint for user profile with body explaining the why
-- ❌ "feat: add a new endpoint to get user profile information from the database"
-- ✅
-  ```
-  feat(api): add GET /users/:id/profile
-
-  Mobile client needs profile data without the full user payload
-  to reduce LTE bandwidth on cold-launch screens.
-
-  Closes #128
-  ```
-
-Diff: breaking API change
-- ✅
-  ```
-  feat(api)!: rename /v1/orders to /v1/checkout
-
-  BREAKING CHANGE: clients on /v1/orders must migrate to /v1/checkout
-  before 2026-06-01. Old route returns 410 after that date.
-  ```
-
-## Auto-Clarity
-
-Always include body for: breaking changes, security fixes, data migrations, anything reverting a prior commit. Never compress these into subject-only — future debuggers need the context.
-
-## Boundaries
-
-Only generates the commit message. Does not run `git commit`, does not stage files, does not amend. Output the message as a code block ready to paste. "stop caveman-commit" or "normal mode": revert to verbose commit style.
+- Never `--no-verify`
+- Never commit secrets or credential files
+- Never push (user pushes explicitly)
+- `make check` must be green before any commit lands — no exceptions

@@ -7,9 +7,9 @@ description: Use when implementing any feature or bugfix, before writing impleme
 
 ## Overview
 
-Write the test first. Watch it fail. Write minimal code to pass.
+Write test first. Watch it fail. Write minimal code to pass.
 
-**Core principle:** If you didn't watch the test fail, you don't know if it tests the right thing.
+**Core principle:** Didn't watch test fail = don't know if it tests right thing.
 
 **Violating the letter of the rules is violating the spirit of the rules.**
 
@@ -21,7 +21,7 @@ Write the test first. Watch it fail. Write minimal code to pass.
 - Refactoring
 - Behavior changes
 
-**Exceptions (ask your human partner):**
+**Exceptions (ask human partner):**
 - Throwaway prototypes
 - Generated code
 - Configuration files
@@ -34,11 +34,11 @@ Thinking "skip TDD just this once"? Stop. That's rationalization.
 NO PRODUCTION CODE WITHOUT A FAILING TEST FIRST
 ```
 
-Write code before the test? Delete it. Start over.
+Wrote code before test? Delete it. Start over.
 
 **No exceptions:**
-- Don't keep it as "reference"
-- Don't "adapt" it while writing tests
+- Don't keep as "reference"
+- Don't "adapt" while writing tests
 - Don't look at it
 - Delete means delete
 
@@ -112,15 +112,15 @@ go test ./internal/episode/... -run TestSlugFromTitle -v
 Confirm:
 - Test fails (not compile errors)
 - Failure message is what you expect
-- Fails because the feature is missing, not due to typos
+- Fails because feature is missing, not due to typos
 
-**Test passes?** You're testing existing behavior. Fix the test.
+**Test passes?** Testing existing behavior. Fix the test.
 
 **Test errors/won't compile?** Fix the error, re-run until it fails correctly.
 
 ### GREEN - Minimal Code
 
-Write the simplest code that makes the test pass.
+Write simplest code that makes test pass.
 
 <Good>
 ```go
@@ -139,10 +139,10 @@ func SlugFromTitle(title string, opts ...SlugOption) string {
     // apply options, normalize unicode, handle RTL, truncate, ...
 }
 ```
-Over-engineered before there are tests for those cases.
+Over-engineered before tests exist for those cases.
 </Bad>
 
-Don't add features, refactor other code, or "improve" beyond what the failing test needs.
+Don't add features, refactor other code, or improve beyond what failing test needs.
 
 ### Verify GREEN - Watch It Pass
 
@@ -153,12 +153,12 @@ go test ./... -v
 ```
 
 Confirm:
-- The target test passes
+- Target test passes
 - All other tests still pass
 - No race conditions: `make test-race`
-- Output is pristine (no errors, warnings)
+- Output pristine (no errors, warnings)
 
-**Test fails?** Fix the code, not the test.
+**Test fails?** Fix code, not test.
 
 **Other tests fail?** Fix them now.
 
@@ -173,7 +173,7 @@ Keep tests green throughout. Don't add new behavior.
 
 ### Repeat
 
-Next failing test for the next behavior.
+Next failing test for next behavior.
 
 ## Good Tests
 
@@ -187,21 +187,21 @@ Next failing test for the next behavior.
 
 **"I'll write tests after to verify it works"**
 
-Tests written after code pass immediately. Passing immediately proves nothing:
-- Might test the wrong thing
+Tests written after code pass immediately — proves nothing:
+- Might test wrong thing
 - Might test implementation, not behavior
-- Might miss edge cases you forgot
-- You never saw it catch the bug
+- Might miss edge cases
+- Never saw it catch bug
 
-Test-first forces you to see the test fail, proving it actually tests something.
+Test-first forces you to see test fail, proving it tests something.
 
 **"Deleting X hours of work is wasteful"**
 
-Sunk cost fallacy. The time is already gone:
+Sunk cost. Time already gone:
 - Delete and rewrite with TDD (X more hours, high confidence)
-- Keep it and add tests after (30 min, low confidence, likely bugs)
+- Keep and add tests after (30 min, low confidence, likely bugs)
 
-The "waste" is keeping code you can't trust.
+"Waste" is keeping code you can't trust.
 
 ## Common Rationalizations
 
@@ -210,22 +210,22 @@ The "waste" is keeping code you can't trust.
 | "Too simple to test" | Simple code breaks. Test takes 30 seconds. |
 | "I'll test after" | Tests passing immediately prove nothing. |
 | "Already manually tested" | Ad-hoc ≠ systematic. No record, can't re-run. |
-| "Deleting X hours is wasteful" | Sunk cost fallacy. Keeping unverified code is technical debt. |
-| "Need to explore first" | Fine. Throw away the exploration, start with TDD. |
-| "Test is hard to write" | Listen to it. Hard to test = hard to use. Simplify the design. |
+| "Deleting X hours is wasteful" | Sunk cost. Keeping unverified code is tech debt. |
+| "Need to explore first" | Fine. Throw away exploration, start with TDD. |
+| "Test is hard to write" | Listen. Hard to test = hard to use. Simplify design. |
 | "TDD will slow me down" | TDD is faster than debugging. Pragmatic = test-first. |
 | "Existing code has no tests" | You're improving it. Add tests for what you touch. |
 
 ## Red Flags — STOP and Start Over
 
-- Code written before the test
+- Code written before test
 - Test added after implementation
-- Test passes immediately without any implementation
-- Can't explain why the test failed
+- Test passes immediately without implementation
+- Can't explain why test failed
 - "I'll add tests later"
 - Rationalizing "just this once"
 
-**All of these mean: delete the code, start over with TDD.**
+**All mean: delete the code, start over with TDD.**
 
 ## Example: Bug Fix
 
@@ -265,31 +265,31 @@ $ go test ./... -v
 --- PASS: TestSlugFromTitle_EmptyInput (0.00s)
 ```
 
-**REFACTOR** — extract trim to a shared helper if needed.
+**REFACTOR** — extract trim to shared helper if needed.
 
 ## Verification Checklist
 
 Before marking work complete:
 
-- [ ] Every new function/method has a test
+- [ ] Every new function/method has test
 - [ ] Watched each test fail before implementing
-- [ ] Each test failed for the expected reason (feature missing, not compile error)
+- [ ] Each test failed for expected reason (feature missing, not compile error)
 - [ ] Wrote minimal code to pass each test
 - [ ] All tests pass: `make test`
 - [ ] No race conditions: `make test-race`
 - [ ] Coverage still ≥ 85%: `make coverage`
 - [ ] `make check` passes (fmt + vet + lint + test)
 
-Can't check all boxes? You skipped TDD. Start over.
+Can't check all boxes? Skipped TDD. Start over.
 
 ## When Stuck
 
 | Problem | Solution |
 |---------|----------|
-| Don't know how to test | Write the wished-for API call first. Write the assertion. Ask your human partner. |
-| Test too complicated | Design too complicated. Simplify the interface. |
-| Must mock everything | Code too coupled. Use an interface and dependency injection. |
-| Test setup is huge | Extract table-driven subtests. Still complex? Simplify the design. |
+| Don't know how to test | Write wished-for API call first. Write assertion. Ask human partner. |
+| Test too complicated | Design too complicated. Simplify interface. |
+| Must mock everything | Code too coupled. Use interface + dependency injection. |
+| Test setup is huge | Extract table-driven subtests. Still complex? Simplify design. |
 
 ## Final Rule
 
@@ -298,4 +298,4 @@ Production code → a test exists that failed before this code was written
 Otherwise → not TDD
 ```
 
-No exceptions without your human partner's permission.
+No exceptions without human partner's permission.
