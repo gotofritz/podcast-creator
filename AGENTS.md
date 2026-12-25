@@ -10,17 +10,17 @@ Use TDD (red/green/refactor). The skill at `.claude/skills/tdd.md` describes the
 2. Watch it fail for the right reason
 3. Write minimal code to pass
 4. Refactor while keeping green
-5. Run `make check` before committing
+5. Run `make qa` before committing
 
 ## Testing
 
 ```
 make test       # run all tests
-make coverage   # verify coverage
+make test-cov   # run all tests, fail under 85% coverage
 make test-race  # run with race detector
 ```
 
-Minimum 85% coverage. Test files live next to source (`foo_test.go` beside `foo.go`).
+Minimum 85% coverage, in total and in each package under `internal/`. Test files live next to source (`foo_test.go` beside `foo.go`).
 
 ## Linting & Formatting
 
@@ -35,7 +35,8 @@ All comments must end with a period (godot linter). Every error must be checked 
 ## Pre-commit
 
 ```
-make check   # fmt + vet + lint + test — always run before committing
+make fmt     # format first: qa checks the format but changes no file
+make qa      # lint + build + test-cov — always run before committing
 ```
 
 ## Commit Messages

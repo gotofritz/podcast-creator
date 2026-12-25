@@ -102,17 +102,22 @@ export JOPLIN_API_TOKEN=your_token_here
 | Target | Description |
 |--------|-------------|
 | `make build` | Compile binary to `bin/podcast` |
-| `make test` | Run all tests with verbose output |
+| `make install` | Install `podcast` to `$GOPATH/bin` |
+| `make test` | Run all tests; narrow with `ARGS="./cmd -run TestX"` |
+| `make test-verbose` | Run all tests with verbose output |
 | `make test-race` | Run tests with race detector |
-| `make coverage` | Run tests, print total coverage % |
+| `make test-cov` | Run tests, fail under 85% coverage in total or in an `internal/` package |
 | `make coverage-html` | Run tests, open HTML coverage report |
-| `make lint` | Run golangci-lint |
+| `make lint` | Run golangci-lint, installing the version pinned in CI first |
 | `make fmt` | Format all Go files with gofmt |
 | `make vet` | Run go vet |
-| `make check` | fmt + vet + lint + test (run before committing) |
-| `make check-ci` | Mirrors CI: lint + build + coverage ≥ 85% |
+| `make qa` | Lint, build and `test-cov` (run before committing) |
 | `make serve` | Serve `output/` at http://localhost:8080 for local feed testing |
 | `make release` | Build and publish a GitHub Release via GoReleaser |
+| `make release-patch` | Tag the next patch version and push it (also `-minor`, `-major`) |
+
+`make help` lists every target. The shared ones are in `mk/common.mk` and
+`mk/go.mk`, kept in step by [frip](https://github.com/gotofritz/fripouille).
 
 ## Local testing
 
