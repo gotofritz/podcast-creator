@@ -277,8 +277,7 @@ Before marking work complete:
 - [ ] Wrote minimal code to pass each test
 - [ ] All tests pass: `make test`
 - [ ] No race conditions: `make test-race`
-- [ ] Coverage still ≥ 85%: `make coverage`
-- [ ] `make check` passes (fmt + vet + lint + test)
+- [ ] `make qa` passes (lint + build + coverage ≥ 85%)
 
 Can't check all boxes? You skipped TDD. Start over.
 

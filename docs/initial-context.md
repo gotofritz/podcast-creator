@@ -26,19 +26,19 @@ docs/           user and developer guides
 scripts/        helper shell scripts
 main.go         entry point
 config.yaml     base config (committed, no secrets)
-Makefile        all dev tasks
+Makefile        settings and this repository's own targets
+mk/             targets shared by every Go repository, managed by frip
 ```
 
 ## Key Commands
 
 ```
-make test        # go test ./... -v
-make coverage    # test + coverage %
+make test        # go test ./... (narrow with ARGS="./cmd -run TestX")
+make test-cov    # test, fail under 85% coverage
 make lint        # golangci-lint run ./...
 make fmt         # gofmt -w .
 make vet         # go vet ./...
-make check       # fmt + vet + lint + test (run before committing)
-make check-ci    # lint + build + coverage >= 85% (mirrors CI)
+make qa          # lint + build + test-cov (run before committing)
 make build       # produces bin/podcast
 ```
 
