@@ -10,5 +10,10 @@ module "podcast-creator" {
 
   # The checks a pull request waits for, by job name. Rename a job here too, or
   # a pull request waits for a check that never reports.
-  required_checks = []
+  required_checks = [
+    "Build & Test",
+    "Conventional Commit title",
+    "Lint",
+    "Test Coverage",
+  ]
 }
