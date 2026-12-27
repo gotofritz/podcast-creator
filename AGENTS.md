@@ -1,5 +1,11 @@
 # podcast-creator — Agent Standards
 
+@.agents/rules/common.md
+@.agents/rules/tdd.md
+@.agents/rules/openspec.md
+@.agents/rules/go.md
+@.agents/rules/cli.md
+
 For repo structure, purpose, and commands see [docs/initial-context.md](docs/initial-context.md).
 
 ## Workflow
