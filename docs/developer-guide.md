@@ -185,25 +185,20 @@ podcast-creator/
 │   └── git/                  # shell-out to git for publish
 ├── scripts/
 │   └── new-episode.sh        # full pipeline: select + all
-├── .claude/                  # Claude Code skills + hooks (see claude-addons.md)
-│   ├── settings.json         # hook + statusline registration
-│   ├── hooks/                # bash SessionStart / UserPromptSubmit / statusline
-│   └── skills/               # tdd + caveman skill modules
+├── .agents/                  # rules and skills for coding agents, managed by frip
+├── .claude/                  # Claude Code hooks, and links to the skills
 └── docs/
     ├── developer-guide.md    # this file
     ├── user-guide.md
-    ├── claude-addons.md      # .claude/ skills + hooks reference
     └── plans/                # timestamped planning documents
 ```
 
-## Claude Code addons
+## Coding agents
 
-The `.claude/` directory ships skill modules and hooks that shape how Claude
-Code behaves in this repo (TDD workflow, caveman compression mode, statusline
-badge). They are optional — nothing under `.claude/` is required to build,
-test, or run the `podcast` binary. See [claude-addons.md](claude-addons.md)
-for the full reference, including how to switch modes, configure defaults, or
-remove the addons entirely.
+`AGENTS.md` and `.agents/` hold the rules and skills for coding agents, and
+`.claude/` the hooks that go with them. They are shared with other repositories
+and managed by [frip](https://github.com/gotofritz/fripouille), so change them
+there. Nothing in them is needed to build, test or run the `podcast` binary.
 
 ## Cutting a release
 

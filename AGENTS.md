@@ -1,4 +1,7 @@
-# podcast-creator — Agent Standards
+# AGENTS.md
+
+Read these first. They apply here, and frip manages them: don't edit them in this
+repository.
 
 @.agents/rules/common.md
 @.agents/rules/tdd.md
@@ -6,51 +9,40 @@
 @.agents/rules/go.md
 @.agents/rules/cli.md
 
-For repo structure, purpose, and commands see [docs/initial-context.md](docs/initial-context.md).
+## Architecture
 
-## Workflow
-
-Use TDD (red/green/refactor). The skill at `.claude/skills/tdd.md` describes the process.
-
-1. Write a failing test
-2. Watch it fail for the right reason
-3. Write minimal code to pass
-4. Refactor while keeping green
-5. Run `make qa` before committing
-
-## Testing
+A command-line tool that turns Joplin notes into a self-hosted podcast: it reads
+articles from the Joplin API, has pocket-tts and `ffmpeg` turn them into sound, builds
+an RSS feed, and publishes it to GitHub Pages.
 
 ```
-make test       # run all tests
-make test-cov   # run all tests, fail under 85% coverage
-make test-race  # run with race detector
+main.go, cmd/       one file for each cobra command: parse input, call, print
+internal/
+  joplin/           Joplin REST client: search, bodies, tags, backup notes
+  fetcher/          fetches an article's HTML
+  articlecleaner/   cleans an article by rules for its domain (rules/)
+  cleanhash/        remembers which notes were cleaned, by hash
+  cleaner/          optional LLM cleaning before speech; a no-op without cleaner.endpoint
+  markdown/         article text into what the voice reads
+  tts/              the speech provider interface, and the pocket-tts client
+  episode/          an episode's metadata and slug
+  feed/             builds the RSS feed, scans the episodes
+  git/              publishes to GitHub Pages
 ```
 
-Minimum 85% coverage, in total and in each package under `internal/`. Test files live next to source (`foo_test.go` beside `foo.go`).
+Commands, configuration and CI are in `docs/initial-context.md`. Read it when your change
+touches them, and update it with them, and this section with the architecture.
 
-## Linting & Formatting
+## Only here
 
-```
-make fmt    # gofmt -w .
-make vet    # go vet ./...
-make lint   # golangci-lint run ./...
-```
-
-All comments must end with a period (godot linter). Every error must be checked (errcheck). Context must be threaded through where applicable (noctx).
-
-## Pre-commit
-
-```
-make fmt     # format first: qa checks the format but changes no file
-make qa      # lint + build + test-cov — always run before committing
-```
-
-## Commit Messages
-
-- Imperative mood, present tense: "Add X", "Fix Y", "Refactor Z"
-- First line ≤ 72 characters
-- Reference issue numbers where applicable: `(fixes #N)`
-
-## Branch Convention
-
-Feature branches: `feature/<short-description>` or `fix/<short-description>`
+- `cmd/` registers its cobra commands in `init()`, the one exception to the shared rule.
+- Comments on declarations end with a full stop (`godot`), and calls that can take a context
+  do (`noctx`).
+- `config.yaml` is committed and holds no secrets. Those go in `config.local.yaml`, which git
+  ignores, or the environment.
+- `docs/plans/` holds the plans from before OpenSpec. History only.
+- frip manages `mk/`, `infra/` except `main.tf` and `imports.tf`, and the workflows
+  `audit-go.yml`, `pr-title.yml` and `terraform.yml`: don't edit them here. This repository's
+  own make targets go in `Makefile`.
+- The repository's settings are in `infra/main.tf` (Terraform): change them there, not on
+  GitHub. A PR that touches it gets a plan, and the merge to `main` applies it.
