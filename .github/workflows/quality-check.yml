@@ -24,6 +24,9 @@ jobs:
         uses: golangci/golangci-lint-action@v7
         with:
           version: v2.5.0
+          # Built with the Go version in go.mod, as `make lint` does. The
+          # prebuilt binary is older, and refuses to lint a newer module.
+          install-mode: goinstall
 
   coverage:
     name: Test Coverage

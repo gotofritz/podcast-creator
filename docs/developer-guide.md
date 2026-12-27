@@ -4,7 +4,7 @@ For end-user install instructions see [user-guide.md](user-guide.md).
 
 ## Prerequisites
 
-- Go 1.22+
+- Go 1.26+
 - macOS (Apple Silicon or Intel)
 - `ffmpeg` — `brew install ffmpeg`
 - `pocket-tts` ([kyutai-labs/pocket-tts](https://github.com/kyutai-labs/pocket-tts)) — the
