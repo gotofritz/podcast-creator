@@ -6,7 +6,7 @@ CLI tool (Go) that converts Joplin notes into a self-hosted podcast: pulls artic
 
 ## Tech Stack
 
-- Go 1.22, Cobra (CLI), Viper (config)
+- Go 1.26, Cobra (CLI), Viper (config)
 - macOS build target; requires pocket-tts (separate install) and ffmpeg
 - golangci-lint for linting
 
