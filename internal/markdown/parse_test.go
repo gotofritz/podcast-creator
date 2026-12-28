@@ -39,6 +39,7 @@ func TestParse_NoFrontmatter(t *testing.T) {
 	}
 }
 
+// @openspec episode-text#long-article
 func TestParse_BodyCappedAt4000Words(t *testing.T) {
 	body := "# Title\n\n" + strings.Repeat("word ", 5000)
 	art, err := Parse(body)

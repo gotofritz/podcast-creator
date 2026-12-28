@@ -189,6 +189,7 @@ func TestSearchNotes_EmptyTagNamesDoNotExcludeNotes(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#queued-or-published
 func TestSearchNotes_ExcludesQueuedAndPublished(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
@@ -233,6 +234,7 @@ func TestSearchNotes_ExcludesQueuedAndPublished(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#raw-backup
 func TestSearchNotes_ExcludesRawBackupNotes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
@@ -355,6 +357,8 @@ func TestSearchNotes_NoteWithBackupShapeTitle_NotExcludedWithoutTag(t *testing.T
 	}
 }
 
+// @openspec note-queue#title-of-a-backup-only
+//
 // TestSearchNotes_LegitimateNoteWithBackupShapeTitle_IsIncluded verifies that a
 // user-authored note whose title happens to match the exact backup shape
 // ("[raw:<alphanumeric-id>] <title>") is NOT hidden from SearchNotes results
@@ -393,6 +397,7 @@ func TestSearchNotes_LegitimateNoteWithBackupShapeTitle_IsIncluded(t *testing.T)
 	}
 }
 
+// @openspec note-queue#refused-or-broken
 func TestSearchNotes_401ReturnsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusUnauthorized)
@@ -407,6 +412,7 @@ func TestSearchNotes_401ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#refused-or-broken
 func TestSearchNotes_500ReturnsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -421,6 +427,7 @@ func TestSearchNotes_500ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#refused-or-broken
 func TestSearchNotes_TagsEndpoint500ReturnsError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
@@ -639,6 +646,7 @@ func TestSearchNotes_TrailingSlashInBaseURL(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#many-excluded-notes
 func TestSearchNotes_PaginatesNotesUntilLimitMet(t *testing.T) {
 	// Page 1 has n1 (excluded as queued) and n2 (kept).
 	// Page 2 has n3 (kept).
@@ -682,6 +690,7 @@ func TestSearchNotes_PaginatesNotesUntilLimitMet(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#many-excluded-notes
 func TestSearchNotes_StopsWhenLimitMet(t *testing.T) {
 	// Page 1 yields one untagged note; limit=1 so page 2 must not be fetched.
 	var page2Fetched bool
@@ -812,6 +821,7 @@ func TestGetNoteBody_EmptyIDReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#only-queued-notes
 func TestListQueuedNotes_ReturnsQueuedNotes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
@@ -848,6 +858,7 @@ func TestListQueuedNotes_ReturnsQueuedNotes(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#only-queued-notes
 func TestListQueuedNotes_ExcludesUnqueuedNotes(t *testing.T) {
 	// The unqueued note n3 lives in /notes but not under the queued tag.
 	// ListQueuedNotes must return only n1 and n2, never n3.
@@ -895,6 +906,7 @@ func TestListQueuedNotes_ExcludesUnqueuedNotes(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#no-such-tag
 func TestListQueuedNotes_EmptyWhenTagMissing(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
@@ -937,6 +949,7 @@ func TestListQueuedNotes_EmptyWhenTagNameIsEmpty(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#several-pages
 func TestListQueuedNotes_PaginatesTagNotes(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
@@ -969,6 +982,7 @@ func TestListQueuedNotes_PaginatesTagNotes(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#refused-or-broken
 func TestListQueuedNotes_TagsEndpointErrorPropagates(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -982,6 +996,7 @@ func TestListQueuedNotes_TagsEndpointErrorPropagates(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#same-tag-twice
 func TestListQueuedNotes_UnionsAllDuplicateTagIDs(t *testing.T) {
 	// Joplin workspaces can have duplicate tag objects with the same title.
 	// ListQueuedNotes must union notes from all matching tag IDs and dedupe by note ID.
@@ -1385,6 +1400,8 @@ func TestFindRawBackupBodies_ReturnsAllMatchingBodies(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#raw-backup
+//
 // TestNewHTTPClient_RawBackupTagExcludedViaConstructor verifies that the
 // raw-backup tag passed to the constructor is used by SearchNotes to exclude
 // backup notes, without requiring a separate SetRawBackupTag call.

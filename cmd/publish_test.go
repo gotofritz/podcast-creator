@@ -17,6 +17,7 @@ func simulateStagedChanges() error {
 	return cmd.Run()
 }
 
+// @openspec publishing#not-set
 func TestPublishCmd_RejectsEmptyOutputDir(t *testing.T) {
 	_, err := runPublish(context.Background(), "", func(ctx context.Context, dir, name string, args ...string) error {
 		t.Fatal("run should not be called with empty outputDir")
@@ -27,6 +28,7 @@ func TestPublishCmd_RejectsEmptyOutputDir(t *testing.T) {
 	}
 }
 
+// @openspec publishing#another-branch
 func TestPublishCmd_UsesConfigKeys(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(dir+"/.git", 0755); err != nil {
@@ -56,6 +58,7 @@ func TestPublishCmd_UsesConfigKeys(t *testing.T) {
 	}
 }
 
+// @openspec publishing#published
 func TestPublishCmd_RunsGit(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(dir+"/.git", 0755); err != nil {
@@ -79,6 +82,7 @@ func TestPublishCmd_RunsGit(t *testing.T) {
 	}
 }
 
+// @openspec publishing#no-changes
 func TestPublishCmd_SkipsCommitWhenClean(t *testing.T) {
 	dir := t.TempDir()
 	if err := os.Mkdir(dir+"/.git", 0755); err != nil {

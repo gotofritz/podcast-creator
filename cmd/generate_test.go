@@ -122,6 +122,7 @@ func (f *writeAndFailTTS) Synthesise(_ context.Context, _ string, outPath string
 	return 0, fmt.Errorf("simulated mid-stream failure on call %d", f.calls)
 }
 
+// @openspec episode-generation#generated
 func TestGenerateCmd_WritesMeta(t *testing.T) {
 	dir := t.TempDir()
 
@@ -145,6 +146,7 @@ func TestGenerateCmd_WritesMeta(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#only-queued-notes
 func TestGenerateCmd_OnlyProcessesQueuedNotes(t *testing.T) {
 	// n1 is queued; n2 is browsable but not queued.
 	// runGenerate must produce exactly one meta (for n1), never for n2.
@@ -172,6 +174,7 @@ func TestGenerateCmd_OnlyProcessesQueuedNotes(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#tagged
 func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
 	dir := t.TempDir()
 
@@ -188,6 +191,7 @@ func TestGenerateCmd_TagsNoteAsPublished(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#generated
 func TestGenerateCmd_ProcessesAllQueuedNotes(t *testing.T) {
 	// Regression test: runGenerate must process every queued note, not just
 	// the first N. 12 notes exceeds any plausible hidden page-size cap.
@@ -218,6 +222,7 @@ func TestGenerateCmd_ProcessesAllQueuedNotes(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#only-one-of-the-files
 func TestGenerateCmd_FailsIfMP3AlreadyExists(t *testing.T) {
 	dir := t.TempDir()
 	// Pre-create the output file that would be generated for "Rust Wins".
@@ -238,6 +243,7 @@ func TestGenerateCmd_FailsIfMP3AlreadyExists(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#only-one-of-the-files
 func TestGenerateCmd_FailsIfMetaAlreadyExists(t *testing.T) {
 	dir := t.TempDir()
 	// Pre-create the sidecar that would be written for "Rust Wins".
@@ -258,6 +264,7 @@ func TestGenerateCmd_FailsIfMetaAlreadyExists(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#same-title-twice
 func TestGenerateCmd_DuplicateSlugFails(t *testing.T) {
 	dir := t.TempDir()
 	// Two notes with identical titles produce the same slug.
@@ -272,6 +279,7 @@ func TestGenerateCmd_DuplicateSlugFails(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#same-title-twice
 func TestGenerateCmd_DuplicateSlugLeavesNoFiles(t *testing.T) {
 	// Duplicate slugs must be caught before any synthesis starts so that no
 	// partial output files are left behind. A stale file would block every
@@ -336,6 +344,7 @@ func TestGenerateCmd_IsRegisteredWithRoot(t *testing.T) {
 	t.Error("generateCmd is not registered with rootCmd")
 }
 
+// @openspec configuration#old-speech-settings
 func TestGenerateCmd_LegacyTTSConfigReturnsHelpfulError(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("joplin.api_token", "tok")
@@ -358,6 +367,7 @@ func TestGenerateCmd_LegacyTTSConfigReturnsHelpfulError(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#later-note-fails
 func TestGenerateCmd_RollsBackOnLaterNoteFailure(t *testing.T) {
 	// n1 synthesis succeeds; n2 synthesis fails. n1's files must be rolled
 	// back so the next run can process the batch without hitting stale files.
@@ -387,6 +397,7 @@ func TestGenerateCmd_RollsBackOnLaterNoteFailure(t *testing.T) {
 	}
 }
 
+// @openspec configuration#command-without-a-token
 func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	// Simulate the 403 Joplin returns when the token is missing.
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -415,6 +426,8 @@ func TestGenerateCmd_EmptyTokenReturnsHelpfulError(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#one-tag-fails
+//
 // TestGenerateCmd_PreservesCurrentNoteFilesWhenAddTagFails verifies that when
 // AddTag returns an error for note i, the files for note i are preserved rather
 // than deleted. AddTag is an HTTP POST: the server may apply the tag and then
@@ -443,6 +456,8 @@ func TestGenerateCmd_PreservesCurrentNoteFilesWhenAddTagFails(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#one-tag-fails
+//
 // TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure verifies that when
 // AddTag succeeds for note N and fails for note N+1, both notes' files are
 // preserved. Note N is definitively tagged; note N+1 may also have been tagged
@@ -478,6 +493,8 @@ func TestGenerateCmd_PreservesTaggedFilesOnPartialAddTagFailure(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#one-tag-fails
+//
 // TestGenerateCmd_RollsBackSubsequentNotesOnAddTagError verifies that only
 // notes whose AddTag was never called have their files removed. When AddTag
 // fails for note i, notes i+1..N-1 are definitively untagged and their files
@@ -585,6 +602,8 @@ func writeEpisodeFiles(t *testing.T, dir, slug, joplinID, title, body string) {
 	}
 }
 
+// @openspec episode-generation#unchanged
+//
 // TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote verifies that when
 // both slug.mp3 and slug.meta.yaml already exist and the meta's JoplinID matches
 // the queued note, runGenerateAssets skips synthesis and returns the note in
@@ -617,6 +636,8 @@ func TestGenerateAssets_SkipsSynthesisWhenFilesMatchQueuedNote(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#files-of-another-note
+//
 // TestGenerateAssets_FailsIfMetaHasDifferentNoteID verifies that when both files
 // exist but the meta.yaml records a different JoplinID, the conflict check still
 // errors. Reusing those files for a different note would silently mislabel episodes.
@@ -634,6 +655,8 @@ func TestGenerateAssets_FailsIfMetaHasDifferentNoteID(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#text-changed
+//
 // TestGenerateAssets_FailsIfBodyHashMismatches verifies that when both slug.mp3
 // and slug.meta.yaml exist with a matching JoplinID but the stored body hash
 // differs from the current note body, runGenerateAssets returns an error rather
@@ -657,6 +680,8 @@ func TestGenerateAssets_FailsIfBodyHashMismatches(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#made-again
+//
 // TestGenerateAssets_LegacyMetaForcesRegeneration verifies that when an
 // existing meta has body_hash but no hash_version (produced by the old
 // fetch-based pipeline), generate does NOT permanently reuse the old MP3.
@@ -753,6 +778,8 @@ func TestGenerateAssets_LegacyMetaNoHashForcesRegeneration(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#made-again
+//
 // TestGenerateAssets_LegacyRegen_PreservesOriginalPublishedAt verifies that
 // migrating a legacy meta (no hash_version) preserves the existing published_at
 // timestamp rather than rewriting it with time.Now(). Resetting the timestamp
@@ -796,6 +823,8 @@ func TestGenerateAssets_LegacyRegen_PreservesOriginalPublishedAt(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#title-changed
+//
 // TestGenerateAssets_FailsIfTitleChangedWithoutMarkdownHeading verifies that
 // when a note has no markdown heading (so article.Title comes from note.Title),
 // changing the Joplin title without changing the body is detected as stale even
@@ -823,6 +852,8 @@ func TestGenerateAssets_FailsIfTitleChangedWithoutMarkdownHeading(t *testing.T) 
 	}
 }
 
+// @openspec episode-generation#title-changed
+//
 // TestGenerateAssets_FailsIfNoteHasOldSlugFiles verifies the "publish
 // succeeded, tag failed, note renamed before retry" scenario. The old *.mp3
 // and *.meta.yaml are committed to git under slug A; the note is then renamed
@@ -869,6 +900,8 @@ func TestIndexExistingMetas_FailsOnCorruptMeta(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#broken-metadata
+//
 // TestGenerateAssets_FailsOnCorruptMeta verifies that runGenerateAssets aborts
 // before synthesis when the output directory contains a corrupt .meta.yaml.
 // This prevents the ordering hazard where a note is published (and tagged) under
@@ -932,6 +965,8 @@ func TestGenerateAssets_FailsOnDuplicateMetasForSameNote(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#unchanged
+//
 // TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails verifies the full
 // end-to-end retry path: after 'podcast all' commits the episode files but fails
 // to tag note N in Joplin, a subsequent run skips re-synthesis for note N and
@@ -954,6 +989,8 @@ func TestGenerateCmd_RetriesAfterPublishSucceedsButTagFails(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#text-from-joplin
+//
 // TestGenerateAssets_UsesJoplinBodyNotFetchedContent verifies that generate
 // always synthesises from the cleaned Joplin body, not from a re-fetched URL.
 // The cleaner already wrote the best version of the note back to Joplin; re-
@@ -984,6 +1021,8 @@ func TestGenerateAssets_UsesJoplinBodyNotFetchedContent(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#only-cleaned-notes#not-cleaned
+//
 // TestGenerateAssets_ErrorsWhenUncleanedNotesSkipped verifies that when
 // cleaner.cleaned_tag is set and any queued note lacks that tag, runGenerateAssets
 // returns an error. Silently succeeding with a partial or empty queue hides the
@@ -1014,6 +1053,8 @@ func TestGenerateAssets_ErrorsWhenUncleanedNotesSkipped(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#all-cleaned
+//
 // TestGenerateAssets_SucceedsWhenAllNotesAreCleaned verifies that when
 // cleaner.cleaned_tag is set and all queued notes carry the tag, the gate
 // passes them through and generation proceeds normally.
@@ -1048,6 +1089,8 @@ func TestGenerateAssets_SucceedsWhenAllNotesAreCleaned(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#cleaned-tag-empty
+//
 // TestGenerateAssets_NoCleanedTagGate_ProcessesAll verifies that when
 // cleaner.cleaned_tag is not set, generate processes all queued notes without
 // any tag check, preserving backward-compatible behavior for users who have not
@@ -1070,6 +1113,8 @@ func TestGenerateAssets_EmptyCleanedTag_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#edited-since
+//
 // TestGenerateAssets_HashMismatch_RejectsCleanedNote verifies that when a note
 // carries podcast:cleaned but its body hash does not match the stored fingerprint
 // (the body was edited after cleaning), runGenerateAssets rejects it just like a
@@ -1107,6 +1152,8 @@ func TestGenerateAssets_HashMismatch_RejectsCleanedNote(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#no-fingerprint
+//
 // TestGenerateAssets_NoFingerprint_RejectsTaggedNote verifies that when a note
 // carries podcast:cleaned but has no stored fingerprint, runGenerateAssets
 // rejects it and asks the user to re-run podcast clean. Notes cleaned before
@@ -1143,6 +1190,8 @@ func TestGenerateAssets_NoFingerprint_RejectsTaggedNote(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#another-address-since
+//
 // TestGenerateAssets_ChangedSourceURL_RejectsNote verifies that a note whose
 // body is unchanged (hash matches) but whose source_url changed since the last
 // clean is rejected by the generate gate, even though it carries podcast:cleaned.
@@ -1283,6 +1332,8 @@ func TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_NoStore_RejectsNote(
 	}
 }
 
+// @openspec episode-generation#address-changed
+//
 // TestGenerateAssets_AlreadySynthesised_ChangedSourceURL_AfterClean_Succeeds
 // is a regression test for the "permanent blocker" scenario: a published note
 // whose source_url changed after synthesis. If podcast clean ran and updated
@@ -1400,6 +1451,8 @@ func writeV2EpisodeFiles(t *testing.T, dir, slug, title, joplinID, bodyContent, 
 	}
 }
 
+// @openspec episode-generation#replaced-episode
+//
 // TestGenerateAssets_SourceURLDriftReSynthesis_RollbackRestoresFiles verifies
 // that when an alreadySynthesised note is re-routed into synthesis because its
 // source_url changed (and the store confirms the new URL), a later synthesis
@@ -1470,6 +1523,8 @@ func TestGenerateAssets_SourceURLDriftReSynthesis_RollbackRestoresFiles(t *testi
 	}
 }
 
+// @openspec episode-generation#replaced-episode
+//
 // TestGenerateAssets_LegacyRegenRollback_RestoresOldFilesOnFailure verifies
 // that when a legacy-regen note is processed and a subsequent note's synthesis
 // fails, the rollback restores the original legacy files rather than deleting
@@ -1577,6 +1632,8 @@ func TestGenerateCmd_LegacyRegen_CleansUpSnapsOnSuccess(t *testing.T) {
 	}
 }
 
+// @openspec full-run#copies-of-episodes
+//
 // TestGenerateAssets_LegacyRegen_SnapsOutsideOutputDir verifies that snapshot
 // files created during legacy regen are placed in a sibling directory of
 // outputDir and never inside outputDir itself. This prevents git add -A (run
@@ -1622,6 +1679,8 @@ func TestGenerateAssets_LegacyRegen_SnapsOutsideOutputDir(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#replaced-episode
+//
 // TestGenerateAssets_LegacyRegen_RestoresOnOwnSynthesisFailure verifies that
 // when a legacy-regen note's own synthesis fails (before noteSnaps is
 // appended), the original files are still restored. Without pre-registering
@@ -1868,6 +1927,8 @@ func TestGenerateCmd_LegacyRegen_CleansBodyArtifactOnSubsequentAddTagFailure(t *
 	}
 }
 
+// @openspec episode-generation#partly-written
+//
 // TestGenerateAssets_SynthesisWritesFileThenFails_RollsBackPartialMP3 verifies
 // that when a TTS provider creates the output file before returning an error
 // (e.g. truncates slug.mp3, then the stream is cut), the deferred rollback
@@ -2160,6 +2221,8 @@ func TestGenerateAssets_AlreadySynthesised_BypassesCleanedTagGate(t *testing.T) 
 	}
 }
 
+// @openspec episode-generation#episodes-of-older-versions#not-cleaned
+//
 // TestGenerateAssets_LegacyRegen_RequiresCleanedTag verifies that a note with
 // pre-v2 legacy files (isLegacyRegen path) is still gated on cleaned_tag when
 // that tag is configured. Legacy metas cannot prove the current Joplin body is

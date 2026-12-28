@@ -9,6 +9,7 @@ import (
 	"github.com/spf13/viper"
 )
 
+// @openspec configuration#home-folder
 func TestExpandAndResolveDir_TildeSlash(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -21,6 +22,7 @@ func TestExpandAndResolveDir_TildeSlash(t *testing.T) {
 	}
 }
 
+// @openspec configuration#home-folder
 func TestExpandAndResolveDir_TildeAlone(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -32,6 +34,7 @@ func TestExpandAndResolveDir_TildeAlone(t *testing.T) {
 	}
 }
 
+// @openspec configuration#relative-to-the-config
 func TestExpandAndResolveDir_RelativeResolvedAgainstConfigDir(t *testing.T) {
 	configFile := "/some/repo/config.yaml"
 	got := expandAndResolveDir(".", configFile)
@@ -49,6 +52,7 @@ func TestExpandAndResolveDir_RelativeSubdirResolvedAgainstConfigDir(t *testing.T
 	}
 }
 
+// @openspec configuration#absolute-path
 func TestExpandAndResolveDir_AbsolutePathUnchanged(t *testing.T) {
 	abs := "/absolute/path/to/repo"
 	got := expandAndResolveDir(abs, "/does/not/matter/config.yaml")
@@ -64,6 +68,7 @@ func TestExpandAndResolveDir_RelativeWithNoConfigFileUnchanged(t *testing.T) {
 	}
 }
 
+// @openspec configuration#home-folder
 func TestExpandAndResolveDir_TildeExpandedEvenWithoutConfigFile(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -76,6 +81,8 @@ func TestExpandAndResolveDir_TildeExpandedEvenWithoutConfigFile(t *testing.T) {
 	}
 }
 
+// @openspec configuration#empty-variable
+//
 // TestNormalizeOutputDir_EmptyEnvVarIsNotAnOverride verifies that OUTPUT_DIR=""
 // (exported but empty) does not prevent normalizeOutputDir from resolving
 // output.dir: . against the config file's directory.  Viper falls back to the
@@ -106,6 +113,8 @@ func TestNormalizeOutputDir_EmptyEnvVarIsNotAnOverride(t *testing.T) {
 	}
 }
 
+// @openspec configuration#home-folder
+//
 // TestNormalizeOutputDir_WiresGlobalTilde is the regression test for manually-
 // written global configs that use ~/podcast-audio: the tilde must be expanded
 // to the absolute home path after the config is loaded.
@@ -137,6 +146,8 @@ func TestNormalizeOutputDir_WiresGlobalTilde(t *testing.T) {
 	}
 }
 
+// @openspec configuration#relative-to-the-config
+//
 // TestNormalizeOutputDir_ResolvesAgainstConfigDirNotCwd is the regression test
 // for `podcast --config /repo/config.yaml <cmd>` invoked from an unrelated
 // working directory. output.dir: . must resolve to the repo root that owns the
@@ -177,6 +188,8 @@ func TestNormalizeOutputDir_ResolvesAgainstConfigDirNotCwd(t *testing.T) {
 	}
 }
 
+// @openspec configuration#from-the-environment
+//
 // TestNormalizeOutputDir_EnvVarNotRebasedAgainstConfigDir is the regression
 // test for OUTPUT_DIR overrides: a relative env-var value must stay relative to
 // the caller's CWD, not be rebased to the directory that holds config.yaml.
@@ -208,6 +221,7 @@ func TestNormalizeOutputDir_EnvVarNotRebasedAgainstConfigDir(t *testing.T) {
 	}
 }
 
+// @openspec configuration#malformed-address-of-the-speech-server
 func TestNewTTSProvider_MalformedURLReturnsError(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("tts.url", "localhost:8000") // missing scheme
@@ -221,6 +235,7 @@ func TestNewTTSProvider_MalformedURLReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec speech#slash-at-the-end
 func TestNewTTSProvider_TrailingSlashIsStripped(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("tts.url", "http://localhost:8000/")
@@ -234,6 +249,7 @@ func TestNewTTSProvider_TrailingSlashIsStripped(t *testing.T) {
 	}
 }
 
+// @openspec configuration#address-of-the-speech-server-with-a-path
 func TestNewTTSProvider_PathInURLReturnsError(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("tts.url", "http://localhost:8000/tts") // /tts/tts at runtime
@@ -271,6 +287,8 @@ func TestNormalizeOutputDir_WiresIntoViper(t *testing.T) {
 	}
 }
 
+// @openspec configuration#relative-to-the-config
+//
 // TestNormalizeCleanerRulesDir_ResolvesAgainstConfigDir verifies that a relative
 // cleaner.rules_dir from a config file is resolved against the config file's
 // directory, not the caller's CWD.
@@ -296,6 +314,8 @@ func TestNormalizeCleanerRulesDir_ResolvesAgainstConfigDir(t *testing.T) {
 	}
 }
 
+// @openspec configuration#from-the-environment
+//
 // TestNormalizeCleanerRulesDir_EnvVarNotRebased verifies that a relative path
 // supplied via CLEANER_RULES_DIR is left unchanged (caller's CWD resolves it).
 func TestNormalizeCleanerRulesDir_EnvVarNotRebased(t *testing.T) {
@@ -332,6 +352,8 @@ func TestNormalizeCleanerRulesDir_EmptyIsNoOp(t *testing.T) {
 	}
 }
 
+// @openspec configuration#absolute-path
+//
 // TestNormalizeCleanerRulesDir_AbsolutePathUnchanged verifies that an absolute
 // cleaner.rules_dir is not modified.
 func TestNormalizeCleanerRulesDir_AbsolutePathUnchanged(t *testing.T) {
@@ -355,6 +377,8 @@ func TestNormalizeCleanerRulesDir_AbsolutePathUnchanged(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#not-in-the-config
+//
 // TestInitConfig_SetsCleanedTagDefault verifies that initConfig registers
 // "podcast:cleaned" as the default for cleaner.cleaned_tag. Without this
 // default the generate gate is silently disabled on installs that have not

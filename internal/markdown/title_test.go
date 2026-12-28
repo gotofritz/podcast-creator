@@ -2,6 +2,7 @@ package markdown
 
 import "testing"
 
+// @openspec episode-text#heading
 func TestExtractTitle_FromHeading(t *testing.T) {
 	body := "# Why Rust Wins\n\nSome text."
 	title, rest := ExtractTitle(body)
@@ -13,6 +14,7 @@ func TestExtractTitle_FromHeading(t *testing.T) {
 	}
 }
 
+// @openspec episode-text#no-heading
 func TestExtractTitle_None(t *testing.T) {
 	body := "No heading here."
 	title, rest := ExtractTitle(body)
@@ -24,6 +26,7 @@ func TestExtractTitle_None(t *testing.T) {
 	}
 }
 
+// @openspec episode-text#heading
 func TestExtractTitle_LeadingBlankLines(t *testing.T) {
 	body := "\n\n# Trimmed\n\nBody here."
 	title, rest := ExtractTitle(body)

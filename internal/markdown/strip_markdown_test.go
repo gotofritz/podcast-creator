@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// @openspec episode-text#marked-text
 func TestStripMarkdown(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"[link text](http://x.com)", "link text"},
@@ -24,6 +25,7 @@ func TestStripMarkdown(t *testing.T) {
 	}
 }
 
+// @openspec episode-text#plain-text
 func TestStripMarkdown_PreservesPlainText(t *testing.T) {
 	plain := "Just a normal sentence with no markdown."
 	if StripMarkdown(plain) != plain {

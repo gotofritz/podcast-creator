@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// @openspec episode-text#long-article
 func TestCapWords_OverLimit(t *testing.T) {
 	words := strings.Repeat("word ", 5000)
 	got := CapWords(words, 4000)

@@ -162,6 +162,8 @@ func newTestClient(bts *backupTestServer) joplin.Client {
 	return joplin.NewHTTPClient(bts.srv.URL, "test-token", "podcast:queued", "podcast:published", "")
 }
 
+// @openspec article-cleaning#cleaned
+//
 // TestUpdateNoteBody_WritesBodyToJoplin verifies the PUT request is sent.
 func TestUpdateNoteBody_WritesBodyToJoplin(t *testing.T) {
 	bts := newBackupTestServer(t, &fakeNote{id: "note1", title: "My Note", body: "old body"})
@@ -182,6 +184,8 @@ func TestUpdateNoteBody_WritesBodyToJoplin(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#text-and-address
+//
 // TestCreateBackupNote_CreatesNoteWithRawBody verifies backup note creation.
 func TestCreateBackupNote_CreatesNoteWithRawBody(t *testing.T) {
 	bts := newBackupTestServer(t, &fakeNote{
@@ -222,6 +226,8 @@ func TestCreateBackupNote_CreatesNoteWithRawBody(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#tags
+//
 // TestCreateBackupNote_StripsWorkflowTagsAddsBackupTag verifies tag scrubbing.
 func TestCreateBackupNote_StripsWorkflowTagsAddsBackupTag(t *testing.T) {
 	bts := newBackupTestServer(t, &fakeNote{
@@ -258,6 +264,8 @@ func TestCreateBackupNote_StripsWorkflowTagsAddsBackupTag(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#text-and-address
+//
 // TestCreateBackupNote_SuppliedBodyWinsOverSourceBody verifies the caller's body
 // is always used, never the source note's live body.
 func TestCreateBackupNote_SuppliedBodyWinsOverSourceBody(t *testing.T) {
@@ -294,6 +302,8 @@ func TestCreateBackupNote_SuppliedBodyWinsOverSourceBody(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#tags
+//
 // TestCreateBackupNote_PreservesNonStrippedTags verifies user tags not in StripTags
 // are copied to the backup note.
 func TestCreateBackupNote_PreservesNonStrippedTags(t *testing.T) {
@@ -455,6 +465,8 @@ func TestCreateBackupNote_PaginatesSourceTags(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#text-and-address
+//
 // TestCreateBackupNote_PreservesSourceURL verifies source_url from the source
 // note is included in the POST /notes create payload so the backup retains
 // full provenance.
@@ -589,6 +601,8 @@ func TestCreateBackupNote_TagFetchFailure_DoesNotCreateNote(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#tagging-fails
+//
 // TestCreateBackupNote_AddTagFailure_DeletesBackupNote verifies that when
 // AddTag fails after the backup note is created, the backup note is deleted
 // so that retrying clean --backup does not create duplicate notes.
@@ -646,6 +660,8 @@ func TestCreateBackupNote_AddTagFailure_DeletesBackupNote(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#deleting-fails-too
+//
 // TestCreateBackupNote_AddTagFailure_DeleteFails_ReturnsBothErrors verifies
 // that when AddTag fails and the subsequent DeleteNote also fails, the returned
 // error contains both failures so callers can distinguish a clean rollback from

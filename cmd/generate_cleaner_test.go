@@ -25,6 +25,7 @@ func TestAllCmd_SaveArtifactsFlagRegistered(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#asked-for
 func TestGenerateAssets_SaveArtifacts_WritesBodyFile(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.save_artifacts", true)
@@ -50,6 +51,7 @@ func TestGenerateAssets_SaveArtifacts_WritesBodyFile(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#not-asked-for
 func TestGenerateAssets_NoSaveArtifacts_NoArtifactFiles(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	// cleaner.save_artifacts not set — defaults to false.
@@ -68,6 +70,7 @@ func TestGenerateAssets_NoSaveArtifacts_NoArtifactFiles(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#run-fails
 func TestGenerateAssets_SaveArtifacts_RolledBackOnFailure(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	viper.Set("cleaner.save_artifacts", true)

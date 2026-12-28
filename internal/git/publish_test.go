@@ -17,6 +17,7 @@ func simulateStagedChanges() error {
 	return cmd.Run()
 }
 
+// @openspec publishing#published
 func TestPublish_RunsGitCommands(t *testing.T) {
 	dir := t.TempDir()
 	if err := makeGitDir(dir); err != nil {
@@ -58,6 +59,7 @@ func TestPublish_RunsGitCommands(t *testing.T) {
 	}
 }
 
+// @openspec publishing#no-changes
 func TestPublish_SkipsCommitWhenClean(t *testing.T) {
 	dir := t.TempDir()
 	if err := makeGitDir(dir); err != nil {
@@ -88,6 +90,7 @@ func TestPublish_SkipsCommitWhenClean(t *testing.T) {
 	}
 }
 
+// @openspec publishing#empty-repository
 func TestPublish_SkipsWhenNoInitialCommit(t *testing.T) {
 	// A freshly-initialised repo has no commits; HEAD is unborn.
 	// git push … HEAD:<branch> would fail with a refspec error in this state.
@@ -380,6 +383,7 @@ func TestPublish_PushesWhenHeadAmbiguous(t *testing.T) {
 	}
 }
 
+// @openspec publishing#last-push-failed
 func TestPublish_PushesWhenCommitOutstanding(t *testing.T) {
 	// Regression: a previous run committed successfully but push failed.
 	// On re-run the index is clean (nothing new to stage), yet HEAD is ahead
@@ -421,6 +425,7 @@ func TestPublish_PushesWhenCommitOutstanding(t *testing.T) {
 	}
 }
 
+// @openspec publishing#not-a-repository
 func TestPublish_RejectsNonRepoDir(t *testing.T) {
 	dir := t.TempDir() // no .git inside
 
@@ -434,6 +439,7 @@ func TestPublish_RejectsNonRepoDir(t *testing.T) {
 	}
 }
 
+// @openspec publishing#another-branch
 func TestPublish_PushUsesHEADRefspec(t *testing.T) {
 	dir := t.TempDir()
 	if err := makeGitDir(dir); err != nil {
@@ -473,6 +479,7 @@ func TestDefaultRun_ExecutesCommand(t *testing.T) {
 	}
 }
 
+// @openspec publishing#reason-shown
 func TestDefaultRun_ErrorIncludesStderr(t *testing.T) {
 	// sh -c 'echo sentinel >&2; exit 1' produces a known stderr message.
 	err := DefaultRun(context.Background(), t.TempDir(), "sh", "-c", "echo sentinel >&2; exit 1")
@@ -596,6 +603,8 @@ func TestPublish_ResetsIndexOnDiffError(t *testing.T) {
 	}
 }
 
+// @openspec publishing#commit-fails
+//
 // TestPublish_ResetsIndexWhenCommitFails verifies that Publish runs git reset to
 // unstage files after a git commit failure. Without this, the generated files
 // remain staged in the index even after the working-tree rollback performed by
@@ -630,6 +639,8 @@ func TestPublish_ResetsIndexWhenCommitFails(t *testing.T) {
 	}
 }
 
+// @openspec publishing#commit-fails
+//
 // TestPublish_PreservesPreExistingStagedChangesOnRollback verifies that when
 // Publish rolls back after a commit failure, files the user had already staged
 // before calling Publish remain staged. The old "git reset HEAD" approach

@@ -10,6 +10,7 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
+// @openspec note-queue#queue
 func TestSelectCmd_AddsTagOnA(t *testing.T) {
 	viper.Set("joplin.tag_queued", "podcast:queued")
 	t.Cleanup(viper.Reset)
@@ -29,6 +30,7 @@ func TestSelectCmd_AddsTagOnA(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#skip
 func TestSelectCmd_SkipsOnS(t *testing.T) {
 	viper.Set("joplin.tag_queued", "podcast:queued")
 	t.Cleanup(viper.Reset)
@@ -53,6 +55,7 @@ func TestSelectCmd_SkipsOnS(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#stop
 func TestSelectCmd_QuitsOnQ(t *testing.T) {
 	viper.Set("joplin.tag_queued", "podcast:queued")
 	t.Cleanup(viper.Reset)
@@ -77,6 +80,7 @@ func TestSelectCmd_QuitsOnQ(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#anything-else
 func TestSelectCmd_RetriesOnInvalidInput(t *testing.T) {
 	viper.Set("joplin.tag_queued", "podcast:queued")
 	t.Cleanup(viper.Reset)

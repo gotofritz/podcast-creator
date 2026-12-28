@@ -6,6 +6,7 @@ import (
 	"github.com/user/podcast-creator/internal/episode"
 )
 
+// @openspec episode-generation#title-to-slug
 func TestSlugify(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"Why Rust is eating C++'s lunch", "why-rust-is-eating-cpps-lunch"},
@@ -24,6 +25,7 @@ func TestSlugify(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#nothing-left
 func TestSlugify_EmptyResult(t *testing.T) {
 	cases := []string{
 		"!!!", // punctuation only

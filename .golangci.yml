@@ -12,6 +12,9 @@ linters:
   settings:
     godot:
       scope: declarations
+      # A reference to a scenario is not a sentence.
+      exclude:
+        - '^ ?@openspec '
   exclusions:
     rules:
       - path: _test\.go

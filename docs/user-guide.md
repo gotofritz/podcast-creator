@@ -272,120 +272,68 @@ output:
 > `--config` flag.  Add `config.yaml` to that repo's `.gitignore` so your
 > personal settings are never accidentally committed.
 
-## Optional: clean articles with a local LLM
+## Clean the articles
 
-Web-clipped Joplin notes often contain noise — navigation menus, comment sections,
-social sharing buttons, and footers that Joplin's built-in reader could not strip.
-When fed to TTS, this noise produces unlistenable episodes.
+Notes made with the web clipper often contain more than the article: menus, comments, sharing
+buttons. `podcast clean` replaces the text of a note with the article alone, by rules that you
+write for each website.
 
-The optional LLM cleaner sends each article to a local AI model before synthesis.
-The model extracts only the article body prose and discards everything else.
-No data leaves your Mac.
-
-### What you need
-
-A local OpenAI-compatible inference server. Two good options:
-
-- **llama-server** (from [llama.cpp](https://github.com/ggerganov/llama.cpp)) —
-  lightweight, no model field required:
-  ```bash
-  brew install llama.cpp
-  llama-server --model /path/to/model.gguf   # default port 8080
-  ```
-- **Ollama** ([ollama.com](https://ollama.com)) — easier model management:
-  ```bash
-  brew install ollama
-  ollama serve        # default port 11434
-  ollama pull llama3  # or any model you prefer
-  ```
-
-Any model that follows instructions reliably works. A 7B parameter model is a
-good starting point. Larger models give better results but run slower.
-
-### Enable it in config.yaml
-
-Add a `cleaner` section (the block is already in the file, commented out):
-
-```yaml
-cleaner:
-  endpoint: "http://localhost:8080"   # llama-server default
-  model: ""                           # leave empty for llama-server; required for Ollama
-  timeout_secs: 60                    # per-article request timeout
-  max_input_chars: 120000             # truncate very long articles before sending
-```
-
-For Ollama, set `model` to the name you pulled:
-
-```yaml
-cleaner:
-  endpoint: "http://localhost:11434"
-  model: "llama3"
-```
-
-Once `cleaner.endpoint` is set, every `podcast generate` (and `podcast all`) run
-will clean articles automatically before synthesising audio. If the cleaner fails
-or times out on an article, it falls back to the original text — synthesis still
-proceeds.
-
-### Skip cleaning for a single run
+Every note has to go through `podcast clean` before `podcast generate` accepts it, also one with
+nothing to clean. A note without a source address, or from a website you have no rule for, keeps
+its text and is only marked as cleaned.
 
 ```bash
-podcast generate --noclean    # or: podcast all --noclean
+podcast clean --queued              # clean every queued note
+podcast clean --queued --dry-run    # check first, change nothing
+podcast clean <note-id>             # clean one note
 ```
 
-Useful when you want to process a batch quickly, or when the inference server is
-not running.
+> **This changes your note in Joplin.** The original text is first copied to a new note tagged
+> `podcast:raw-backup`, unless you empty `cleaner.raw_backup_tag` in the config. When you clean a
+> note again with `--force`, add `--backup` to be sure that its current text is copied too.
 
-### Fetch article HTML from source URL
+### Write a rule
 
-By default the cleaner works on the Joplin note body, which is a markdown
-conversion of the page produced by Joplin's web clipper. The clipper sometimes
-loses structure or retains boilerplate that the LLM then has to discard.
-
-Enabling the fetcher makes the tool retrieve the original HTML directly from the
-article's source URL and extract the article body before passing it to the
-cleaner. This typically reduces the input from tens of thousands of characters
-to a few thousand, making cleaning faster and more reliable.
+A rule is a YAML file in `~/.podcast/rules/`, or in a `rules` folder beside your `config.yaml`:
 
 ```yaml
-fetcher:
-  enabled: true
-  timeout_secs: 30    # HTTP fetch timeout; 0 = built-in default (30s)
-  user_agent: ""      # "" = "podcast-creator/1.0"
+# ~/.podcast/rules/example.com.yaml
+domain: example.com
+match:
+  hosts: [example.com, www.example.com]
+  path_regex: ""            # only for addresses whose path matches
+html:
+  keep: ["article.post"]    # CSS selectors: the first that matches is the article
+  strip: [".sidebar", nav]  # what to remove from it
+markdown_post:              # after the conversion to Markdown
+  strip_lines: ["^Subscribe to.*"]
+  strip_blocks:
+    - between: ["^## Related", "^## "]
 ```
 
-When fetching fails (network error, HTTP non-200, no extractable content) the
-tool falls back to the Joplin note body and logs a warning — synthesis still
-proceeds.
+- You need at least one rule before you can clean a note that has a source address.
+- `markdown_only`, with the same settings as `markdown_post`, works on the text in Joplin. It is
+  used when the page cannot be fetched, or when the rule has nothing else.
+- When two folders have a rule for the same `domain`, the later one wins: `~/.podcast/rules`, then
+  `rules` beside the config, then `cleaner.rules_dir` from the config, then `--rules-dir`.
+- An empty file named `_example.com.yaml` in a later folder turns off the rule for `example.com`.
 
-Notes without a `source_url` field in Joplin are always processed from the note
-body regardless of this setting.
+### When a note is not cleaned
 
-### Inspect cleaner input and output
+- **A selector matched nothing:** the website has changed, or the rule is wrong. The note stays as
+  it was. Correct the rule and run the command again.
+- **The page could not be fetched:** the rule tried the text in Joplin and changed nothing. Check
+  that `fetcher.enabled` is `true` in your config, and try again.
+- **"current body cannot be confirmed":** the note has a backup, but its text is neither the
+  original nor what the rule makes of it, for example because you edited it. `--force` cleans it
+  from the web page again, and your edits are lost.
 
-Pass `--save-artifacts` to write two sidecar files alongside each episode:
+If you edit a note after it was cleaned, `podcast generate` refuses it until you clean it again.
 
-```bash
-podcast generate --save-artifacts
-```
+### The language model settings
 
-| File | Contents |
-|------|----------|
-| `slug.raw.md` | Text sent to the LLM cleaner. If the fetcher is enabled and succeeded, this is the text extracted from the source URL. Otherwise it is the Joplin note body. |
-| `slug.cleaned.md` | Text returned by the LLM cleaner. If the cleaner fell back (timeout, parse error, validation failure) this equals `raw.md`. |
-
-These files are not committed or published — they live only in your output
-directory and are useful for comparing model outputs, tuning the system prompt,
-or diagnosing why an episode sounds wrong.
-
-### Verify the server is reachable
-
-```bash
-podcast config doctor
-```
-
-When `cleaner.endpoint` is set, the doctor checks whether the server responds and
-reports its status alongside the other configuration checks.
+`cleaner.endpoint` and `cleaner.model` belonged to an earlier way of cleaning. Nothing uses them
+now, except that `podcast config doctor` checks the address. `--noclean` does nothing either.
 
 ## How articles become episodes
 
@@ -395,10 +343,9 @@ The tool uses Joplin tags to track each article through the pipeline:
 (untagged note in Joplin)
     ↓  podcast select      — you pick it
 [podcast:queued]
-    ↓  podcast generate    — fetch note body from Joplin
-                           → fetch HTML from source URL (if fetcher.enabled)
-                           → LLM cleaner strips web noise (if configured)
-                           → converted to MP3
+    ↓  podcast clean       — only the article is left in the note
+[podcast:queued] + [podcast:cleaned]
+    ↓  podcast generate    — the text of the note is converted to MP3
 [podcast:published]  +  episode.mp3  +  episode.meta.yaml
     ↓  podcast feed        — added to feed.xml
     ↓  podcast publish     — live on GitHub Pages
@@ -429,9 +376,12 @@ applied to the notes you chose.
 
 ### podcast generate — converting to audio
 
-`podcast generate` finds all Joplin notes tagged `podcast:queued`, converts each one
+`podcast generate` finds all Joplin notes tagged `podcast:queued`, checks that each was cleaned, converts it
 to MP3 by calling the pocket-tts server and `ffmpeg`, writes a `.meta.yaml` sidecar, and
-re-tags the note `podcast:published` so it won't be picked up again.
+tags the note `podcast:published` so it won't be picked up again.
+
+`--save-artifacts` also writes the text of each note to `slug.body.md` beside its episode, to see
+what was read aloud. `podcast publish` publishes these files with the rest.
 
 > **pocket-tts must be running** before you call `podcast generate`:
 > ```bash
@@ -442,12 +392,13 @@ re-tags the note `podcast:published` so it won't be picked up again.
 
 ```bash
 podcast select              # pick articles from Joplin to queue
+podcast clean --queued      # leave only the article in each note
 podcast generate            # convert queued articles to MP3
 podcast feed                # rebuild the RSS feed
 podcast publish             # push everything to GitHub Pages
 ```
 
-Or run the full pipeline in one go (skips the selection step):
+Or, once the articles are selected and cleaned, run the rest in one go:
 
 ```bash
 podcast all                 # generate + feed + publish
@@ -457,8 +408,8 @@ Other commands:
 
 ```bash
 podcast list                          # show all episodes and their status
-podcast archive --older-than 90d      # remove episodes older than 90 days
-podcast archive --dry-run --older-than 90d   # preview what would be removed
+podcast archive --older-than 2160h    # remove episodes older than 90 days
+podcast archive --dry-run --older-than 2160h   # preview what would be removed
 ```
 
 ## Test locally before publishing

@@ -45,6 +45,7 @@ func parseRSS(t *testing.T, out string) rssDoc {
 	return doc
 }
 
+// @openspec feed#episodes
 func TestBuild_ValidRSS(t *testing.T) {
 	cfg := Config{
 		Title:       "My Podcast",
@@ -87,6 +88,7 @@ func TestBuild_ValidRSS(t *testing.T) {
 	}
 }
 
+// @openspec feed#special-characters
 func TestBuild_EscapesSpecialChars(t *testing.T) {
 	cfg := Config{
 		Title:       "Foo & Bar <Podcast>",

@@ -36,6 +36,7 @@ func TestConfigInitCmd_IsRegisteredWithRoot(t *testing.T) {
 	}
 }
 
+// @openspec configuration#in-the-podcast-s-folder
 func TestRunConfigInit_WritesFile(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -56,6 +57,7 @@ func TestRunConfigInit_WritesFile(t *testing.T) {
 	}
 }
 
+// @openspec configuration#in-the-podcast-s-folder
 func TestRunConfigInit_LocalOutputDirIsDot(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -70,6 +72,7 @@ func TestRunConfigInit_LocalOutputDirIsDot(t *testing.T) {
 	}
 }
 
+// @openspec configuration#for-every-podcast
 func TestRunConfigInit_GlobalOutputDirIsAbsolute(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -97,6 +100,7 @@ func TestRunConfigInit_GlobalOutputDirIsAbsolute(t *testing.T) {
 	}
 }
 
+// @openspec configuration#already-there
 func TestRunConfigInit_RefusesOverwrite(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -109,6 +113,7 @@ func TestRunConfigInit_RefusesOverwrite(t *testing.T) {
 	}
 }
 
+// @openspec configuration#with-force
 func TestRunConfigInit_ForceOverwrites(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -129,6 +134,7 @@ func TestRunConfigInit_ForceOverwrites(t *testing.T) {
 	}
 }
 
+// @openspec configuration#folder-not-there
 func TestRunConfigInit_CreatesParentDir(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "nested", "dir", "config.yaml")
@@ -142,6 +148,8 @@ func TestRunConfigInit_CreatesParentDir(t *testing.T) {
 	}
 }
 
+// @openspec configuration#input-ends-early
+//
 // TestRunConfigInit_InteractiveTruncatedInputReturnsError verifies that EOF
 // before all prompts are answered is treated as a cancellation: the function
 // must return an error and must not write the config file.
@@ -170,6 +178,7 @@ func TestRunConfigInit_InteractiveTruncatedInputReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#answers
 func TestRunConfigInit_Interactive(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -206,6 +215,7 @@ func TestRunConfigInit_Interactive(t *testing.T) {
 	}
 }
 
+// @openspec configuration#blank-answer
 func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -237,6 +247,8 @@ func TestRunConfigInit_InteractiveKeepsDefaultOnBlankInput(t *testing.T) {
 	}
 }
 
+// @openspec configuration#invalid-address
+//
 // TestRunConfigInit_InteractiveInvalidURLReprompts verifies that entering a
 // TTS URL without an http(s) scheme triggers a re-prompt, and that the second
 // (valid) answer is recorded correctly.
@@ -275,6 +287,8 @@ func TestRunConfigInit_InteractiveInvalidURLReprompts(t *testing.T) {
 	}
 }
 
+// @openspec configuration#invalid-address
+//
 // TestRunConfigInit_InteractiveURLMultipleInvalidReprompts verifies that multiple
 // invalid TTS URL entries (no http(s) scheme, then ftp scheme) are each rejected
 // with a re-prompt, and that the first valid entry is accepted.
@@ -313,6 +327,8 @@ func TestRunConfigInit_InteractiveURLMultipleInvalidReprompts(t *testing.T) {
 	}
 }
 
+// @openspec configuration#invalid-address
+//
 // TestRunConfigInit_InteractiveSchemeOnlyURLIsRejected verifies that a URL with
 // a valid scheme but no host (e.g. "http://") is re-prompted rather than accepted.
 func TestRunConfigInit_InteractiveSchemeOnlyURLIsRejected(t *testing.T) {
@@ -350,6 +366,8 @@ func TestRunConfigInit_InteractiveSchemeOnlyURLIsRejected(t *testing.T) {
 	}
 }
 
+// @openspec configuration#answers
+//
 // TestRunConfigInit_InteractiveSpecialCharacters verifies that YAML-special
 // characters in user input (colon, hash, double-quotes) are marshaled safely
 // and round-trip through yaml.Unmarshal without data loss or parse errors.
@@ -402,6 +420,7 @@ func TestRunConfigInit_InteractiveSpecialCharacters(t *testing.T) {
 	}
 }
 
+// @openspec configuration#answers
 func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
 	// Setting title to the same string as the TTS URL default must not corrupt
 	// either field — each prompt writes to an isolated struct field.
@@ -438,6 +457,7 @@ func TestRunConfigInit_InteractiveNoPlaceholderCollision(t *testing.T) {
 	}
 }
 
+// @openspec configuration#in-the-podcast-s-folder
 func TestConfigInitDest_LocalReturnsRelativePath(t *testing.T) {
 	got, err := configInitDest(false)
 	if err != nil {
@@ -448,6 +468,7 @@ func TestConfigInitDest_LocalReturnsRelativePath(t *testing.T) {
 	}
 }
 
+// @openspec configuration#for-every-podcast
 func TestConfigInitDest_GlobalReturnsAbsolutePath(t *testing.T) {
 	home, err := os.UserHomeDir()
 	if err != nil {
@@ -513,6 +534,7 @@ func TestConfigDoctorCmd_IsRegisteredWithConfig(t *testing.T) {
 	}
 }
 
+// @openspec configuration#no-token
 func TestRunConfigDoctor_TokenMissingReturnsError(t *testing.T) {
 	t.Cleanup(viper.Reset)
 	// joplin.api_token intentionally absent
@@ -527,6 +549,7 @@ func TestRunConfigDoctor_TokenMissingReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#all-in-order
 func TestRunConfigDoctor_TokenSetReturnsNil(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "test-secret-token")
@@ -537,6 +560,7 @@ func TestRunConfigDoctor_TokenSetReturnsNil(t *testing.T) {
 	}
 }
 
+// @openspec configuration#token-set
 func TestRunConfigDoctor_MasksToken(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "super-secret-token-value")
@@ -548,6 +572,7 @@ func TestRunConfigDoctor_MasksToken(t *testing.T) {
 	}
 }
 
+// @openspec configuration#token-set
 func TestRunConfigDoctor_TokenPrefixNotPrinted(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "super-secret-token-value")
@@ -560,6 +585,7 @@ func TestRunConfigDoctor_TokenPrefixNotPrinted(t *testing.T) {
 	}
 }
 
+// @openspec configuration#token-set
 func TestRunConfigDoctor_TokenShowsRedacted(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "any-token")
@@ -582,6 +608,7 @@ func TestRunConfigDoctor_ShowsSetWhenTokenPresent(t *testing.T) {
 	}
 }
 
+// @openspec configuration#no-token
 func TestRunConfigDoctor_ShowsNotSetWhenTokenAbsent(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_token", "")
@@ -604,6 +631,7 @@ func TestRunConfigDoctor_OutputDirExistsShowsOK(t *testing.T) {
 	}
 }
 
+// @openspec configuration#unusable-output-folder
 func TestRunConfigDoctor_OutputDirMissingReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("output.dir", "/nonexistent/path/for/testing")
@@ -619,6 +647,7 @@ func TestRunConfigDoctor_OutputDirMissingReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#all-in-order
 func TestRunConfigDoctor_ShowsJoplinURL(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_url", "http://localhost:41184")
@@ -630,6 +659,7 @@ func TestRunConfigDoctor_ShowsJoplinURL(t *testing.T) {
 	}
 }
 
+// @openspec configuration#all-in-order
 func TestRunConfigDoctor_ShowsTTSURL(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("tts.url", "http://localhost:8000")
@@ -659,6 +689,7 @@ func validDoctorConfig(t *testing.T) {
 	viper.Set("output.dir", dir)
 }
 
+// @openspec configuration#wrong-address
 func TestRunConfigDoctor_EmptyJoplinURLReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_url", "")
@@ -669,6 +700,7 @@ func TestRunConfigDoctor_EmptyJoplinURLReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#wrong-address
 func TestRunConfigDoctor_MalformedJoplinURLReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.api_url", "not-a-url")
@@ -679,6 +711,7 @@ func TestRunConfigDoctor_MalformedJoplinURLReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#wrong-address
 func TestRunConfigDoctor_EmptyTTSURLReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("tts.url", "")
@@ -689,6 +722,7 @@ func TestRunConfigDoctor_EmptyTTSURLReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#address-of-the-speech-server-with-a-path
 func TestRunConfigDoctor_TTSURLWithPathReturnsError(t *testing.T) {
 	// http://localhost:8000/tts would become /tts/tts at runtime because
 	// PocketProvider always appends /tts itself.
@@ -701,6 +735,7 @@ func TestRunConfigDoctor_TTSURLWithPathReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#wrong-address
 func TestRunConfigDoctor_MalformedTTSURLReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("tts.url", "localhost:8000") // missing scheme
@@ -711,6 +746,7 @@ func TestRunConfigDoctor_MalformedTTSURLReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#unusable-output-folder
 func TestRunConfigDoctor_EmptyOutputDirReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("output.dir", "")
@@ -721,6 +757,7 @@ func TestRunConfigDoctor_EmptyOutputDirReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#unusable-output-folder
 func TestRunConfigDoctor_OutputDirIsFileReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	f, err := os.CreateTemp(t.TempDir(), "*.mp3")
@@ -736,6 +773,7 @@ func TestRunConfigDoctor_OutputDirIsFileReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#old-speech-settings
 func TestRunConfigDoctor_LegacyTTSVoiceFieldSuggestsMigration(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("tts.url", "")      // no url — legacy config
@@ -753,6 +791,7 @@ func TestRunConfigDoctor_LegacyTTSVoiceFieldSuggestsMigration(t *testing.T) {
 	}
 }
 
+// @openspec configuration#tag-not-set
 func TestRunConfigDoctor_EmptyTagQueuedReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.tag_queued", "")
@@ -763,6 +802,7 @@ func TestRunConfigDoctor_EmptyTagQueuedReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#tag-not-set
 func TestRunConfigDoctor_EmptyTagPublishedReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	viper.Set("joplin.tag_published", "")
@@ -773,6 +813,7 @@ func TestRunConfigDoctor_EmptyTagPublishedReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#unusable-output-folder
 func TestRunConfigDoctor_OutputDirNotGitRepoReturnsError(t *testing.T) {
 	validDoctorConfig(t)
 	// Replace output.dir with a plain directory that has no .git inside.
@@ -790,6 +831,7 @@ func TestRunConfigDoctor_OutputDirNotGitRepoReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec configuration#all-in-order
 func TestRunConfigDoctor_OutputDirIsGitRepoShowsOK(t *testing.T) {
 	validDoctorConfig(t)
 	// validDoctorConfig creates a temp dir with .git, so this should pass cleanly.
@@ -836,6 +878,7 @@ func TestRunConfigDoctor_CleanerEndpoint4xx_NoWarning(t *testing.T) {
 	}
 }
 
+// @openspec configuration#language-model-does-not-answer
 func TestRunConfigDoctor_CleanerEndpointUnreachable_PrintsWarning(t *testing.T) {
 	validDoctorConfig(t)
 	// Port 1 is reserved and will refuse connections on any reasonable system.
@@ -848,6 +891,7 @@ func TestRunConfigDoctor_CleanerEndpointUnreachable_PrintsWarning(t *testing.T) 
 	}
 }
 
+// @openspec configuration#language-model-does-not-answer
 func TestRunConfigDoctor_CleanerEndpointTimeout_PrintsWarning(t *testing.T) {
 	validDoctorConfig(t)
 	// Server accepts connection but never responds.
@@ -1087,6 +1131,8 @@ func TestRunConfigInit_InteractiveCleaner_InvalidURL_Reprompts(t *testing.T) {
 
 // ── config init interactive update (existing file) ───────────────────────────
 
+// @openspec configuration#updating-a-config
+//
 // TestRunConfigInit_InteractiveDoesNotRefuseExistingFile verifies that
 // --interactive does not require --force when config.yaml already exists.
 func TestRunConfigInit_InteractiveDoesNotRefuseExistingFile(t *testing.T) {
@@ -1114,6 +1160,8 @@ func TestRunConfigInit_InteractiveDoesNotRefuseExistingFile(t *testing.T) {
 	}
 }
 
+// @openspec configuration#updating-a-config
+//
 // TestRunConfigInit_InteractiveLoadsExistingValuesAsDefaults verifies that
 // values from an existing config.yaml are shown as defaults in interactive mode.
 func TestRunConfigInit_InteractiveLoadsExistingValuesAsDefaults(t *testing.T) {
@@ -1179,6 +1227,8 @@ joplin:
 	}
 }
 
+// @openspec configuration#updating-a-config
+//
 // TestRunConfigInit_InteractiveCanOverrideExistingValues verifies that a user
 // can change individual fields while leaving others at the existing values.
 func TestRunConfigInit_InteractiveCanOverrideExistingValues(t *testing.T) {
@@ -1307,6 +1357,8 @@ cleaner:
 	}
 }
 
+// @openspec configuration#already-there
+//
 // TestRunConfigInit_NonInteractiveStillRefusesExistingFile verifies that
 // non-interactive mode still requires --force when config.yaml exists.
 func TestRunConfigInit_NonInteractiveStillRefusesExistingFile(t *testing.T) {
@@ -1323,6 +1375,7 @@ func TestRunConfigInit_NonInteractiveStillRefusesExistingFile(t *testing.T) {
 
 // ── config init fetcher prompts ──────────────────────────────────────────────
 
+// @openspec configuration#fetching-is-on
 func TestRunConfigInit_NonInteractive_HasFetcherEnabledByDefault(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -1338,6 +1391,7 @@ func TestRunConfigInit_NonInteractive_HasFetcherEnabledByDefault(t *testing.T) {
 	}
 }
 
+// @openspec configuration#settings-not-asked-for
 func TestRunConfigInit_Interactive_PreservesCleanerAdvancedFields(t *testing.T) {
 	dir := t.TempDir()
 	dest := filepath.Join(dir, "config.yaml")
@@ -1454,6 +1508,8 @@ func TestRunConfigInit_Interactive_FetcherEnabled_WritesSection(t *testing.T) {
 	}
 }
 
+// @openspec configuration#fetching-declined
+//
 // TestRunConfigInit_Interactive_FetcherDeclined_WritesDisabled verifies that
 // answering "n" to the fetcher prompt writes an explicit fetcher: enabled: false
 // block rather than omitting the section. Without this the viper default of true
@@ -1525,6 +1581,8 @@ func TestRunConfigInit_Interactive_FreshConfig_FetcherDefaultsToEnabled(t *testi
 	}
 }
 
+// @openspec configuration#settings-not-asked-for
+//
 // TestRunConfigInit_Interactive_PreservesExistingFetcherFieldsWhenDisabled verifies
 // that accepting the default (keep disabled) on an existing config with
 // fetcher.enabled: false preserves timeout_secs and user_agent. Rewriting only

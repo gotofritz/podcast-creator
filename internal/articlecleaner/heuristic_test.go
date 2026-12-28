@@ -49,6 +49,8 @@ const sampleHTML = `<!DOCTYPE html>
 </body>
 </html>`
 
+// @openspec cleaning-rules#article-found
+//
 // TestHeuristicCleaner_HTMLPath_KeepsArticleContent verifies the HTML keep/strip
 // pipeline produces output that contains the article content and omits navigation.
 func TestHeuristicCleaner_HTMLPath_KeepsArticleContent(t *testing.T) {
@@ -81,6 +83,8 @@ func TestHeuristicCleaner_HTMLPath_KeepsArticleContent(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#article-found
+//
 // TestHeuristicCleaner_HTMLPath_OutputIsSmallerThanInput verifies that the
 // cleaned output is meaningfully smaller than the raw HTML.
 func TestHeuristicCleaner_HTMLPath_OutputIsSmallerThanInput(t *testing.T) {
@@ -98,6 +102,8 @@ func TestHeuristicCleaner_HTMLPath_OutputIsSmallerThanInput(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#lines-and-blocks
+//
 // TestHeuristicCleaner_HTMLPath_MarkdownPostApplied verifies strip_lines regex
 // runs after HTML→Markdown conversion.
 func TestHeuristicCleaner_HTMLPath_MarkdownPostApplied(t *testing.T) {
@@ -122,6 +128,8 @@ func TestHeuristicCleaner_HTMLPath_MarkdownPostApplied(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#nothing-to-keep-is-named
+//
 // TestHeuristicCleaner_KeepEmpty_WholeDocumentKept verifies that when html.keep
 // is empty the entire document body is kept (no keep selector = no filtering).
 func TestHeuristicCleaner_KeepEmpty_WholeDocumentKept(t *testing.T) {
@@ -159,6 +167,8 @@ html:
 	}
 }
 
+// @openspec article-cleaning#article-not-found
+//
 // TestHeuristicCleaner_KeepNoMatch_ReturnsFailure verifies that when html.keep
 // is non-empty but no selector matches, the cleaner returns a failure result.
 func TestHeuristicCleaner_KeepNoMatch_ReturnsFailure(t *testing.T) {
@@ -407,6 +417,8 @@ markdown_only:
 	}
 }
 
+// @openspec cleaning-rules#not-fetched
+//
 // TestHeuristicCleaner_MarkdownOnly_EffectiveTransforms_IsMarkdownOnly verifies
 // that when transforms actually change the content, PathMarkdownOnly is returned.
 func TestHeuristicCleaner_MarkdownOnly_EffectiveTransforms_IsMarkdownOnly(t *testing.T) {
@@ -517,6 +529,8 @@ func TestHeuristicCleaner_NeedsHTML_EmptyURL(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#not-fetched
+//
 // TestHeuristicCleaner_NeedsHTML_MarkdownOnlyRule_ReturnsFalse verifies that
 // NeedsHTML returns false for a pure markdown_only rule (no html or
 // markdown_post sections). Fetching HTML for such a rule is wasteful and
@@ -543,6 +557,8 @@ markdown_only:
 	}
 }
 
+// @openspec cleaning-rules#not-fetched
+//
 // TestHeuristicCleaner_MarkdownOnlyRule_HTMLPresent_TakesMarkdownPath is a
 // regression test: a markdown_only rule must use PathMarkdownOnly even when
 // HTML is available. Previously, non-empty HTML unconditionally triggered the
