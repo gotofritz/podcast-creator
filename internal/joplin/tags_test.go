@@ -11,6 +11,7 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
+// @openspec note-queue#new-tag
 func TestAddTag_CreatesTagAndLinksNote(t *testing.T) {
 	var tagCreated bool
 	var noteLinked bool
@@ -43,6 +44,7 @@ func TestAddTag_CreatesTagAndLinksNote(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#existing-tag
 func TestAddTag_UsesExistingTag(t *testing.T) {
 	var tagCreateCalled bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -147,6 +149,7 @@ func TestAddTag_EmptyTagNameReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#tag-not-given
 func TestAddTag_GetTagsErrorPropagates(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -159,6 +162,7 @@ func TestAddTag_GetTagsErrorPropagates(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#tag-not-given
 func TestAddTag_CreateTagErrorPropagates(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
@@ -179,6 +183,7 @@ func TestAddTag_CreateTagErrorPropagates(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#tag-not-given
 func TestAddTag_LinkNoteErrorPropagates(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		encode := func(v any) { json.NewEncoder(w).Encode(v) } //nolint:errcheck
@@ -202,6 +207,7 @@ func TestAddTag_LinkNoteErrorPropagates(t *testing.T) {
 	}
 }
 
+// @openspec note-queue#existing-tag
 func TestAddTag_PaginatesToFindTag(t *testing.T) {
 	var noteLinked bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

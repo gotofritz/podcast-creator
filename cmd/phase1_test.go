@@ -10,6 +10,8 @@ import (
 	"github.com/user/podcast-creator/internal/joplin"
 )
 
+// @openspec episode-generation#still-given
+//
 // TestGenerateCmd_NoCleanFlagDeprecated asserts that --noclean is registered on
 // the generate command as a deprecated no-op so that existing automation passing
 // the flag continues to work during the compatibility window rather than failing
@@ -24,6 +26,8 @@ func TestGenerateCmd_NoCleanFlagDeprecated(t *testing.T) {
 	}
 }
 
+// @openspec episode-generation#still-given
+//
 // TestAllCmd_NoCleanFlagDeprecated asserts that --noclean is registered on the
 // all command as a deprecated no-op for the same compatibility reason.
 func TestAllCmd_NoCleanFlagDeprecated(t *testing.T) {

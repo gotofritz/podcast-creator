@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// @openspec episode-text#several-sentences
 func TestExtractDescription_ThreeSentences(t *testing.T) {
 	body := "First sentence. Second sentence. Third sentence. Fourth sentence."
 	desc := ExtractDescription(body)
@@ -26,6 +27,7 @@ func TestExtractDescription_Short(t *testing.T) {
 	}
 }
 
+// @openspec episode-text#long-sentences
 func TestExtractDescription_StopsAt300Chars(t *testing.T) {
 	long := strings.Repeat("word ", 30) + ". " + strings.Repeat("word ", 30) + "."
 	desc := ExtractDescription(long)

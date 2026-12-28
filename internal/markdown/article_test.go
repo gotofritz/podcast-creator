@@ -5,6 +5,7 @@ import (
 	"testing"
 )
 
+// @openspec episode-text#introduction
 func TestSpeakableText(t *testing.T) {
 	a := &Article{Title: "Rust Wins", Body: "Some body text."}
 	got := a.SpeakableText()

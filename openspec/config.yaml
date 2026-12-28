@@ -1,0 +1,7 @@
+schema: spec-driven
+skillsScope: project
+
+context: |
+  The architecture and the rules that are easy to break are in AGENTS.md; designs must respect them
+  or change them explicitly. One user, on a Mac, with Joplin and pocket-tts running beside the tool.
+  Joplin holds the user's own notes, and the output folder is published on the internet.

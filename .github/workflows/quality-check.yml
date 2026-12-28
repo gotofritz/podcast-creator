@@ -44,3 +44,9 @@ jobs:
       # The same gate as in `make qa`: 85% in total and in each internal package.
       - name: Check coverage
         run: make test-cov
+
+      - name: Install OpenSpec
+        run: npm install -g @fission-ai/openspec@2.4.1
+
+      - name: Check that every scenario has a test
+        run: make scenarios

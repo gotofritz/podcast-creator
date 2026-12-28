@@ -73,22 +73,21 @@ joplin:
   tag_queued: "podcast:queued"
   tag_published: "podcast:published"
 
-# cleaner — optional; omit the entire block to disable
-# cleaner:
-#   endpoint: "http://localhost:8080"   # llama-server default port; set to enable
-#   model: ""                           # leave empty for llama-server; required for Ollama
-#   timeout_secs: 60                    # per-request timeout (default 60)
-#   max_input_chars: 120000             # truncate input before sending (default 120000)
+cleaner:
+  cleaned_tag: "podcast:cleaned"
+  raw_backup_tag: "podcast:raw-backup"   # empty: no backup notes
+  rules_dir: ""                          # one more folder of cleaning rules
+  save_artifacts: false                  # the same as --save-artifacts
+
+fetcher:
+  enabled: true       # fetch pages for `podcast clean`
+  timeout_secs: 30
+  user_agent: ""      # empty: podcast-creator/1.0
 ```
 
-The `cleaner` section is optional. When `cleaner.endpoint` is absent the cleaner
-is disabled and a `NoOpCleaner` is used — the article text passes through unchanged.
-`podcast config doctor` reports endpoint reachability when the key is set.
-
-`cleaner.timeout_secs` defaults to 60 via `viper.SetDefault` in `cmd/root.go`.
-`cleaner.max_input_chars` has no Viper default; zero triggers `DefaultMaxInputChars`
-(120 000) inside `LLMCleaner`. The `--noclean` flag on `generate` and `all`
-substitutes a `NoOpCleaner` for that run regardless of config.
+`cleaner.endpoint`, `model`, `timeout_secs`, `max_input_chars` and `system_prompt` belong to
+`internal/cleaner`, the language model cleaner, which no command calls any more. `podcast config
+doctor` still checks the endpoint.
 
 `JOPLIN_API_TOKEN` is read from the environment automatically (Viper's `AutomaticEnv`).
 Add it to your shell profile:
@@ -111,7 +110,8 @@ export JOPLIN_API_TOKEN=your_token_here
 | `make lint` | Run golangci-lint, installing the version pinned in CI first |
 | `make fmt` | Format all Go files with gofmt |
 | `make vet` | Run go vet |
-| `make qa` | Lint, build and `test-cov` (run before committing) |
+| `make scenarios` | Check that every scenario has a test; needs `npm install -g @fission-ai/openspec@2.4.1` |
+| `make qa` | Lint, build, `test-cov` and `scenarios` (run before committing) |
 | `make serve` | Serve `output/` at http://localhost:8080 for local feed testing |
 | `make release` | Build and publish a GitHub Release via GoReleaser |
 | `make release-patch` | Tag the next patch version and push it (also `-minor`, `-major`) |
@@ -167,7 +167,8 @@ podcast-creator/
 ├── .goreleaser.yaml          # release config for GoReleaser
 ├── cmd/
 │   ├── root.go               # Cobra root command + Viper config loading
-│   ├── cleaner.go            # cleanerAdapter, buildCleaner, printCleanerStats
+│   ├── cleaner.go            # builds the page fetcher from the config
+│   ├── clean*.go             # podcast clean: notes → cleaned notes
 │   ├── select.go             # podcast select — Joplin triage UI
 │   ├── generate.go           # podcast generate — notes → MP3 + meta.yaml
 │   ├── feed.go               # podcast feed — meta.yaml files → feed.xml
@@ -176,7 +177,11 @@ podcast-creator/
 │   ├── list.go               # podcast list — show episode status
 │   └── all.go                # podcast all — generate + feed + publish
 ├── internal/
-│   ├── cleaner/              # LLM-based article pre-cleaner (strips web-clipper noise)
+│   ├── articlecleaner/       # cleans a page or a note by the rules in rules/
+│   ├── cleanhash/            # fingerprints of the cleaned notes
+│   ├── fetcher/              # fetches a web page
+│   ├── cleaner/              # language model cleaner, not called by any command
+│   ├── scenarios/            # checks that every scenario in openspec/specs has a test
 │   ├── joplin/               # Joplin Data API client (search, body, tag)
 │   ├── markdown/             # text extraction and cleaning pipeline
 │   ├── tts/                  # Provider interface + pocket-tts HTTP client
@@ -185,12 +190,12 @@ podcast-creator/
 │   └── git/                  # shell-out to git for publish
 ├── scripts/
 │   └── new-episode.sh        # full pipeline: select + all
+├── openspec/                 # specs/: what the tool does; changes/: what is planned
 ├── .agents/                  # rules and skills for coding agents, managed by frip
 ├── .claude/                  # Claude Code hooks, and links to the skills
 └── docs/
     ├── developer-guide.md    # this file
-    ├── user-guide.md
-    └── plans/                # timestamped planning documents
+    └── user-guide.md
 ```
 
 ## Coding agents
@@ -220,12 +225,3 @@ as "latest" to users.
 
 `make release` still works for testing GoReleaser locally (requires
 `brew install goreleaser`), but is not needed for normal releases.
-
-## Future phases
-
-1. **RSS autodiscovery** — fetch and parse RSS feeds automatically
-2. **HTML → Markdown** — scrape and clean article pages (shift input boundary upstream of Joplin)
-3. **Artifact preservation** — save `raw.md` and `cleaned.md` alongside episode files for prompt iteration and model comparison
-4. **Theme classification** — group articles into themed episodes
-5. **TUI** — replace the key-binding select UI with a proper terminal UI
-6. **Additional TTS providers** — ElevenLabs, Azure (West Europe)

@@ -68,6 +68,8 @@ func TestLoad_SingleDir_LoadsRule(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#folder-not-there
+//
 // TestLoad_MissingDir_SkipsGracefully verifies a missing directory is skipped.
 func TestLoad_MissingDir_SkipsGracefully(t *testing.T) {
 	set, err := rules.Load([]string{"/does/not/exist"})
@@ -90,6 +92,8 @@ func TestLoad_EmptyDirList_ReturnsEmptySet(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#usual-folder
+//
 // TestLoad_MalformedYAML_SkipsWithWarning verifies a bad YAML file is skipped.
 func TestLoad_MalformedYAML_SkipsWithWarning(t *testing.T) {
 	dir := t.TempDir()
@@ -106,6 +110,8 @@ func TestLoad_MalformedYAML_SkipsWithWarning(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#same-site-twice
+//
 // TestLoad_HigherPrecedenceOverrides verifies last dir wins on same domain.
 func TestLoad_HigherPrecedenceOverrides(t *testing.T) {
 	low := t.TempDir()
@@ -143,6 +149,8 @@ html:
 	}
 }
 
+// @openspec cleaning-rules#listed-host
+//
 // TestMatch_ExactHost checks that Match returns rule for exact host.
 func TestMatch_ExactHost(t *testing.T) {
 	dir := t.TempDir()
@@ -165,6 +173,8 @@ func TestMatch_ExactHost(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#listed-host
+//
 // TestMatch_WwwAlias checks that www.example.com matches example.com rule via match.hosts.
 func TestMatch_WwwAlias(t *testing.T) {
 	dir := t.TempDir()
@@ -196,6 +206,8 @@ func TestMatch_EmptyURL_ReturnsNil(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#turned-off
+//
 // TestTombstone_MasksDomainInLowerLayer verifies _<name>.yaml blocks a lower rule.
 func TestTombstone_MasksDomainInLowerLayer(t *testing.T) {
 	low := t.TempDir()
@@ -214,6 +226,8 @@ func TestTombstone_MasksDomainInLowerLayer(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#given-again
+//
 // TestTombstone_HigherLayerCanReenable checks that a regular file in an even
 // higher layer overrides a tombstone.
 func TestTombstone_HigherLayerCanReenable(t *testing.T) {
@@ -248,6 +262,8 @@ func TestTombstone_NoOtherLayer_NoContribution(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#domain-in-the-file
+//
 // TestTombstone_DomainFieldWins checks that domain: in tombstone beats the basename.
 func TestTombstone_DomainFieldWins(t *testing.T) {
 	low := t.TempDir()
@@ -287,6 +303,8 @@ func TestSources_ReportsWhichLayerContributedEachRule(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#part-of-a-site
+//
 // TestLoad_PathRegex_NarrowsMatch verifies path_regex narrows matches.
 func TestLoad_PathRegex_NarrowsMatch(t *testing.T) {
 	dir := t.TempDir()
@@ -352,6 +370,8 @@ func TestRule_MarkdownPostFields(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#capital-letters
+//
 // TestMatch_UppercaseURLHost_MatchesLowercaseRule verifies domain name
 // case-insensitivity: a URL with an uppercase host must still match a
 // rule whose host list uses lowercase.
@@ -374,6 +394,8 @@ func TestMatch_UppercaseURLHost_MatchesLowercaseRule(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#capital-letters
+//
 // TestLoad_UppercaseHostInRule_MatchesLowercaseURL verifies that a rule file
 // with an uppercase match.hosts entry is stored normalised to lowercase and
 // still matches a canonically-cased URL.
@@ -460,6 +482,8 @@ html:
 	}
 }
 
+// @openspec cleaning-rules#turned-off
+//
 // TestTombstone_UppercaseFileBasename_MasksLowercaseRule verifies that a
 // tombstone derived from an uppercase filename (no domain: field) still
 // masks the correct lowercase-domain rule.
@@ -480,6 +504,8 @@ func TestTombstone_UppercaseFileBasename_MasksLowercaseRule(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#part-of-a-site
+//
 // TestLoad_SameHost_MultiplePathRules_BothRoutable verifies that two rule files
 // targeting the same host with different path_regex values both remain
 // accessible — the first file must not be lost when the second is loaded.
@@ -534,6 +560,8 @@ html:
 	}
 }
 
+// @openspec cleaning-rules#same-site-twice
+//
 // TestLoad_HigherPrecedence_RemovesHostAlias verifies that when a higher-layer
 // rule for the same domain lists fewer hosts than the lower-layer rule, the
 // removed aliases are no longer matched after load.
@@ -574,6 +602,8 @@ html:
 	}
 }
 
+// @openspec cleaning-rules#same-site-twice
+//
 // TestLoad_HigherPrecedence_NarrowsPathRegex verifies that when a higher-layer
 // rule for the same domain adds a path_regex that the lower layer lacked, paths
 // outside the regex no longer match (the catch-all is gone).
@@ -615,6 +645,8 @@ html:
 	}
 }
 
+// @openspec cleaning-rules#named-folder-not-there
+//
 // TestLoadStrict_MissingDir_ReturnsError verifies that LoadStrict returns an
 // error when the strict directory does not exist, unlike Load which skips it.
 func TestLoadStrict_MissingDir_ReturnsError(t *testing.T) {
@@ -624,6 +656,8 @@ func TestLoadStrict_MissingDir_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#named-folder
+//
 // TestLoadStrict_MalformedYAML_ReturnsError verifies that LoadStrict surfaces
 // YAML parse errors from the strict directory instead of logging and skipping.
 func TestLoadStrict_MalformedYAML_ReturnsError(t *testing.T) {
@@ -692,6 +726,8 @@ markdown_post:
     - between: ["[unclosed", "end"]
 `
 
+// @openspec cleaning-rules#usual-folder
+//
 // TestLoad_InvalidStripLinesRegex_SkipsWithWarning verifies that a rule with
 // an invalid strip_lines regex is skipped in a lenient directory (not an error).
 func TestLoad_InvalidStripLinesRegex_SkipsWithWarning(t *testing.T) {
@@ -712,6 +748,8 @@ func TestLoad_InvalidStripLinesRegex_SkipsWithWarning(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#usual-folder
+//
 // TestLoad_InvalidStripBlocksRegex_SkipsWithWarning verifies that a rule with
 // an invalid strip_blocks regex is skipped in a lenient directory.
 func TestLoad_InvalidStripBlocksRegex_SkipsWithWarning(t *testing.T) {
@@ -731,6 +769,8 @@ func TestLoad_InvalidStripBlocksRegex_SkipsWithWarning(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#named-folder
+//
 // TestLoadStrict_InvalidStripLinesRegex_ReturnsError verifies that a rule with
 // an invalid strip_lines regex surfaces as an error in a strict directory.
 func TestLoadStrict_InvalidStripLinesRegex_ReturnsError(t *testing.T) {
@@ -755,6 +795,8 @@ func TestLoadStrict_InvalidStripBlocksRegex_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#two-rules-for-a-host
+//
 // TestMatch_CatchAllAndPathSpecific_PathSpecificWins verifies that a path-specific
 // rule is selected over a catch-all rule for the same host, regardless of file
 // load order. A catch-all (no path_regex) must only match when no path-specific
@@ -867,6 +909,8 @@ markdown_post:
     - between: ["start marker", ""]
 `
 
+// @openspec cleaning-rules#usual-folder
+//
 // TestLoad_EmptyStripLinesPattern_SkipsWithWarning verifies that an empty
 // strip_lines pattern is rejected at load time in a lenient directory. An empty
 // pattern compiles to regexp("") which matches every line and would silently
@@ -1112,6 +1156,8 @@ html:
     - "div[unclosed"
 `
 
+// @openspec cleaning-rules#usual-folder
+//
 // TestLoad_InvalidHTMLKeepSelector_SkipsWithWarning verifies that a rule with
 // an invalid CSS selector in html.keep is rejected at load time in a lenient
 // directory. A malformed selector would otherwise panic or return wrong results
@@ -1133,6 +1179,8 @@ func TestLoad_InvalidHTMLKeepSelector_SkipsWithWarning(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#usual-folder
+//
 // TestLoad_InvalidHTMLStripSelector_SkipsWithWarning verifies that a rule with
 // an invalid CSS selector in html.strip is rejected at load time in a lenient
 // directory.
@@ -1153,6 +1201,8 @@ func TestLoad_InvalidHTMLStripSelector_SkipsWithWarning(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#named-folder
+//
 // TestLoadStrict_InvalidHTMLKeepSelector_ReturnsError verifies that an invalid
 // css selector in html.keep surfaces as an error in a strict directory.
 func TestLoadStrict_InvalidHTMLKeepSelector_ReturnsError(t *testing.T) {

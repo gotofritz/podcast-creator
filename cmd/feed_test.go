@@ -12,6 +12,7 @@ import (
 	"github.com/user/podcast-creator/internal/feed"
 )
 
+// @openspec feed#episodes
 func TestFeedCmd_WritesFeedXML(t *testing.T) {
 	dir := t.TempDir()
 	m := episode.Meta{
@@ -39,6 +40,7 @@ func TestFeedCmd_WritesFeedXML(t *testing.T) {
 	}
 }
 
+// @openspec feed#about-the-podcast
 func TestFeedCmd_ContainsPodcastTitle(t *testing.T) {
 	dir := t.TempDir()
 	m := episode.Meta{
@@ -61,6 +63,7 @@ func TestFeedCmd_ContainsPodcastTitle(t *testing.T) {
 	}
 }
 
+// @openspec feed#slash-at-the-end
 func TestFeedCmd_TrailingSlashBaseURL(t *testing.T) {
 	dir := t.TempDir()
 	m := episode.Meta{
@@ -83,6 +86,7 @@ func TestFeedCmd_TrailingSlashBaseURL(t *testing.T) {
 	}
 }
 
+// @openspec feed#no-episodes
 func TestFeedCmd_EmptyDir(t *testing.T) {
 	dir := t.TempDir()
 	cfg := feed.Config{Title: "Pod", BaseURL: "https://example.com"}
@@ -98,6 +102,7 @@ func TestFeedCmd_EmptyDir(t *testing.T) {
 	}
 }
 
+// @openspec feed#about-the-podcast
 func TestFeedCmd_ViperWiring(t *testing.T) {
 	dir := t.TempDir()
 	m := episode.Meta{
@@ -141,6 +146,8 @@ func TestFeedCmd_IsRegisteredWithRoot(t *testing.T) {
 	t.Error("feedCmd is not registered with rootCmd")
 }
 
+// @openspec feed#replaced
+//
 // TestRunFeed_NoTempFileLeftAfterSuccess verifies that runFeed leaves only
 // feed.xml in the output directory — no intermediate temp files.
 func TestRunFeed_NoTempFileLeftAfterSuccess(t *testing.T) {
@@ -158,6 +165,8 @@ func TestRunFeed_NoTempFileLeftAfterSuccess(t *testing.T) {
 	}
 }
 
+// @openspec feed#readable
+//
 // TestRunFeed_OutputMode verifies that feed.xml is written with mode 0644.
 // os.CreateTemp creates files with mode 0600; without an explicit Chmod the
 // final file inherits the restricted mode, breaking workflows where another
@@ -177,6 +186,8 @@ func TestRunFeed_OutputMode(t *testing.T) {
 	}
 }
 
+// @openspec feed#replaced
+//
 // TestRunFeed_AtomicWrite_ReplacesReadOnlyFeed verifies that runFeed uses a
 // temp-file + rename strategy. os.Rename replaces a target based on
 // parent-directory permission, not target-file permission, so this test is

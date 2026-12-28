@@ -86,6 +86,7 @@ func TestStore_SetAndVerify_Mismatch(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#fingerprint-stored
 func TestStore_PersistsAcrossInstances(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hashes.yaml")
 	s1 := cleanhash.NewStore(path)

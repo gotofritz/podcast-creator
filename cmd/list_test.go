@@ -9,6 +9,7 @@ import (
 	"github.com/user/podcast-creator/internal/episode"
 )
 
+// @openspec episode-archive#episodes
 func TestListCmd_PrintsEpisodes(t *testing.T) {
 	dir := t.TempDir()
 	m := episode.Meta{
@@ -33,6 +34,7 @@ func TestListCmd_PrintsEpisodes(t *testing.T) {
 	}
 }
 
+// @openspec episode-archive#order
 func TestListCmd_OrdersNewestFirst(t *testing.T) {
 	dir := t.TempDir()
 	older := episode.Meta{

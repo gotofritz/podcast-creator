@@ -10,6 +10,7 @@ import (
 	"github.com/user/podcast-creator/internal/episode"
 )
 
+// @openspec episode-archive#by-age
 func TestArchiveCmd_RemovesOldEpisodes(t *testing.T) {
 	dir := t.TempDir()
 	old := episode.Meta{Slug: "old-ep",
@@ -34,6 +35,7 @@ func TestArchiveCmd_RemovesOldEpisodes(t *testing.T) {
 	}
 }
 
+// @openspec episode-archive#dry-run
 func TestArchiveCmd_DryRunKeepsFiles(t *testing.T) {
 	dir := t.TempDir()
 	old := episode.Meta{Slug: "dry-ep",
@@ -58,6 +60,7 @@ func TestArchiveCmd_DryRunKeepsFiles(t *testing.T) {
 	}
 }
 
+// @openspec episode-archive#by-age
 func TestArchiveCmd_KeepsRecentEpisodes(t *testing.T) {
 	dir := t.TempDir()
 	recent := episode.Meta{Slug: "new-ep",
@@ -79,6 +82,7 @@ func TestArchiveCmd_KeepsRecentEpisodes(t *testing.T) {
 	}
 }
 
+// @openspec episode-archive#by-slug
 func TestArchiveCmd_SlugFilter(t *testing.T) {
 	dir := t.TempDir()
 	for _, slug := range []string{"ep-alpha", "ep-beta"} {
@@ -104,6 +108,7 @@ func TestArchiveCmd_SlugFilter(t *testing.T) {
 	}
 }
 
+// @openspec episode-archive#slug-with-a-path
 func TestEpisodePaths_RejectsTraversal(t *testing.T) {
 	bad := []string{"../../etc/passwd", "/abs/path", "", "foo/bar", "../sibling"}
 	for _, slug := range bad {
@@ -128,6 +133,7 @@ func TestEpisodePaths_AcceptsSafeSlug(t *testing.T) {
 	}
 }
 
+// @openspec episode-archive#slug-with-a-path
 func TestArchiveCmd_TraversalSlugReturnsError(t *testing.T) {
 	// Use a parent dir so the traversal target "sentinel.mp3" sits one level up
 	// from outputDir — exactly where a slug of "../sentinel" would resolve.
@@ -158,6 +164,7 @@ func TestArchiveCmd_TraversalSlugReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec episode-archive#no-episodes
 func TestArchiveCmd_EmptyOutputDir(t *testing.T) {
 	err := runArchive("", ArchiveOptions{OlderThan: 24 * time.Hour})
 	if err == nil {

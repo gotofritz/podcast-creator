@@ -46,6 +46,7 @@ func TestFetchHTML_ReturnsRawHTML(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#not-a-success
 func TestFetchHTML_ReturnsErrorOnHTTPFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusInternalServerError)
@@ -62,6 +63,7 @@ func TestFetchHTML_ReturnsErrorOnHTTPFailure(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#not-a-success
 func TestFetchHTML_RespectsContext(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = w.Write([]byte(minimalHTML))

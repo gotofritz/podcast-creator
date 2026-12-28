@@ -149,6 +149,8 @@ func TestCleanCmd_QueuedFlagDefined(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#written-by-hand
+//
 // TestCleanCmd_EmptyRuleSet_ManualNote_IsTagged verifies that cleanCmd.RunE
 // tags a manual note (no source_url) as cleaned even when no rule files are
 // loaded. An upfront validateRules call was previously blocking this valid
@@ -201,6 +203,8 @@ func TestCleanCmd_EmptyRuleSet_ManualNote_IsTagged(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#named-twice
+//
 // TestRunClean_DeduplicatesNoteIDs verifies that duplicate note IDs in noteIDs
 // are processed exactly once. With --force and --backup, processing a note
 // twice creates a duplicate raw-backup of the already-cleaned body.
@@ -231,6 +235,8 @@ func TestRunClean_DeduplicatesNoteIDs(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#no-notes
+//
 // TestRunClean_NoTargets_ReturnsError verifies that runClean returns an error
 // when called with an empty noteIDs slice. In automation a targeting mistake
 // (wrong flag, empty queue) must not look like a successful clean run.
@@ -248,6 +254,8 @@ func TestRunClean_NoTargets_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#unchanged
+//
 // TestRunClean_SkipsAlreadyCleanedNotes verifies no-op when podcast:cleaned present.
 func TestRunClean_SkipsAlreadyCleanedNotes(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -273,6 +281,8 @@ func TestRunClean_SkipsAlreadyCleanedNotes(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#cleaned
+//
 // TestRunClean_WritesCleanedBodyAndTag verifies a successful clean writes back.
 func TestRunClean_WritesCleanedBodyAndTag(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -304,6 +314,8 @@ func TestRunClean_WritesCleanedBodyAndTag(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#no-rule-for-the-site
+//
 // TestRunClean_NoRule_DoesNotWrite verifies no body write when no rule matches,
 // but podcast:cleaned IS added so the generate gate can pass the note through.
 func TestRunClean_NoRule_DoesNotWrite(t *testing.T) {
@@ -357,6 +369,8 @@ func TestRunClean_NoContent_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#dry-run
+//
 // TestRunClean_DryRun_DoesNotWrite verifies --dry-run produces no Joplin writes.
 func TestRunClean_DryRun_DoesNotWrite(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -385,6 +399,8 @@ func TestRunClean_DryRun_DoesNotWrite(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#dry-run-finds-a-problem
+//
 // TestRunClean_DryRun_MarkdownOnly_ReportsBackupTagError verifies that a dry
 // run on a markdown-only path fails with the same preflight error as a real
 // run when cleaner.raw_backup_tag is unset. The dry run must not silently
@@ -409,6 +425,8 @@ func TestRunClean_DryRun_MarkdownOnly_ReportsBackupTagError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#dry-run-finds-a-problem
+//
 // TestRunClean_DryRun_OutputEqualsBody_NoBackup_ReturnsError verifies that
 // --dry-run performs the same safety checks as a real run when output==body.
 // On a markdown-only path with no existing backup, the real run errors with
@@ -437,6 +455,8 @@ func TestRunClean_DryRun_OutputEqualsBody_NoBackup_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#forced-again
+//
 // TestRunClean_Force_ReCleansAlreadyCleaned verifies --force re-fetches and re-cleans.
 func TestRunClean_Force_ReCleansAlreadyCleaned(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -463,6 +483,8 @@ func TestRunClean_Force_ReCleansAlreadyCleaned(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#before-replacing
+//
 // TestRunClean_Backup_CreatesBackupNote verifies --backup creates a duplicate.
 func TestRunClean_Backup_CreatesBackupNote(t *testing.T) {
 	t.Cleanup(viper.Reset)
@@ -495,6 +517,8 @@ func TestRunClean_Backup_CreatesBackupNote(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#written-by-hand
+//
 // TestRunClean_NoSourceURL_DoesNotWrite verifies that a note without a source
 // URL is not rewritten but IS tagged cleaned so the generate gate can pass it.
 func TestRunClean_NoSourceURL_DoesNotWrite(t *testing.T) {
@@ -547,6 +571,8 @@ func (c *errorCleanClient) GetNote(ctx context.Context, noteID string) (joplin.N
 	return c.cleanFakeClient.GetNote(ctx, noteID)
 }
 
+// @openspec article-cleaning#some-fail
+//
 // TestRunClean_ReturnsErrorWhenAnyNoteFails verifies that per-note failures
 // are surfaced as a non-nil return value so automation can detect them.
 func TestRunClean_ReturnsErrorWhenAnyNoteFails(t *testing.T) {
@@ -574,6 +600,8 @@ func TestRunClean_ReturnsErrorWhenAnyNoteFails(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#some-fail
+//
 // TestRunClean_ProcessesAllNotesEvenOnPartialFailure verifies that a per-note
 // failure does not abort processing of the remaining notes.
 func TestRunClean_ProcessesAllNotesEvenOnPartialFailure(t *testing.T) {
@@ -602,6 +630,8 @@ func TestRunClean_ProcessesAllNotesEvenOnPartialFailure(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#tags
+//
 // TestRunClean_Backup_StripsAllWorkflowTags verifies that when --backup is used
 // all workflow tags (queued, published, cleaned, raw-backup) are stripped from
 // the backup note so it is never re-processed by clean or generate.
@@ -644,6 +674,8 @@ func TestRunClean_Backup_StripsAllWorkflowTags(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#beside-the-config
+//
 // TestLoadRuleSet_LoadsRulesNextToConfigFile verifies that a rules/ dir
 // adjacent to the loaded config file is included at layer 2.
 func TestLoadRuleSet_LoadsRulesNextToConfigFile(t *testing.T) {
@@ -678,6 +710,8 @@ func TestLoadRuleSet_LoadsRulesNextToConfigFile(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#from-a-setting
+//
 // TestLoadRuleSet_HonorsCleanerRulesDirKey verifies that cleaner.rules_dir
 // config key is included at layer 3 (above config-dir rules).
 func TestLoadRuleSet_HonorsCleanerRulesDirKey(t *testing.T) {
@@ -699,6 +733,8 @@ func TestLoadRuleSet_HonorsCleanerRulesDirKey(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#same-site-twice
+//
 // TestLoadRuleSet_CLIFlagTakesHighestPrecedence verifies --rules-dir (extraDir)
 // overrides same-domain rules from lower layers via tombstone or re-definition.
 func TestLoadRuleSet_CLIFlagTakesHighestPrecedence(t *testing.T) {
@@ -719,6 +755,8 @@ func TestLoadRuleSet_CLIFlagTakesHighestPrecedence(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#named-folder-not-there
+//
 // TestLoadRuleSet_CLIFlag_MissingDir_ReturnsError verifies that loadRuleSet
 // returns an error when --rules-dir points to a nonexistent path, instead of
 // silently skipping it and applying the wrong (or empty) rule set.
@@ -730,6 +768,8 @@ func TestLoadRuleSet_CLIFlag_MissingDir_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec cleaning-rules#named-folder
+//
 // TestLoadRuleSet_CLIFlag_MalformedYAML_ReturnsError verifies that loadRuleSet
 // surfaces YAML parse errors from the --rules-dir instead of logging and
 // skipping them. Applying the wrong rule set to notes is a correctness bug.
@@ -745,6 +785,8 @@ func TestLoadRuleSet_CLIFlag_MalformedYAML_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#falls-back
+//
 // TestRunClean_FetchFailure_FallsBackToMarkdownOnly verifies that on a non-forced
 // clean, a fetch error is treated as "no HTML" and the cleaner is given the
 // note body as Markdown. When the markdown-only path produces no_change and no
@@ -772,6 +814,8 @@ func TestRunClean_FetchFailure_FallsBackToMarkdownOnly(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#forced
+//
 // TestRunClean_ForcedFetchFailure_ReturnsError verifies that on a forced clean,
 // a fetch error is hard and stops the note from being processed.
 func TestRunClean_ForcedFetchFailure_ReturnsError(t *testing.T) {
@@ -847,6 +891,8 @@ func (emptyOutputCleaner) Clean(_ context.Context, _ articlecleaner.Input) (arti
 	return articlecleaner.Result{Output: "", Path: articlecleaner.PathHTML}, nil
 }
 
+// @openspec article-cleaning#forced
+//
 // TestRunClean_ForceWithNoOpFetcher_ReturnsError verifies that --force fails when
 // FetchHTML returns empty HTML with no error (e.g. NoOpFetcher or fetcher.enabled=false).
 // --force promises fresh HTML; silently falling back to markdown-only contradicts that.
@@ -899,6 +945,8 @@ func TestRunClean_NonForceWithNoHTML_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#nothing-left
+//
 // cleanNote: even if the cleaner returns empty output on a non-passthrough path,
 // cleanNote must return an error and must not call UpdateNoteBody.
 func TestRunClean_EmptyOutput_RefusesToWrite(t *testing.T) {
@@ -948,6 +996,8 @@ func (c bodyMappedCleaner) Clean(_ context.Context, in articlecleaner.Input) (ar
 	return c.fallback, nil
 }
 
+// @openspec article-cleaning#article-not-found
+//
 // TestRunClean_KeepNoMatch_ReturnsError verifies that a keep_no_match passthrough
 // surfaces as an error. A broken CSS selector or site layout change must not
 // leave the note silently uncleaned while reporting success.
@@ -970,6 +1020,8 @@ func TestRunClean_KeepNoMatch_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#nothing-left
+//
 // TestRunClean_EmptyOutputReason_ReturnsError verifies that an empty_output
 // passthrough from the cleaner surfaces as an error.
 func TestRunClean_EmptyOutputReason_ReturnsError(t *testing.T) {
@@ -1006,6 +1058,8 @@ func TestRunClean_NoRule_IsSilent(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#fingerprint-stored
+//
 // TestRunClean_NoRule_RefreshesHashStore verifies that when a note falls through
 // to the no_rule passthrough path, the hash store is updated with the current
 // body. Without this, a note that previously had a stored hash from a URL-based
@@ -1063,6 +1117,8 @@ func TestRunClean_MissingRawBackupTag_NoBackupFlag_DoesNotError(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#tag-not-set
+//
 // TestRunClean_MissingRawBackupTag_BackupFlagSet_ReturnsError verifies that
 // cleaner.raw_backup_tag IS required when --backup is enabled.
 func TestRunClean_MissingRawBackupTag_BackupFlagSet_ReturnsError(t *testing.T) {
@@ -1107,6 +1163,8 @@ func TestRunClean_MissingCleanedTag_UsesDefault(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#empty
+//
 // TestRunClean_EmptyCleanedTag_ReturnsError verifies that runClean returns a
 // clear config error when cleaner.cleaned_tag is explicitly set to an empty
 // string. Without this guard, HasTag/AddTag would be called with an empty tag
@@ -1204,6 +1262,8 @@ func TestRunClean_NoChange_WithHTMLAndRule_AddsCleanedTag(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#fetching-turned-off
+//
 // TestRunClean_FetcherDisabledWithRules_LogsWarning verifies that when
 // cleaning rules are loaded but fetcher.enabled is false, runClean logs a
 // clear warning before processing notes. Without this warning a user with a
@@ -1231,6 +1291,8 @@ func TestRunClean_FetcherDisabledWithRules_LogsWarning(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#falls-back-in-vain
+//
 // TestRunClean_NoChange_FetcherDisabled_ReturnsErrorAndDoesNotTag verifies
 // that when HTML fetching is disabled (empty HTML) and the cleaner returns
 // no_change with a matched rule, cleanNote returns an error AND does not tag
@@ -1254,6 +1316,8 @@ func TestRunClean_NoChange_FetcherDisabled_ReturnsErrorAndDoesNotTag(t *testing.
 	}
 }
 
+// @openspec article-cleaning#falls-back-in-vain
+//
 // TestRunClean_NoChange_HTMLUnavailable_NoRecovery_ReturnsError verifies that
 // when HTML fetching was unavailable and the markdown-only no_change path is
 // taken without a confirmed backup recovery, cleanNote returns an error.
@@ -1350,6 +1414,8 @@ func (noRuleNoChangeCleanerType) Clean(_ context.Context, in articlecleaner.Inpu
 	}, nil
 }
 
+// @openspec raw-backups#text-in-joplin-was-cleaned
+//
 // TestRunClean_MarkdownOnly_AutoCreatesBackup verifies that a successful
 // markdown-only clean creates a backup note even when --backup was not set.
 // HTML was unavailable, so the raw body must be preserved before overwrite.
@@ -1376,6 +1442,8 @@ func TestRunClean_MarkdownOnly_AutoCreatesBackup(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#tag-not-set
+//
 // TestRunClean_MarkdownOnly_NoBackupTag_ReturnsError verifies that when
 // cleaner.raw_backup_tag is unset a markdown-only clean returns an error
 // rather than overwriting without a backup.
@@ -1398,6 +1466,8 @@ func TestRunClean_MarkdownOnly_NoBackupTag_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#backup-fails
+//
 // TestRunClean_MarkdownOnly_BackupFailure_AbortsOverwrite verifies that when
 // the automatic backup fails the note body is NOT overwritten so no data is lost.
 func TestRunClean_MarkdownOnly_BackupFailure_AbortsOverwrite(t *testing.T) {
@@ -1420,6 +1490,8 @@ func TestRunClean_MarkdownOnly_BackupFailure_AbortsOverwrite(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#original-is-not-tagged
+//
 // TestRunClean_Backup_DoesNotTagSourceWithRawBackupTag verifies that the
 // source note does not receive raw_backup_tag after backup creation. Only the
 // backup note itself carries that tag; tagging the source would cause
@@ -1445,6 +1517,8 @@ func TestRunClean_Backup_DoesNotTagSourceWithRawBackupTag(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#already-there
+//
 // TestRunClean_Backup_SkipsWhenBackupExists verifies that when a backup note
 // already exists (detected via FindRawBackupBody), CreateBackupNote is not
 // called again so retries do not accumulate duplicate backup notes.
@@ -1475,6 +1549,8 @@ func TestRunClean_Backup_SkipsWhenBackupExists(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#already-there
+//
 // TestRunClean_Backup_SkipsWhenOneOfMultipleBackupsMatchesBody verifies that
 // when multiple backup notes exist and one of them matches the current note body,
 // CreateBackupNote is not called again. The dedup check must scan all bodies,
@@ -1500,6 +1576,8 @@ func TestRunClean_Backup_SkipsWhenOneOfMultipleBackupsMatchesBody(t *testing.T) 
 	}
 }
 
+// @openspec raw-backups#cannot-tell
+//
 // TestRunClean_Backup_RefusesWhenStaleBackupExistsAndBodyUnconfirmed verifies
 // that when a raw backup exists whose body differs from the current note body,
 // and no backup matches the current note body (i.e. we cannot prove the note is
@@ -1532,6 +1610,8 @@ func TestRunClean_Backup_RefusesWhenStaleBackupExistsAndBodyUnconfirmed(t *testi
 	}
 }
 
+// @openspec raw-backups#was-cleaned-already
+//
 // TestRunClean_NoChange_MarkdownOnlyRecovery_AddsCleanedTag verifies the
 // partial-retry recovery path for markdown-only cleans with a disabled fetcher.
 // A previous run: created backup (raw body), wrote cleaned body, then failed
@@ -1646,6 +1726,8 @@ func TestRunClean_HTMLPath_SkipsBackupWhenAlreadyCreated(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#backup-kept
+//
 // TestRunClean_UpdateBodyFailure_KeepsBackup verifies that when UpdateNoteBody
 // fails after a backup is created, the backup note is NOT deleted. The source
 // note may have been mutated even if the API returned an error, so deleting the
@@ -1672,6 +1754,8 @@ func TestRunClean_UpdateBodyFailure_KeepsBackup(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#backup-kept
+//
 // TestRunClean_AddCleanedTagFailure_KeepsBackup verifies that when tagging
 // fails after UpdateNoteBody succeeds, the backup note is NOT deleted. The
 // source note body is already overwritten; deleting the backup would destroy
@@ -1698,6 +1782,8 @@ func TestRunClean_AddCleanedTagFailure_KeepsBackup(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#written-by-hand
+//
 // TestRunClean_NoSourceURL_AddsCleanedTag verifies that manually authored notes
 // (no SourceURL) are tagged cleaned so the generate gate can pass them through.
 func TestRunClean_NoSourceURL_AddsCleanedTag(t *testing.T) {
@@ -1722,6 +1808,8 @@ func TestRunClean_NoSourceURL_AddsCleanedTag(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#no-rule-for-the-site
+//
 // TestRunClean_NoRule_AddsCleanedTag verifies that notes from unsupported domains
 // (no matching cleaner rule) are tagged cleaned so generate can process them.
 func TestRunClean_NoRule_AddsCleanedTag(t *testing.T) {
@@ -1744,6 +1832,8 @@ func TestRunClean_NoRule_AddsCleanedTag(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#was-cleaned-already
+//
 // TestRunClean_MarkdownOnly_DetectsPartialSuccessViaBackup verifies that when a
 // raw backup exists whose cleaned output equals the current note body, the note
 // is in partial-success state (UpdateNoteBody succeeded, AddTag failed). The
@@ -1786,6 +1876,8 @@ func TestRunClean_MarkdownOnly_DetectsPartialSuccessViaBackup(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#cannot-tell
+//
 // TestRunClean_MarkdownOnly_RefusesOverwriteWhenBackupUnconfirmed verifies
 // that when a backup exists but its markdown-only output does NOT match the
 // current note body, the overwrite is refused. The current body may have been
@@ -1826,6 +1918,8 @@ func TestRunClean_MarkdownOnly_RefusesOverwriteWhenBackupUnconfirmed(t *testing.
 	}
 }
 
+// @openspec article-cleaning#dry-run
+//
 // TestRunClean_NoSourceURL_DryRun_DoesNotTag verifies that dry-run mode skips
 // the cleaned_tag for safe-passthrough notes just as it does for normal cleans.
 func TestRunClean_NoSourceURL_DryRun_DoesNotTag(t *testing.T) {
@@ -1900,6 +1994,8 @@ func TestRunClean_OutputEqualsBody_Backup_PriorBackupExists_Tags(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#dry-run
+//
 // TestRunClean_OutputEqualsBody_DryRun_DoesNotCreateBackupOrTag verifies that
 // --dry-run skips CreateBackupNote and AddTag in the output==body shortCircuit
 // path when a valid matching backup already exists (the real run would succeed).
@@ -1980,6 +2076,8 @@ func TestRunClean_OutputEqualsBody_Backup_NoBackupExists_ReturnsError(t *testing
 	}
 }
 
+// @openspec article-cleaning#no-rules-at-all
+//
 // TestRunClean_EmptyRuleSet_URLNote_ReturnsError verifies that when no rules
 // are loaded (rulesLoaded == 0) and a note has a source URL, runClean returns
 // an error rather than silently tagging the note through the no_rule passthrough
@@ -2189,6 +2287,8 @@ func TestRunClean_OutputEqualsBody_MarkdownOnly_StaleBackupNoConfirmation_Return
 	}
 }
 
+// @openspec article-cleaning#fingerprint-stored
+//
 // TestRunClean_HashStore_StoredAfterClean verifies that after a successful clean,
 // the hash store records the SHA-256 of the cleaned body for the note.
 func TestRunClean_HashStore_StoredAfterClean(t *testing.T) {
@@ -2228,6 +2328,8 @@ func TestRunClean_HashStore_StoredAfterClean(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#unchanged
+//
 // TestRunClean_HashStore_SkipsIfHashMatches verifies that a previously-cleaned
 // note is skipped when the stored hash matches the current body (body unchanged).
 func TestRunClean_HashStore_SkipsIfHashMatches(t *testing.T) {
@@ -2256,6 +2358,8 @@ func TestRunClean_HashStore_SkipsIfHashMatches(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#edited
+//
 // TestRunClean_HashStore_RecleansIfHashMismatch verifies that when a note has
 // the cleaned tag but the stored hash does not match the current body (body was
 // edited after cleaning), cleanNote re-cleans the note without requiring --force.
@@ -2291,6 +2395,8 @@ func TestRunClean_HashStore_RecleansIfHashMismatch(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#another-address
+//
 // TestRunClean_TaggedNoteWithChangedSourceURL_ReCleans verifies that a note
 // tagged as cleaned and with an unchanged body is NOT skipped when its
 // source_url changed since the last clean. Without source URL tracking, a URL
@@ -2328,6 +2434,8 @@ func TestRunClean_TaggedNoteWithChangedSourceURL_ReCleans(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#unchanged
+//
 // TestRunClean_TaggedNoteWithMatchingSourceURL_Skips verifies that a tagged
 // note with an unchanged body AND unchanged source_url is correctly skipped
 // (no unnecessary API call to the cleaner).
@@ -2360,6 +2468,8 @@ func TestRunClean_TaggedNoteWithMatchingSourceURL_Skips(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#fingerprint-stored
+//
 // TestRunClean_ManualNote_RefreshesHashStore verifies that when a note has no
 // source URL (manual note), the hash store is updated with the current body so
 // that generate's fingerprint gate accepts the note. Without this refresh, a
@@ -2409,6 +2519,8 @@ func brokenStore(t *testing.T) *cleanhash.Store {
 	return cleanhash.NewStore(filepath.Join(notADir, "hashes.yaml"))
 }
 
+// @openspec article-cleaning#fingerprint-not-stored
+//
 // TestRunClean_HashStoreFail_ReturnsError verifies that when hashStore.Set fails
 // after a successful clean and AddTag, runClean returns an error rather than
 // swallowing it. A note must not be left tagged as cleaned without a stored
@@ -2435,6 +2547,8 @@ func TestRunClean_HashStoreFail_ReturnsError(t *testing.T) {
 	}
 }
 
+// @openspec article-cleaning#no-fingerprint
+//
 // TestRunClean_TaggedNoFingerprint_ReCleansWithoutForce verifies that when a
 // note carries podcast:cleaned but has no stored fingerprint (e.g. cleaned
 // before fingerprinting was introduced), runClean falls through to re-clean
@@ -2479,6 +2593,8 @@ func TestRunClean_TaggedNoFingerprint_ReCleansWithoutForce(t *testing.T) {
 	}
 }
 
+// @openspec raw-backups#was-cleaned-already
+//
 // TestRunClean_HTMLPath_PartialSuccess_SiteUnchanged_ReTagsWithoutOverwrite
 // verifies the HTML-path partial-success recovery path: a prior clean run wrote
 // the cleaned body (UpdateNoteBody succeeded) but failed to add cleanedTag.
@@ -2524,6 +2640,8 @@ func TestRunClean_HTMLPath_PartialSuccess_SiteUnchanged_ReTagsWithoutOverwrite(t
 	}
 }
 
+// @openspec raw-backups#cannot-tell
+//
 // TestRunClean_HTMLPath_PartialSuccess_SiteChanged_ReturnsError verifies that
 // when a raw backup exists with a different body but re-cleaning it with the
 // current live HTML does NOT produce the current note body (site changed since
@@ -2567,6 +2685,8 @@ func TestRunClean_HTMLPath_PartialSuccess_SiteChanged_ReturnsError(t *testing.T)
 	}
 }
 
+// @openspec raw-backups#cannot-tell-and-forced
+//
 // TestRunClean_HTMLPath_PartialSuccess_ForceOverridesGuard verifies that --force
 // skips the HTML-path ambiguity guard and proceeds with UpdateNoteBody even when
 // a raw backup exists with a body that cannot be confirmed as the output of a
@@ -2736,6 +2856,8 @@ func (f *trackingFetcher) FetchHTML(_ context.Context, _ string) (string, error)
 	return f.html, f.err
 }
 
+// @openspec article-cleaning#no-rule-for-the-site
+//
 // TestRunClean_NoRule_SkipsFetch verifies that when the cleaner has no rule for
 // the note's source URL, FetchHTML is never called. Fetching for unsupported
 // domains does unnecessary network work and, on --force, can block a passthrough
@@ -3095,6 +3217,8 @@ func (s *failingHashStore) Verify(_, _ string) (bool, error)       { return true
 func (s *failingHashStore) VerifySource(_, _ string) (bool, error) { return true, nil }
 func (s *failingHashStore) Set(_, _, _ string) error               { return s.setErr }
 
+// @openspec raw-backups#before-replacing
+//
 // TestRunClean_Apply_HTML_NoBackup_RawBackupTagSet_CreatesBackup is a
 // regression test for the backupNone + HTML partial-success overwrite risk.
 // When rawBackupTag is configured, the first HTML write must always create a

@@ -2,6 +2,7 @@ package markdown
 
 import "testing"
 
+// @openspec episode-text#front-matter
 func TestStripFrontmatter(t *testing.T) {
 	input := "---\ntitle: Foo\n---\n\n# Real content\n\nSome text."
 	got := StripFrontmatter(input)

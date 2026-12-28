@@ -28,6 +28,7 @@ func TestScanMetas(t *testing.T) {
 	}
 }
 
+// @openspec feed#newest-first
 func TestScanMetas_SortedDescending(t *testing.T) {
 	dir := t.TempDir()
 	older := episode.Meta{Title: "Older", Slug: "older", PublishedAt: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
@@ -51,6 +52,7 @@ func TestScanMetas_SortedDescending(t *testing.T) {
 	}
 }
 
+// @openspec feed#no-episodes
 func TestScanMetas_EmptyDir(t *testing.T) {
 	dir := t.TempDir()
 	metas, err := ScanMetas(dir)
@@ -69,6 +71,7 @@ func TestScanMetas_NonexistentDir(t *testing.T) {
 	}
 }
 
+// @openspec feed#same-time
 func TestScanMetas_SameTimestampOrderedBySlug(t *testing.T) {
 	dir := t.TempDir()
 	ts := time.Date(2026, 3, 1, 12, 0, 0, 0, time.UTC)

@@ -10,6 +10,7 @@ import (
 	"github.com/user/podcast-creator/internal/episode"
 )
 
+// @openspec episode-generation#unsafe-slug
 func TestWriteTo_RejectsUnsafeSlug(t *testing.T) {
 	dir := t.TempDir()
 	cases := []string{"", "../escape", "/absolute", "sub/dir"}

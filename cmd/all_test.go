@@ -9,6 +9,7 @@ import (
 	"testing"
 )
 
+// @openspec full-run#all-goes-well
 func TestAllCmd_CallsStepsInOrder(t *testing.T) {
 	var called []string
 	var taggedIDs []string
@@ -43,6 +44,7 @@ func TestAllCmd_CallsStepsInOrder(t *testing.T) {
 	}
 }
 
+// @openspec full-run#feed-or-publishing-fails
 func TestAllCmd_TagNotCalledOnFeedFailure(t *testing.T) {
 	tagCalled := false
 
@@ -63,6 +65,7 @@ func TestAllCmd_TagNotCalledOnFeedFailure(t *testing.T) {
 	}
 }
 
+// @openspec full-run#feed-or-publishing-fails
 func TestAllCmd_TagNotCalledOnPublishFailure(t *testing.T) {
 	tagCalled := false
 
@@ -83,6 +86,7 @@ func TestAllCmd_TagNotCalledOnPublishFailure(t *testing.T) {
 	}
 }
 
+// @openspec full-run#generating-fails
 func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 	var called []string
 
@@ -112,6 +116,8 @@ func TestAllCmd_StopsOnGenerateError(t *testing.T) {
 	}
 }
 
+// @openspec full-run#feed-fails
+//
 // TestAllCmd_RollsBackFilesOnFeedFailure verifies that when feed fails after
 // generation, the generated MP3 and meta files are removed so a rerun can
 // synthesise the batch without tripping the existing-file conflict check.
@@ -144,6 +150,8 @@ func TestAllCmd_RollsBackFilesOnFeedFailure(t *testing.T) {
 	}
 }
 
+// @openspec full-run#publishing-fails
+//
 // TestAllCmd_RollsBackFilesWhenPublishFailsBeforeCommit verifies that generated
 // files are removed when publish fails before creating a local git commit (e.g.
 // .git missing, git-add error). No local state has been created, so removal is
@@ -177,6 +185,8 @@ func TestAllCmd_RollsBackFilesWhenPublishFailsBeforeCommit(t *testing.T) {
 	}
 }
 
+// @openspec full-run#push-fails
+//
 // TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit verifies that generated
 // files are NOT removed when publish fails after a local commit was created
 // (e.g. git push fails). The files are already in the local history; deleting
@@ -206,6 +216,8 @@ func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 	}
 }
 
+// @openspec full-run#no-earlier-feed
+//
 // TestAllCmd_RollsBackFeedXMLWhenPublishFailsBeforeCommit verifies that feed.xml
 // is removed alongside the generated note files when publish fails before a local
 // git commit is created. A feed.xml left on disk would advertise episodes whose
@@ -250,6 +262,8 @@ func TestAllCmd_RollsBackFeedXMLWhenPublishFailsBeforeCommit(t *testing.T) {
 	}
 }
 
+// @openspec full-run#publishing-fails
+//
 // TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit verifies that when
 // a pre-existing feed.xml is replaced by feed() and then publish fails before
 // committing, runAll copies the backup back to feed.xml rather than deleting it.
@@ -306,6 +320,8 @@ func TestAllCmd_RestoresPreviousFeedWhenPublishFailsBeforeCommit(t *testing.T) {
 	}
 }
 
+// @openspec full-run#feed-cannot-be-put-back
+//
 // TestRunAll_SurfacesRestoreErrorAlongsidePublishError verifies that when the
 // pre-commit rollback cannot restore the previous feed.xml (e.g. the backup
 // file is gone), the restore error is returned alongside the original publish
@@ -395,6 +411,8 @@ func TestBackupFeed_CopyMatchesSource(t *testing.T) {
 	}
 }
 
+// @openspec full-run#copy-of-the-feed
+//
 // TestAllCmd_BackupNotStagedByPublish verifies that the feed backup file is
 // never present inside outputDir when publish runs. git add -A stages every
 // file in the output directory; a backup left there would be committed to git
@@ -440,6 +458,8 @@ func TestAllCmd_BackupNotStagedByPublish(t *testing.T) {
 	}
 }
 
+// @openspec full-run#feed-cannot-be-put-back
+//
 // TestAllCmd_PreservesEpisodeFilesWhenFeedRestoreFails verifies that when
 // feed.xml cannot be restored during pre-commit rollback, the generated episode
 // files are NOT deleted. Because restore failed, feed.xml still contains the
@@ -487,6 +507,8 @@ func TestAllCmd_PreservesEpisodeFilesWhenFeedRestoreFails(t *testing.T) {
 	}
 }
 
+// @openspec full-run#feed-cannot-be-put-back
+//
 // TestAllCmd_KeepsBackupWhenRestoreFails verifies that when restoreFeed fails
 // during pre-commit rollback, the backup file is NOT deleted by the deferred
 // cleanup. The backup is the only intact copy of the previous feed; discarding
@@ -606,6 +628,8 @@ func TestRestoreFeed_RestoredFileHas0644Mode(t *testing.T) {
 	}
 }
 
+// @openspec full-run#tagging-fails
+//
 // TestAllCmd_PreservesFilesOnTagFailure verifies that generated files are NOT
 // removed when the tag step fails. By the time tag runs, some notes may already
 // be marked published in Joplin; rolling back their files would leave those

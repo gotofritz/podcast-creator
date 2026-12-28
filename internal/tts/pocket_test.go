@@ -27,6 +27,7 @@ func echoCmd(ctx context.Context, s string) *osexec.Cmd {
 	return osexec.CommandContext(ctx, "sh", "-c", "echo "+s)
 }
 
+// @openspec speech#speech-made
 func TestPocketProvider_PostsTextToTTSEndpoint(t *testing.T) {
 	var gotMethod, gotPath, gotContentType, gotText string
 
@@ -74,6 +75,7 @@ func TestPocketProvider_PostsTextToTTSEndpoint(t *testing.T) {
 	}
 }
 
+// @openspec speech#slash-at-the-end
 func TestPocketProvider_TrailingSlashInBaseURLSendsCorrectPath(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,6 +104,7 @@ func TestPocketProvider_TrailingSlashInBaseURLSendsCorrectPath(t *testing.T) {
 	}
 }
 
+// @openspec speech#speech-made
 func TestPocketProvider_WritesResponseBodyToOutPath(t *testing.T) {
 	audioData := []byte("fake mp3 audio bytes")
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -136,6 +139,7 @@ func TestPocketProvider_WritesResponseBodyToOutPath(t *testing.T) {
 	}
 }
 
+// @openspec speech#speech-made
 func TestPocketProvider_ReturnsDuration(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
@@ -205,6 +209,7 @@ func TestPocketProvider_DefaultClientAppliesTimeout(t *testing.T) {
 	}
 }
 
+// @openspec speech#server-fails
 func TestPocketProvider_HTTPRequestError(t *testing.T) {
 	p := &PocketProvider{
 		BaseURL: "http://127.0.0.1:1",
@@ -223,6 +228,7 @@ func TestPocketProvider_HTTPRequestError(t *testing.T) {
 	}
 }
 
+// @openspec speech#server-fails
 func TestPocketProvider_NonOKStatusError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "internal server error", http.StatusInternalServerError)
@@ -240,6 +246,7 @@ func TestPocketProvider_NonOKStatusError(t *testing.T) {
 	}
 }
 
+// @openspec speech#server-fails
 func TestPocketProvider_NonOKStatusIncludesBody(t *testing.T) {
 	// The response body (e.g. FastAPI 422 JSON) must appear in the error so
 	// the caller can diagnose what the server rejected.
@@ -262,6 +269,7 @@ func TestPocketProvider_NonOKStatusIncludesBody(t *testing.T) {
 	}
 }
 
+// @openspec speech#length-not-measured
 func TestPocketProvider_FFprobeFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
@@ -290,6 +298,7 @@ func TestPocketProvider_FFprobeFailure(t *testing.T) {
 	}
 }
 
+// @openspec speech#conversion-fails
 func TestPocketProvider_FFmpegFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
@@ -318,6 +327,7 @@ func TestPocketProvider_FFmpegFailure(t *testing.T) {
 	}
 }
 
+// @openspec speech#length-not-measured
 func TestPocketProvider_CleanupOnFFprobeFailure(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
@@ -394,6 +404,7 @@ func TestPocketProvider_OutputMode(t *testing.T) {
 	}
 }
 
+// @openspec speech#verbose
 func TestPocketProvider_VerboseLogsRequestLine(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
@@ -430,6 +441,7 @@ func TestPocketProvider_VerboseLogsRequestLine(t *testing.T) {
 	}
 }
 
+// @openspec speech#verbose
 func TestPocketProvider_VerboseLogsResponseStatus(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if _, err := w.Write([]byte("audio")); err != nil {
@@ -460,6 +472,7 @@ func TestPocketProvider_VerboseLogsResponseStatus(t *testing.T) {
 	}
 }
 
+// @openspec speech#verbose
 func TestPocketProvider_VerboseLogsBytesReceived(t *testing.T) {
 	// cat passes the 1024 WAV bytes through unchanged, so the MP3 output is
 	// also 1024 bytes — that size should appear in the verbose log.
