@@ -73,8 +73,5 @@ func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 - `config.yaml` is committed and holds no secrets. Those go in `config.local.yaml`, which git
   ignores, or the environment.
 - A change to a command, an option or a setting updates `docs/user-guide.md`.
-- frip manages `mk/`, `infra/` except `main.tf` and `imports.tf`, and the workflows
-  `audit-go.yml`, `pr-title.yml` and `terraform.yml`: don't edit them here. This repository's
-  own make targets go in `Makefile`.
 - The repository's settings are in `infra/main.tf` (Terraform): change them there, not on
   GitHub. A PR that touches it gets a plan, and the merge to `main` applies it.
