@@ -1,25 +1,17 @@
+# golangci-lint's settings (schema v2). frip shares this file between
+# repositories: an exception goes in the code, as //nolint with a reason.
 version: "2"
 
 linters:
+  # Named, so that a new release with another default set changes nothing here.
+  default: standard # errcheck, govet, ineffassign, staticcheck and unused
   enable:
-    - govet
-    - errcheck
-    - staticcheck
-    - unused
-    - ineffassign
-    - godot
-    - noctx
-  settings:
-    godot:
-      scope: declarations
-      # A reference to a scenario is not a sentence.
-      exclude:
-        - '^ ?@openspec '
+    - noctx # calls that could take a context, and so be cancelled
   exclusions:
     rules:
-      - path: _test\.go
+      - path: _test\.go$
         linters:
-          - unused
+          - noctx
 
 formatters:
   enable:

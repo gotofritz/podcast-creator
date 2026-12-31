@@ -68,8 +68,7 @@ func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 ## Only here
 
 - `cmd/` registers its cobra commands in `init()`, the one exception to the shared rule.
-- Comments on declarations end with a full stop (`godot`), and calls that can take a context
-  do (`noctx`).
+- Calls that can take a context do (`noctx`).
 - `config.yaml` is committed and holds no secrets. Those go in `config.local.yaml`, which git
   ignores, or the environment.
 - A change to a command, an option or a setting updates `docs/user-guide.md`.
