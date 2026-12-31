@@ -110,7 +110,7 @@ export JOPLIN_API_TOKEN=your_token_here
 | `make lint` | Run golangci-lint, installing the version pinned in CI first |
 | `make fmt` | Format all Go files with gofmt |
 | `make vet` | Run go vet |
-| `make scenarios` | Check that every scenario has a test; needs `npm install -g @fission-ai/openspec@2.4.1` |
+| `make scenarios` | Check that every scenario has a test; needs `pnpm install -g @fission-ai/openspec@2.4.1` |
 | `make qa` | Lint, build, `test-cov` and `scenarios` (run before committing) |
 | `make serve` | Serve `output/` at http://localhost:8080 for local feed testing |
 | `make release` | Build and publish a GitHub Release via GoReleaser |

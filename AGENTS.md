@@ -62,7 +62,7 @@ func TestAllCmd_PreservesFilesWhenPublishFailsAfterCommit(t *testing.T) {
 - The reference is `<area>#<scenario>`, in lower case, every run of other characters one hyphen.
   Use `<area>#<requirement>#<scenario>` when two requirements of an area share a scenario name.
 - `make scenarios` (part of `make qa`) fails on a scenario with no test, and on a reference to no
-  scenario. It needs `npm install -g @fission-ai/openspec@2.4.1`.
+  scenario. It needs `pnpm install -g @fission-ai/openspec@2.4.1`.
 - It does not check `openspec/changes/`: add the references in the PR that archives the change.
 
 ## Only here
