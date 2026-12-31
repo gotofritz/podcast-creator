@@ -15,6 +15,7 @@ updates:
       - .github/workflows/audit-go.yml
       - .github/workflows/ci-go.yml
       - .github/workflows/pr-title.yml
+      - .github/workflows/retry.yml
       - .github/workflows/terraform.yml
   - package-ecosystem: gomod
     directory: /
