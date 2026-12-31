@@ -24,5 +24,6 @@ synced:
     tooling/gitignore: {version: 1, path: .gitignore}
     tooling/golangci-lint: {version: 1, path: .golangci.yml}
     tooling/pre-commit: {version: 1, path: .pre-commit-config.yaml}
+    github/retry: {version: 2, path: .github/workflows/retry.yml}
 not_needed:
   .: [github/release-go]
