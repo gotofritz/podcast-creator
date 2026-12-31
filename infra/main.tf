@@ -9,8 +9,6 @@ module "podcast-creator" {
   description = ""
 
   # The checks a pull request waits for, by job name, besides those of the shared
-  # workflows, which the module adds. "Go checks" is named until ci-go.yml is on main.
-  required_checks = [
-    "Go checks",
-  ]
+  # workflows, such as pr-title.yml and ci-go.yml, which the module adds.
+  required_checks = []
 }
