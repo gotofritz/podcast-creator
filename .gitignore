@@ -46,10 +46,5 @@ output/
 # Config with secrets
 config.local.yaml
 
-# macOS
-.DS_Store
-
 # Editor
-.idea/
 .vscode/
-*.swp
