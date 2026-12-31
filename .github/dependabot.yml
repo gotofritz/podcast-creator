@@ -1,0 +1,29 @@
+version: 2
+updates:
+  # frip:begin tooling/dependabot
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: ci
+      include: scope
+    groups:
+      github-actions-minor-patch:
+        update-types: [minor, patch]
+    exclude-paths:
+      - .github/workflows/audit-go.yml
+      - .github/workflows/ci-go.yml
+      - .github/workflows/pr-title.yml
+      - .github/workflows/terraform.yml
+  - package-ecosystem: gomod
+    directory: /
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      gomod-minor-patch:
+        update-types: [minor, patch]
+  # frip:end tooling/dependabot
